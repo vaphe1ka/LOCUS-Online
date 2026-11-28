@@ -262,6 +262,36 @@ paths:
                     type: [string, 'null']
                     format: uuid
         '400': {description: Invalid limit or cursor}
+  /api/v1/maps/downloadable:
+    get:
+      operationId: listDownloadableMaps
+      security:
+        - PlayerBearer: []
+      description: Private delivery opt-in. Current published package-backed revisions matching delivery visibility; no synthetic or withdrawn packages. Catalog is live, not a snapshot across pages.
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - name: after
+          in: query
+          description: Revision UUID returned by the previous page
+          schema: {type: string, format: uuid}
+      responses:
+        '200':
+          description: Current downloadable difficulties, ordered by revision UUID; no-store
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, next]
+                properties:
+                  items:
+                    type: array
+                    items: {$ref: '#/components/schemas/Map'}
+                  next:
+                    type: [string, 'null']
+                    format: uuid
+        '400': {description: Invalid limit or cursor}
+        '401': {description: Missing or invalid access token}
+        '403': {description: Player authorization denied}
   /api/v1/players/{id}:
     get:
       operationId: player

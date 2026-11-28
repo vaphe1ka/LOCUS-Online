@@ -6,6 +6,15 @@ namespace Locus.Server;
 // No user-supplied blob keys, paths, archive parsing or Docker access.
 internal static class MapDelivery
 {
+    // Used by both the exact revision lookup and the downloadable catalog.
+    // The query aliases r and p refer to revision and publication.
+    internal const string Deliverable = """
+        r.package_key='sha256/'||p.archive_sha256
+        AND r.difficulty_version=p.difficulty_version
+        AND NOT EXISTS (
+            SELECT 1 FROM revisions sibling
+            WHERE sibling.package_publication_id=p.id AND sibling.publication<>'published')
+        """;
     private const string Route = "/api/v1/revisions/{id:guid}/package";
     private sealed record Descriptor(Guid RevisionId, Guid DifficultyId, Guid SetId, Guid PublicationId,
         string AuthoringDifficultyId, string GameplaySha256, string ManifestSha256,
@@ -32,6 +41,7 @@ internal static class MapDelivery
         if (!app.Configuration.GetValue<bool>("Delivery:HttpEnabled")) return;
         IBlobStore store = FileBlobStore.Open(Environment.GetEnvironmentVariable("LOCUS_OBJECT_ROOT"));
         var slots = new DownloadSlots();
+        app.MapGet("/api/v1/maps/downloadable", ReadApi.DownloadableMaps).RequireAuthorization(PlayerAuth.Policy);
         app.MapGet(Route, DescribeAsync).RequireAuthorization(PlayerAuth.Policy);
         app.MapGet(Route + "/archive", (Guid id, HttpContext http, CurrentPlayer player, NpgsqlDataSource db) =>
             DownloadAsync(id, http, player, db, store, slots)).RequireAuthorization(PlayerAuth.Policy);
@@ -39,18 +49,14 @@ internal static class MapDelivery
 
     private static async Task<Descriptor?> FindAsync(NpgsqlDataSource db, Guid id, CancellationToken ct)
     {
-        await using var command = db.CreateCommand("""
+        await using var command = db.CreateCommand($"""
             SELECT r.id,d.id,d.set_id,p.id,d.authoring_id,r.gameplay_sha256,
                    r.manifest_sha256,r.chart_sha256,r.audio_sha256,p.archive_sha256,
                    p.archive_bytes,r.audio_duration_ms,r.difficulty_version
             FROM revisions r JOIN difficulties d ON d.id=r.difficulty_id
             JOIN map_publications p ON p.id=r.package_publication_id AND p.set_id=d.set_id
             WHERE r.id=@id AND r.publication='published'
-              AND r.package_key='sha256/'||p.archive_sha256
-              AND r.difficulty_version=p.difficulty_version
-              AND NOT EXISTS (
-                  SELECT 1 FROM revisions sibling
-                  WHERE sibling.package_publication_id=p.id AND sibling.publication<>'published')
+              AND ({Deliverable})
             """);
         command.Parameters.AddWithValue("id", id);
         await using var row = await command.ExecuteReaderAsync(ct);

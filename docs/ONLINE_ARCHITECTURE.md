@@ -285,7 +285,17 @@ No bearer, arbitrary URL or filesystem target is supplied by the UI.
 Cancellation and logout invalidate results, and normal temporary
 files are cleaned; a commit already in progress may leave verified
 shared cache content. HTTP authorization errors and rate limits
-surface without an automatic retry. Offline local play is unchanged. The server transfer budget is process-local;
+surface without an automatic retry. Offline local play is unchanged.
+The authenticated downloadable catalog uses the same publication visibility
+predicate as archive delivery, with keyset UUID pagination. The native
+worker reads bounded pages of 50 entries, validates exact schema, UUID
+ordering and advancing cursors, and publishes immutable shared page
+snapshots. One content operation is admitted at a time; cancellation or
+failure preserves the previous page, logout clears it. Selection binds
+the visible page generation and revision UUID rather than a mutable row
+index. Pages are live, not a cross-request database snapshot; fresh
+metadata is still required before downloading. Graphical catalog and
+playback integration are not yet implemented. The server transfer budget is process-local;
 distributed admission, moderation and revocable delivery remain production gates.
 
 Suggested publication model: draft/private, pending review, unranked,
@@ -366,7 +376,8 @@ cryptography or premature optimization; benchmark the actual service.
    store with verified materialization are implemented. Typed authenticated
    map fetching on the native account worker is implemented, including
    cancellation, origin-scoped cache and owner-bound state snapshots.
-   Catalog UI, playback lifecycle, server attempt/replay integration
+   Downloadable catalog API, strict client page parser and account-worker
+   pagination are implemented. Catalog UI, playback lifecycle, server attempt/replay integration
    and end-to-end gameplay remain pending.
 
 Only after these gates proceed to broader catalog, online projections and

@@ -29,17 +29,30 @@ internal static class ReadApi
         string Title, string Artist, string Difficulty, double Stars,
         int DifficultyVersion, int KeyPresses, long AudioDurationMs, bool Ranked);
 
-    private static async Task<IResult> Maps(NpgsqlDataSource db, Guid? after,
-        int? limit, CancellationToken ct)
+    private static Task<IResult> Maps(NpgsqlDataSource db, Guid? after,
+        int? limit, CancellationToken ct) => ListMaps(db, after, limit, false, ct);
+
+    internal static Task<IResult> DownloadableMaps(NpgsqlDataSource db, Guid? after,
+        int? limit, CancellationToken ct) => ListMaps(db, after, limit, true, ct);
+
+    private static async Task<IResult> ListMaps(NpgsqlDataSource db, Guid? after,
+        int? limit, bool downloadable, CancellationToken ct)
     {
         var count = limit ?? 50;
         if (count is < 1 or > 100) return Results.BadRequest(new { error = "limit must be 1..100" });
-        await using var command = db.CreateCommand("""
+        // Both branches are fixed server-side SQL, never request text.
+        var join = downloadable
+            ? "JOIN map_publications p ON p.id=r.package_publication_id AND p.set_id=d.set_id"
+            : "";
+        var filter = downloadable ? "AND (" + MapDelivery.Deliverable + ")" : "";
+        await using var command = db.CreateCommand($"""
             SELECT r.id, d.id, s.id, s.title, s.artist, r.title,
                    r.stars, r.difficulty_version, r.key_presses, r.audio_duration_ms, r.ranked
             FROM revisions r JOIN difficulties d ON d.id=r.difficulty_id
             JOIN song_sets s ON s.id=d.set_id
+            {join}
             WHERE r.is_current AND r.publication='published'
+              {filter}
               AND (@after IS NULL OR r.id > @after)
             ORDER BY r.id LIMIT @limit
             """);

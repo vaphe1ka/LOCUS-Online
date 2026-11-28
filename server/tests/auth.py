@@ -79,7 +79,7 @@ def request(path="/api/v1/me", bearer=None, expected=200, method="GET", data=Non
         response = error
     with response:
         assert response.code == expected, (path, response.code, expected, response.read())
-        if path == "/api/v1/me" or path.startswith(("/api/v1/map-publications/", "/api/v1/attempts/", "/api/v1/revisions/")):
+        if path == "/api/v1/me" or path.startswith(("/api/v1/map-publications/", "/api/v1/attempts/", "/api/v1/revisions/", "/api/v1/maps/downloadable")):
             assert response.headers.get("Cache-Control") == "no-store"
         if expected == 401:
             assert response.headers.get("WWW-Authenticate", "").startswith("Bearer")
@@ -222,6 +222,30 @@ def delivery_tests(valid):
             assert response.headers["Content-Disposition"] == 'attachment; filename="map.locuspack"'
             return data
 
+    catalog = "/api/v1/maps/downloadable"
+    request(catalog, expected=401)
+    request(catalog, token("disabled"), 403)
+    request(catalog + "?limit=101", valid, 400)
+    request(catalog + "?after=invalid", valid, 400)
+    all_ids = [item["revisionId"] for item in request(catalog + "?limit=100", valid)["items"]]
+    assert new in all_ids and old not in all_ids
+    assert "30000000-0000-0000-0000-000000000001" not in all_ids
+    paged = []
+    path = catalog + "?limit=1"
+    while True:
+        page = request(path, valid)
+        paged.extend(item["revisionId"] for item in page["items"])
+        if page["next"] is None:
+            break
+        assert page["next"] == paged[-1] and len(paged) <= len(all_ids)
+        path = catalog + "?limit=1&after=" + page["next"]
+    assert paged == all_ids
+    sql(f"UPDATE revisions SET is_current=false,ranked=false,publication='withdrawn' WHERE id='{new}'")
+    try:
+        assert new not in [item["revisionId"] for item in request(catalog, valid)["items"]]
+        request(route(new), valid, 404)
+    finally:
+        sql(f"UPDATE revisions SET publication='published',is_current=true WHERE id='{new}'")
     request(route(old), expected=401)
     archive(route(old), bearer=None, expected=401)
     request(route(old), token("disabled"), 403)

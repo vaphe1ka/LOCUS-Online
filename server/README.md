@@ -475,7 +475,13 @@ Scheduled private replay verification and atomic score persistence are implement
 No score approval workflow, global PP or frontend yet.
 Private filesystem blob storage is implemented; production S3-compatible
 storage and lifecycle controls remain pending.
-Next: native catalog and playback-stage ownership, server attempt
+GET /api/v1/maps/downloadable is available with delivery opt-in and active
+player authorization. It uses the existing keyset pagination and map DTO,
+but excludes synthetic and non-deliverable publications. Catalog pages do
+not guarantee storage availability; exact download rechecks it. The
+client validates and reads 50 entries per page via its account worker.
+
+Next: native graphical catalog and playback-stage ownership, server attempt
 issuance before gameplay, and durable account-scoped submission retries.
 
 CI builds the actual C++ executable and .NET service, exercises concurrent

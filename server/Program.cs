@@ -83,7 +83,8 @@ app.Use(async (context, next) =>
         context.Request.Path.Equals("/api/v1/me/", StringComparison.OrdinalIgnoreCase) ||
         context.Request.Path.StartsWithSegments("/api/v1/map-publications", StringComparison.OrdinalIgnoreCase) ||
         context.Request.Path.StartsWithSegments("/api/v1/attempts", StringComparison.OrdinalIgnoreCase) ||
-        context.Request.Path.StartsWithSegments("/api/v1/revisions", StringComparison.OrdinalIgnoreCase))
+        context.Request.Path.StartsWithSegments("/api/v1/revisions", StringComparison.OrdinalIgnoreCase) ||
+        context.Request.Path.StartsWithSegments("/api/v1/maps/downloadable", StringComparison.OrdinalIgnoreCase))
         context.Response.Headers.CacheControl = "no-store";
     await next(context);
 });
