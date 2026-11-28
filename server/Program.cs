@@ -11,6 +11,11 @@ if (args.Length > 0 && args[0] == "object")
     try { return await PackageStorage.ObjectCommandAsync(args[1..], CancellationToken.None); }
     catch (Exception) { Console.Error.WriteLine("Object operation failed."); return 1; }
 }
+if (args.Length > 0 && args[0] == "abort-replay-upload")
+{
+    try { return await ServerAttempts.AbortUploadAsync(args[1..], CancellationToken.None); }
+    catch (Exception) { Console.Error.WriteLine("Replay upload reconciliation failed."); return 1; }
+}
 if (args.Length > 0 && args[0] == "publication-queue")
 {
     try { return await PublicationQueue.RunAsync(args[1..], CancellationToken.None); }
@@ -71,7 +76,8 @@ app.Use(async (context, next) =>
 {
     if (context.Request.Path.Equals("/api/v1/me", StringComparison.OrdinalIgnoreCase) ||
         context.Request.Path.Equals("/api/v1/me/", StringComparison.OrdinalIgnoreCase) ||
-        context.Request.Path.StartsWithSegments("/api/v1/map-publications", StringComparison.OrdinalIgnoreCase))
+        context.Request.Path.StartsWithSegments("/api/v1/map-publications", StringComparison.OrdinalIgnoreCase) ||
+        context.Request.Path.StartsWithSegments("/api/v1/attempts", StringComparison.OrdinalIgnoreCase))
         context.Response.Headers.CacheControl = "no-store";
     await next(context);
 });
@@ -80,5 +86,6 @@ app.UseAuthorization();
 ReadApi.Map(app);
 PlayerAuth.Map(app);
 PublicationApi.Map(app);
+AttemptApi.Map(app);
 await app.RunAsync();
 return 0;

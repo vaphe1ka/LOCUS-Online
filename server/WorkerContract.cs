@@ -64,14 +64,18 @@ internal static class WorkerContract
             var rate = int.Parse(args[5], NumberStyles.None, CultureInfo.InvariantCulture);
             var flags = uint.Parse(args[6], NumberStyles.None, CultureInfo.InvariantCulture);
             var seed = uint.Parse(args[7], NumberStyles.None, CultureInfo.InvariantCulture);
-            Require(duration is >= 1 and <= 86400000 && rate is >= 50 and <= 150 &&
-                flags <= 511 && (flags & 64) == 0 &&
-                (flags & 3) != 3 && (flags & 12) != 12 &&
-                (flags & 48) != 48 && (flags & 384) != 384 &&
-                ((flags & 32) != 0 || seed == 0));
+            Require(duration is >= 1 and <= 86400000 && ValidScoreSettings(rate, flags, seed));
             return new(args[2], args[3], duration, rate, flags, seed);
         }
     }
+
+    // Protocol acceptance shared by issuance and verifier request parsing.
+    // The C++ core remains authoritative for the actual modifier behavior.
+    internal static bool ValidScoreSettings(int rate, uint flags, uint seed) =>
+        rate is >= 50 and <= 150 && flags <= 511 && (flags & 64) == 0 &&
+        (flags & 3) != 3 && (flags & 12) != 12 &&
+        (flags & 48) != 48 && (flags & 384) != 384 &&
+        ((flags & 32) != 0 || seed == 0);
 
     internal static Response Parse(string output, int exitCode, ScoreRequest? request)
     {

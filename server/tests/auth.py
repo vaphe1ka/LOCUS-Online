@@ -79,13 +79,13 @@ def request(path="/api/v1/me", bearer=None, expected=200, method="GET", data=Non
         response = error
     with response:
         assert response.code == expected, (path, response.code, expected, response.read())
-        if path == "/api/v1/me" or path.startswith("/api/v1/map-publications/"):
+        if path == "/api/v1/me" or path.startswith(("/api/v1/map-publications/", "/api/v1/attempts/")):
             assert response.headers.get("Cache-Control") == "no-store"
         if expected == 401:
             assert response.headers.get("WWW-Authenticate", "").startswith("Bearer")
-        if expected == 202:
-            assert response.headers["Location"] == path
-        return json.load(response) if expected in (200, 202) else None
+        if expected in (201, 202):
+            assert response.headers["Location"] == path.removesuffix("/replay")
+        return json.load(response) if expected in (200, 201, 202) else None
 
 def publication_tests(env, valid):
     work = Path(sys.argv[3]).resolve()
@@ -185,6 +185,154 @@ def publication_tests(env, valid):
         upload(route(), b"wrong content", expected=400, digest=wrong)
     upload(route(), good, expected=429)
     print("Authenticated publication ingress passed.")
+    return done["publicationId"]
+
+def attempt_tests(valid, publication):
+    work = Path(sys.argv[3]).resolve()
+    store = work / "objects"
+    revision = subprocess.check_output(
+        ["psql", "-X", "-qAt", "-v", "ON_ERROR_STOP=1", "-h", "127.0.0.1", "-U", "locus",
+         "-d", "locus", "-c", f"SELECT id FROM revisions WHERE package_publication_id='{publication}' AND is_current"],
+        text=True, timeout=15).strip()
+    assert uuid.UUID(revision)
+    beta_token = token("beta")
+    def route():
+        return "/api/v1/attempts/" + str(uuid.uuid4())
+    def issue(path, bearer=valid, expected=201, **fields):
+        data = dict(revisionId=revision, ratePercent=100, modFlags=0)
+        data.update(fields)
+        return request(path, bearer, expected, "PUT", json.dumps(data).encode(),
+                       {"Content-Type": "application/json"})
+    def replay(path, data, bearer=valid, expected=202, digest=None):
+        return request(path + "/replay", bearer, expected, "PUT", data,
+                       {"Content-Type": "application/octet-stream",
+                        "X-Content-SHA256": digest or hashlib.sha256(data).hexdigest()})
+
+    path = route()
+    issue(path, bearer=None, expected=401)
+    issue(path, bearer=token("disabled"), expected=403)
+    issue(path, expected=400, playerId=beta)
+    issue(path, expected=400, modSeed=1)
+    issue(path, expected=400, pp=999999)
+    issue(path, expected=400, ratePercent=49)
+    issue(path, expected=400, modFlags=64)
+    issue(path, expected=400, modFlags=3)
+    issue(path, expected=400, modFlags=512)
+    issue(path, expected=404, revisionId="30000000-0000-0000-0000-000000000001")
+    issue(path, expected=404, revisionId=str(uuid.uuid4()))
+    request(path, valid, 404)
+    issue(path, expected=201)
+    attempt = request(path, valid)
+    assert attempt["state"] == "issued" and attempt["revisionId"] == revision
+    assert attempt["audioDurationMs"] == 3000 and len(attempt["gameplaySha256"]) == 64
+    assert attempt["modSeed"] == 0 and attempt["judgementVersion"] == 1
+    assert attempt["difficultyVersion"] == 4 and attempt["performanceVersion"] == 1
+    assert attempt["replaySha256"] is None and attempt["replayBytes"] is None
+    assert "ownerId" not in attempt and "playerId" not in attempt
+    assert issue(path, expected=200) == attempt
+    issue(path, expected=409, ratePercent=125)
+    request(path, beta_token, 404)
+    other_attempt = issue(path, bearer=beta_token)
+    assert other_attempt["id"] != attempt["id"]
+
+    random_path = route()
+    random_attempt = issue(random_path, modFlags=32, ratePercent=125)
+    assert 0 <= random_attempt["modSeed"] <= 4294967295
+    assert issue(random_path, expected=200, modFlags=32, ratePercent=125) == random_attempt
+    issue(random_path, expected=409, modFlags=16, ratePercent=125)
+    expired_path = route()
+    expired = issue(expired_path)
+    sql(f"""UPDATE attempts SET issued_at=now()-interval '3 hours',
+         expires_at=now()-interval '1 hour' WHERE id='{expired["id"]}'""")
+    assert request(expired_path, valid)["state"] == "expired"
+    replay(expired_path, b"replay", expected=409)
+
+    data = (work / "valid.replay").read_bytes()
+    digest = hashlib.sha256(data).hexdigest()
+    replay(route(), data, expected=404)
+    replay(path, data, bearer=token("disabled"), expected=403)
+    bad_path = route()
+    bad = issue(bad_path)
+    wrong = hashlib.sha256(b"wrong replay").hexdigest()
+    replay(bad_path, data, expected=400, digest=wrong)
+    assert request(bad_path, valid)["state"] == "failed"
+    assert not (store / wrong[:2] / wrong).exists()
+    replay(bad_path, data, expected=409)
+
+    # Hold replay admission open; another replay for the same player
+    # must be denied before it writes a second body.
+    stream = http.client.HTTPConnection("127.0.0.1", 5080, timeout=20)
+    try:
+        stream.putrequest("PUT", path + "/replay")
+        stream.putheader("Authorization", "Bearer " + valid)
+        stream.putheader("Content-Type", "application/octet-stream")
+        stream.putheader("Content-Length", str(len(data)))
+        stream.putheader("X-Content-SHA256", digest)
+        stream.endheaders()
+        stream.send(data[:1])
+        for _ in range(40):
+            if request(path, valid)["state"] == "uploading":
+                break
+            time.sleep(.05)
+        else:
+            raise AssertionError("Replay reservation was not visible")
+        replay(random_path, data, expected=429)
+        stream.send(data[1:])
+        with stream.getresponse() as response:
+            assert response.status == 202, (response.status, response.read())
+            assert response.getheader("Location") == path
+            queued = json.load(response)
+    finally:
+        stream.close()
+    assert queued["id"] == attempt["id"] and queued["state"] == "queued"
+    assert queued["replaySha256"] == digest and queued["replayBytes"] == len(data)
+    assert (store / digest[:2] / digest).read_bytes() == data
+    assert request(path, valid) == queued
+    assert replay(path, data) == queued
+    replay(path, b"other replay", expected=409)
+    assert request(path, beta_token)["id"] == other_attempt["id"]
+    replay(path, data, bearer=None, expected=401)
+
+    # The publication and replay endpoints share one upload slot per
+    # account, even though each has its own retained storage budget.
+    cross = http.client.HTTPConnection("127.0.0.1", 5080, timeout=20)
+    map_path = "/api/v1/map-publications/" + str(uuid.uuid4())
+    try:
+        cross.putrequest("PUT", path + "/replay")
+        cross.putheader("Authorization", "Bearer " + beta_token)
+        cross.putheader("Content-Type", "application/octet-stream")
+        cross.putheader("Content-Length", str(len(data)))
+        cross.putheader("X-Content-SHA256", digest)
+        cross.endheaders()
+        cross.send(data[:1])
+        for _ in range(40):
+            if request(path, beta_token)["state"] == "uploading":
+                break
+            time.sleep(.05)
+        else:
+            raise AssertionError("Second account replay reservation was not visible")
+        request(map_path, beta_token, 429, "PUT", b"map",
+                {"Content-Type": "application/octet-stream",
+                 "X-Content-SHA256": hashlib.sha256(b"map").hexdigest()})
+        request(map_path, beta_token, 404)
+        cross.send(data[1:])
+        with cross.getresponse() as response:
+            assert response.status == 202, (response.status, response.read())
+            assert json.load(response)["id"] == other_attempt["id"]
+    finally:
+        cross.close()
+
+    # Unverified replay data must not create a score or leaderboard entry.
+    result = subprocess.check_output(
+        ["psql", "-X", "-qAt", "-h", "127.0.0.1", "-U", "locus", "-d", "locus",
+         "-c", f"SELECT count(*) FROM verified_scores WHERE attempt_id='{attempt["id"]}'"],
+        text=True, timeout=15).strip()
+    assert result == "0"
+    # Four active attempts per player, excluding expired/failed attempts.
+    issue(route())
+    issue(route())
+    issue(route(), expected=429)
+    print("Server attempt and replay admission passed.")
 
 @contextmanager
 def running(env):
@@ -228,7 +376,7 @@ thread = threading.Thread(target=server.serve_forever, daemon=True)
 thread.start()
 try:
     env = dict(os.environ, Auth__Issuer=issuer, Auth__Audience=audience,
-               Publication__HttpEnabled="true",
+               Publication__HttpEnabled="true", Attempts__HttpEnabled="true",
                LOCUS_OBJECT_ROOT=str(Path(sys.argv[3]).resolve() / "objects"))
     with running(env):
         request(expected=401)
@@ -252,13 +400,15 @@ try:
         finally:
             sql(f"UPDATE players SET active=true WHERE id='{alpha}'")
         assert request(bearer=valid)["id"] == alpha
-        publication_tests(env, valid)
+        publication = publication_tests(env, valid)
+        attempt_tests(valid, publication)
         sql(f"DELETE FROM player_identities WHERE issuer='{issuer}' AND subject='alpha'")
         request(bearer=valid, expected=403)
         request("/api/v1/maps")
     env.pop("Auth__Issuer")
     env.pop("Auth__Audience")
     env.pop("Publication__HttpEnabled")
+    env.pop("Attempts__HttpEnabled")
     with running(env):
         request(bearer=token("beta"), expected=401)
         request("/api/v1/maps")

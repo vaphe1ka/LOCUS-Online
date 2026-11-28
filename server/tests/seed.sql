@@ -17,11 +17,11 @@ INSERT INTO revisions(id,difficulty_id,title,gameplay_sha256,manifest_sha256,cha
         'fixture',3000,4,2.0,3,CASE WHEN n=3 THEN 'draft' ELSE 'published' END,
         n=1,n<>3,CASE WHEN n=3 THEN NULL ELSE now() END
  FROM generate_series(1,3) n;
-INSERT INTO attempts(id,player_id,revision_id,idempotency_key,rate_percent,mod_flags,mod_seed,judgement_version,replay_key,replay_sha256)
+INSERT INTO attempts(id,player_id,revision_id,idempotency_key,rate_percent,mod_flags,mod_seed,judgement_version,replay_key,replay_sha256,state)
  SELECT ('40000000-0000-0000-0000-00000000000'||n)::uuid,
         ('00000000-0000-0000-0000-00000000000'||CASE WHEN n=3 THEN 2 WHEN n=5 THEN 3 ELSE 1 END)::uuid,
         '30000000-0000-0000-0000-000000000001',
-        ('50000000-0000-0000-0000-00000000000'||n)::uuid,100,0,0,1,'fixture',repeat('e',64)
+        ('50000000-0000-0000-0000-00000000000'||n)::uuid,100,0,0,1,'fixture',repeat('e',64),'legacy'
  FROM generate_series(1,6) n;
 INSERT INTO verified_scores(attempt_id,perfect,good,bad,miss,max_combo,accuracy_percent,difficulty_version,performance_version,pp,rank_approved)
  SELECT ('40000000-0000-0000-0000-00000000000'||n)::uuid,

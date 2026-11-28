@@ -7,12 +7,10 @@ namespace Locus.Server;
 // No HTTP process needs Docker or a staging mount.
 internal static class PublicationQueue
 {
-    private const int AdmissionLock = 1279872086;
     private const int SchedulerLock = 1279872087;
     private const int MaxPending = 32;
     private const int MaxOwnerPending = 2;
     private const long MaxPendingBytes = 2L * 1024 * 1024 * 1024;
-    private const int MaxUploading = 2;
     private const int MaxHttpJobs = 128;
     private const int MaxOwnerHttpJobs = 8;
     private const long MaxHttpBytes = 16L * 1024 * 1024 * 1024;
@@ -63,12 +61,7 @@ internal static class PublicationQueue
         await using var connection = await db.OpenConnectionAsync(ct);
         await using var tx = await connection.BeginTransactionAsync(ct);
         // Serialize admission, including quotas for concurrent accounts.
-        await using (var gate = Command(connection, tx, "SELECT pg_advisory_xact_lock(@key)", ("key", AdmissionLock)))
-            await gate.ExecuteNonQueryAsync(ct);
-        await using (var active = Command(connection, tx,
-            "SELECT id FROM players WHERE id=@owner AND active FOR SHARE", ("owner", owner)))
-            if (await active.ExecuteScalarAsync(ct) is not Guid)
-                throw new UnauthorizedAccessException("Inactive publication owner.");
+        await IngressAdmission.LockAsync(connection, tx, owner, ct);
 
         Job? existing;
         await using (var previous = Command(connection, tx,
@@ -85,16 +78,13 @@ internal static class PublicationQueue
 
         await using (var quota = Command(connection, tx, """
             SELECT count(*), count(*) FILTER (WHERE owner_id=@owner),
-                   COALESCE(sum(archive_bytes),0)::bigint,
-                   count(*) FILTER (WHERE state='uploading'),
-                   count(*) FILTER (WHERE state='uploading' AND owner_id=@owner)
+                   COALESCE(sum(archive_bytes),0)::bigint
             FROM publication_jobs WHERE state IN ('uploading','queued','running')
             """, ("owner", owner)))
         await using (var row = await quota.ExecuteReaderAsync(ct))
         {
             if (!await row.ReadAsync(ct) || row.GetInt64(0) >= MaxPending ||
-                row.GetInt64(1) >= MaxOwnerPending || row.GetInt64(2) > MaxPendingBytes - blob.Bytes ||
-                (uploading && (row.GetInt64(3) >= MaxUploading || row.GetInt64(4) != 0)))
+                row.GetInt64(1) >= MaxOwnerPending || row.GetInt64(2) > MaxPendingBytes - blob.Bytes)
                 throw new CapacityExceeded();
         }
         // Terminal HTTP jobs still reserve their logical storage budget.
@@ -102,6 +92,8 @@ internal static class PublicationQueue
         // grow raw stored objects or database rows without a finite bound.
         if (uploading)
         {
+            if (!await IngressAdmission.HasUploadSlotAsync(connection, tx, owner, ct))
+                throw new CapacityExceeded();
             await using var retained = Command(connection, tx, """
                 SELECT count(*), count(*) FILTER (WHERE owner_id=@owner),
                        COALESCE(sum(archive_bytes),0)::bigint,

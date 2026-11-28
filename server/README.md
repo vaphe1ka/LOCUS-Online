@@ -3,8 +3,8 @@
 .NET 10 (ASP.NET Core Minimal API), PostgreSQL 17, Npgsql 10.0.3.
 The C++ worker remains the sole implementation of gameplay calculations.
 This is a runnable private development service, **not a public deployment**.
-There are no public account creation, token issuance or score submission endpoints.
-Authenticated map upload is available only with explicit private opt-in.
+There are no public account creation, token issuance or competitive score approval endpoints.
+Authenticated map upload, server attempts and replay admission are available only with explicit private opt-in.
 The optional JWT bearer resource-server boundary authenticates already provisioned players.
 
 ## Local start
@@ -29,7 +29,7 @@ dotnet run --project server
 Default URL: http://127.0.0.1:5080. Do not expose externally. The migration
 is explicit, transactionally applied under an advisory lock, and records
 a checksum. Re-running it is safe; an incompatible migration history
-fails. The schema is now version 5. Numbered embedded migrations are append-only;
+fails. The schema is now version 6. Numbered embedded migrations are append-only;
 a valid older prefix is upgraded atomically. Gaps, unknown versions and
 checksum mismatches are rejected. Readiness checks the complete history,
 not just its largest version. Production will require distinct migration
@@ -311,6 +311,62 @@ Never invoke this while any API writer is active. No automatic expiry
 or slot stealing is permitted. All retained references, even failed
 uploads, must be considered by future object lifecycle tooling.
 
+## Server-issued attempts and replay admission (private opt-in)
+
+```sh
+export Attempts__HttpEnabled=true
+export LOCUS_OBJECT_ROOT=/private/objects
+dotnet run --project server
+```
+
+Before playing, the client chooses a UUID and issues a PUT to
+/api/v1/attempts/{requestId} with application/json and exact Content-Length.
+The body (at most 1024 bytes) has exactly revisionId, ratePercent and
+modFlags. Only current published package-backed revisions with the
+supported difficulty version are issuable. The server resolves the player
+from JWT, creates its own attempt UUID, binds the revision and rule
+versions, and generates a cryptographically random 32-bit Random seed
+when the RD flag is set. Autoplay and mutually exclusive mods are denied
+at the protocol boundary. C++ remains the authority for gameplay.
+
+The response includes the authoritative gameplay digest, decoded audio
+duration, settings, rule versions, issuance/expiry times and state.
+Exact retries return the same attempt and seed; changed settings return
+409. GET on the same URL resolves only that player's attempt. The private
+submission window is 72 hours, including long tracks at reduced rate.
+This is not proof that the replay was played after issuance. The state
+expired is derived for an unsubmitted expired attempt. Existing issued
+attempts can submit against their original published revision after
+a map update; withdrawn revisions cannot accept new replay reservations.
+
+PUT /api/v1/attempts/{requestId}/replay accepts raw LOCREP04 bytes
+(application/octet-stream, exact Content-Length, X-Content-SHA256).
+No client player ID, score summary, PP, duration, seed or rule version
+is accepted in the body or used as authority. The server reserves the
+replay identity and quota before reading the bytes and uses the same
+streaming object store transport as map ingress. The maximum is
+18,000,036 bytes (the portable replay codec limit). Only committed bytes
+become queued; the attempt is bound to that digest and length, even if
+the upload fails. Exact retries return state without another write.
+No worker is run in the HTTP process.
+
+The initial private budgets are four active attempts per account,
+32 retained attempts per account and 1024 globally; 32 pending replay
+jobs globally, two per account; retained replay references are capped
+at 2 GiB globally and 128 MiB per account. Both map and replay uploads
+share the same two global / one per-account simultaneous upload slots.
+Expired or terminal attempts remain retained until a proper lifecycle
+policy exists. A crashed upload can be explicitly marked failed only
+after stopping all API writers and reconciling the store:
+
+```sh
+dotnet run --project server -- abort-replay-upload ATTEMPT_UUID --api-stopped
+```
+
+The independent replay verifier, verified-score persistence and ranking
+approval are not yet connected. Queued is not verified; no leaderboard
+entry is created by these endpoints.
+
 ## Current boundaries
 
 SQL defines server IDs, ownership, published revision references, attempt
@@ -321,15 +377,16 @@ identity is linked by display name, email or a desktop ID. The API can resolve v
 identity deployment exists; Keycloak is selected for private development. The HTTP API defaults to read-only; opt-in authenticated ingress and the operator publication command create real
 package-backed records. Schema v3 adds immutable package inventories and
 revision links; synthetic developer records from v1 may lack those links.
-Schema v4 adds the durable publication queue; v5 adds ingress reservations.
-No submission transaction, score approval workflow, global PP or frontend yet.
+Schema v4 adds the durable publication queue; v5 adds ingress reservations;
+v6 extends attempts with issuance, rule versions and replay admission state.
+No scheduled replay verification, score approval workflow, global PP or frontend yet.
 Private filesystem blob storage is implemented; production S3-compatible
 storage and lifecycle controls remain pending.
-Next: server-owned attempts and idempotent replay submission with
-validated worker DTOs and durable object references.
+Next: independent replay verification from immutable stored packages and
+transactional verified-score persistence using validated worker DTOs.
 
 CI builds the actual C++ executable and .NET service, exercises concurrent
-fresh migrations, a v1-to-v5 upgrade, invalid history rejection and identity
+fresh migrations, a v1-to-v6 upgrade, invalid history rejection and identity
 constraints on PostgreSQL, and checks the operator process bridge and HTTP
 visibility/ranking/pagination, real TLS discovery, invalid JWT rejection and
 active-player authorization. Authenticated ingress tests cover streaming,

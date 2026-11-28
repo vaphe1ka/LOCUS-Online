@@ -1,4 +1,3 @@
-using Microsoft.AspNetCore.Http.Features;
 using Npgsql;
 
 namespace Locus.Server;
@@ -7,7 +6,6 @@ namespace Locus.Server;
 internal static class PublicationApi
 {
     private const string Route = "/api/v1/map-publications/{requestId:guid}";
-    private const string HashHeader = "X-Content-SHA256";
 
     internal static void Map(WebApplication app)
     {
@@ -43,28 +41,9 @@ internal static class PublicationApi
     private static async Task<IResult> UploadAsync(Guid requestId, HttpContext http, CurrentPlayer player,
         NpgsqlDataSource db, IBlobStore store)
     {
-        var request = http.Request;
         if (requestId == Guid.Empty) return Results.BadRequest();
-        if (!string.Equals(request.ContentType, "application/octet-stream", StringComparison.OrdinalIgnoreCase) ||
-            request.Headers.ContainsKey("Content-Encoding"))
-            return Results.StatusCode(415);
-        if (request.ContentLength is not long length || request.Headers.ContainsKey("Transfer-Encoding"))
-            return Results.StatusCode(411);
-        if (length < 1) return Results.BadRequest();
-        if (length > BlobReference.MaxBytes) return Results.StatusCode(413);
-        if (!request.Headers.TryGetValue(HashHeader, out var hashes) || hashes.Count != 1 ||
-            hashes[0] is not string hash)
-            return Results.BadRequest();
-        var digest = new WorkerContract.Digest(length, hash);
-        BlobReference expected;
-        try { expected = BlobReference.FromDigest(digest); }
-        catch (ArgumentException) { return Results.BadRequest(); }
-
-        // Set Kestrel's endpoint-specific size budget before reading any
-        // bytes. Other endpoints retain their normal server limit.
-        var limit = http.Features.Get<IHttpMaxRequestBodySizeFeature>();
-        if (limit is null || limit.IsReadOnly) return Results.StatusCode(503);
-        limit.MaxRequestBodySize = length;
+        var error = BinaryIngress.ReadReference(http, BlobReference.MaxBytes, out var expected);
+        if (error != 0 || expected is null) return Results.StatusCode(error == 0 ? 503 : error);
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(http.RequestAborted);
         budget.CancelAfter(TimeSpan.FromMinutes(3));
         var token = budget.Token;
@@ -78,13 +57,7 @@ internal static class PublicationApi
         // it never starts another writer or overwrites a reservation.
         if (!admission.Created) return Receipt(admission.Job);
 
-        int failure = 0;
-        try { await store.PutAsync(request.Body, digest, token); }
-        catch (BlobContentMismatchException) { failure = 400; }
-        catch (BadHttpRequestException error) { failure = error.StatusCode; }
-        catch (OperationCanceledException) { failure = 408; }
-        catch (IOException) { failure = 503; }
-        catch (UnauthorizedAccessException) { failure = 503; }
+        var failure = await BinaryIngress.StoreAsync(store, http.Request.Body, expected, token);
 
         // Complete even after the client disconnects. If SQL is unavailable
         // the persistent uploading reservation blocks unsafe reuse until

@@ -2,7 +2,7 @@ openapi: 3.1.0
 info:
   title: LOCUS private API
   version: 1.0.0
-  description: Development-only API with optional authenticated map publication ingress. No token issuance or score submission endpoints.
+  description: Development-only API with opt-in map publication, server attempts and replay admission. No token issuance or competitive score approval.
 servers:
   - url: http://127.0.0.1:5080
 paths:
@@ -117,6 +117,109 @@ paths:
         '401': {description: Missing or invalid access token}
         '403': {description: Player authorization denied}
         '404': {description: Unknown request for this player}
+  /api/v1/attempts/{requestId}:
+    parameters:
+      - $ref: '#/components/parameters/AttemptRequestId'
+    put:
+      operationId: issueAttempt
+      security:
+        - PlayerBearer: []
+      description: Issues an owner-scoped attempt for a current package-backed published revision. Random seed and rule versions are server-selected. Exact retries return the existing attempt, even after expiry.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [revisionId, ratePercent, modFlags]
+              properties:
+                revisionId: {type: string, format: uuid}
+                ratePercent: {type: integer, minimum: 50, maximum: 150}
+                modFlags: {type: integer, minimum: 0, maximum: 511, description: Mutually exclusive flags and Autoplay are rejected}
+      responses:
+        '201':
+          description: Issued attempt
+          headers:
+            Location: {schema: {type: string}}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Attempt'}
+        '200':
+          description: Existing attempt with identical settings
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Attempt'}
+        '400': {description: Invalid identity, JSON or settings}
+        '401': {description: Missing or invalid access token}
+        '403': {description: Player authorization denied}
+        '404': {description: Revision unavailable for new attempts}
+        '408': {description: Request deadline exceeded}
+        '409': {description: Request UUID already bound to other settings}
+        '411': {description: Exact Content-Length required}
+        '413': {description: JSON exceeds 1024 bytes}
+        '415': {description: Unsupported content type or encoding}
+        '429': {description: Attempt quota exceeded}
+        '503': {description: Request size boundary unavailable}
+    get:
+      operationId: attemptStatus
+      security:
+        - PlayerBearer: []
+      responses:
+        '200':
+          description: Owner-scoped attempt state, not cacheable
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Attempt'}
+        '401': {description: Missing or invalid access token}
+        '403': {description: Player authorization denied}
+        '404': {description: Unknown attempt for this player}
+  /api/v1/attempts/{requestId}/replay:
+    parameters:
+      - $ref: '#/components/parameters/AttemptRequestId'
+    put:
+      operationId: uploadAttemptReplay
+      security:
+        - PlayerBearer: []
+      description: Admits raw LOCREP04 bytes for an issued attempt. No score fields are accepted. Queued does not mean verified or ranked.
+      parameters:
+        - name: X-Content-SHA256
+          in: header
+          required: true
+          schema: {type: string, pattern: '^[0-9a-f]{64}$'}
+        - name: Content-Length
+          in: header
+          required: true
+          schema: {type: integer, minimum: 1, maximum: 18000036}
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema: {type: string, format: binary}
+      responses:
+        '202':
+          description: Replay stored and queued, or existing pending submission
+          headers:
+            Location: {schema: {type: string}}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Attempt'}
+        '200':
+          description: Existing terminal submission
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Attempt'}
+        '400': {description: Invalid request or digest mismatch}
+        '401': {description: Missing or invalid access token}
+        '403': {description: Player authorization denied}
+        '404': {description: Unknown attempt for this player}
+        '408': {description: Upload deadline exceeded}
+        '409': {description: Attempt expired or unavailable, incompatible rules, or conflicting replay}
+        '411': {description: Exact Content-Length required}
+        '413': {description: Replay exceeds protocol byte limit}
+        '415': {description: Unsupported content type or encoding}
+        '429': {description: Replay admission quota exceeded}
+        '503': {description: Storage or request size boundary unavailable}
   /api/v1/maps:
     get:
       operationId: listMaps
@@ -189,6 +292,11 @@ components:
       scheme: bearer
       bearerFormat: JWT
   parameters:
+    AttemptRequestId:
+      name: requestId
+      in: path
+      required: true
+      schema: {type: string, format: uuid}
     Limit:
       name: limit
       in: query
@@ -199,6 +307,26 @@ components:
       required: true
       schema: {type: string, format: uuid}
   schemas:
+    Attempt:
+      type: object
+      required: [id, requestId, revisionId, gameplaySha256, audioDurationMs, ratePercent, modFlags, modSeed, judgementVersion, difficultyVersion, performanceVersion, issuedAt, expiresAt, state, replaySha256, replayBytes]
+      properties:
+        id: {type: string, format: uuid}
+        requestId: {type: string, format: uuid}
+        revisionId: {type: string, format: uuid}
+        gameplaySha256: {type: string, pattern: '^[0-9a-f]{64}$'}
+        audioDurationMs: {type: integer, minimum: 1, maximum: 86400000}
+        ratePercent: {type: integer, minimum: 50, maximum: 150}
+        modFlags: {type: integer, minimum: 0, maximum: 511}
+        modSeed: {type: integer, minimum: 0, maximum: 4294967295}
+        judgementVersion: {type: integer}
+        difficultyVersion: {type: integer}
+        performanceVersion: {type: integer}
+        issuedAt: {type: string, format: date-time}
+        expiresAt: {type: string, format: date-time}
+        state: {type: string, enum: [issued, expired, uploading, queued, running, verified, rejected, failed]}
+        replaySha256: {type: [string, 'null'], pattern: '^[0-9a-f]{64}$'}
+        replayBytes: {type: [integer, 'null'], minimum: 1, maximum: 18000036}
     PublicationJob:
       type: object
       required: [id, requestId, archiveSha256, archiveBytes, state, runs, publicationId]

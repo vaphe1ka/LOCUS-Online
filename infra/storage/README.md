@@ -35,6 +35,9 @@ all required object puts return successfully. The private publication queue also
 validation, including terminal jobs. Future GC must account for these
 references. Private HTTP ingestion reserves quota and a durable input
 reference before streaming into the store; it is disabled by default.
+Server-issued attempts also retain replay references across upload, queue and
+terminal states; they use the same ingress slots and their own retained-byte
+budgets. Future GC must include both publication jobs and attempts.
 An interrupted job can leave unreferenced complete objects or pending
 files, but must not expose a partial object under a content key.
 No automatic GC yet; reconcile only with a future reference-aware,
