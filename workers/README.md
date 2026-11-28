@@ -58,10 +58,11 @@ Do not pass worker error text directly to public HTTP clients.
 A mathematically correct replay can be fabricated. This worker does not
 prove human input, authenticate users, issue server revision IDs, implement
 idempotency, decide rank eligibility or write a database. Independent media inspection is implemented as a separate image/operator
-command (see [isolation](../infra/worker/README.md)); session policy and API integration are separate gates.
+command (see [isolation](../infra/worker/README.md)); server-issued attempts, durable replay admission and private scheduled verification now bind this worker to immutable package assets and atomic score persistence. Ranking policy and native submission integration remain separate gates.
 The initial operator-only Linux container isolation is implemented.
 The worker currently revalidates and hashes the whole staged package on
-each job. Cache immutable verified revisions only after a measured need
+each job. The scheduler reconstructs it from verified individual blobs,
+not repeated ZIP extraction or FFmpeg decoding. Cache immutable verified revisions only after a measured need
 and an explicit trusted-storage boundary.
 
 The read-only validate-timing command returns a timingValidation envelope

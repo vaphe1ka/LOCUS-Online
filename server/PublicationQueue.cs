@@ -7,7 +7,6 @@ namespace Locus.Server;
 // No HTTP process needs Docker or a staging mount.
 internal static class PublicationQueue
 {
-    private const int SchedulerLock = 1279872087;
     private const int MaxPending = 32;
     private const int MaxOwnerPending = 2;
     private const long MaxPendingBytes = 2L * 1024 * 1024 * 1024;
@@ -141,32 +140,10 @@ internal static class PublicationQueue
         return await OneAsync(command, ct) ?? throw new InvalidOperationException("Upload reservation not available.");
     }
 
-    // Non-pooled session lock coordinates run/recover commands. The durable
-    // running slot additionally survives process or database disconnect.
-    private static async Task<NpgsqlConnection> OpenSchedulerAsync(CancellationToken ct)
-    {
-        var settings = new NpgsqlConnectionStringBuilder(
-            Environment.GetEnvironmentVariable("ConnectionStrings__Locus") ?? throw new InvalidOperationException("Database required."))
-        { Pooling = false };
-        var connection = new NpgsqlConnection(settings.ConnectionString);
-        try
-        {
-            await connection.OpenAsync(ct);
-            await using var gate = Command(connection, null, "SELECT pg_try_advisory_lock(@key)", ("key", SchedulerLock));
-            if (await gate.ExecuteScalarAsync(ct) is not true)
-                throw new InvalidOperationException("Another scheduler is active.");
-            return connection;
-        }
-        catch { await connection.DisposeAsync(); throw; }
-    }
-
     private static async Task<Job?> ClaimAsync(NpgsqlConnection connection, CancellationToken ct)
     {
         await using var tx = await connection.BeginTransactionAsync(ct);
-        await using (var blocked = Command(connection, tx,
-            "SELECT EXISTS(SELECT 1 FROM publication_jobs WHERE state='running')"))
-            if (await blocked.ExecuteScalarAsync(ct) is true)
-                throw new InvalidOperationException("Interrupted job requires operator reconciliation.");
+        await WorkerScheduler.RequireNoRunningAsync(connection, tx, ct);
         Job? job;
         await using (var claim = Command(connection, tx, """
             UPDATE publication_jobs SET state='running', runs=runs+1
@@ -189,49 +166,12 @@ internal static class PublicationQueue
         return await OneAsync(command, ct) ?? throw new InvalidOperationException("Missing running job.");
     }
 
-    private static void RequireEmpty(string path)
-    {
-        if (Directory.EnumerateFileSystemEntries(path).Any())
-            throw new InvalidOperationException("Scheduler work directory is not empty.");
-    }
-
-    private static void CleanStage(string stage)
-    {
-        // Never recurse through worker-controlled directories. Unexpected
-        // entries require operator inspection; the running slot stays held.
-        foreach (var entry in Directory.EnumerateFileSystemEntries(stage))
-        {
-            _ = LinuxPrivateFiles.RegularSize(entry, BlobReference.MaxBytes);
-            File.Delete(entry);
-        }
-    }
-
-    private static (FileBlobStore Store, string Stage, string Input) Workspace(string stagePath, string inputPath)
-    {
-        if (!OperatingSystem.IsLinux()) throw new PlatformNotSupportedException();
-        var store = FileBlobStore.Open(Environment.GetEnvironmentVariable("LOCUS_OBJECT_ROOT"));
-        var stage = WorkerContainer.SafePath(stagePath, true);
-        var input = WorkerContainer.SafePath(inputPath, true);
-        LinuxPrivateFiles.RequirePrivateDirectory(stage);
-        LinuxPrivateFiles.RequirePrivateDirectory(input);
-        store.RequireSeparate(stage);
-        store.RequireSeparate(input);
-        if (stage == input || stage.StartsWith(input + "/", StringComparison.Ordinal) ||
-            input.StartsWith(stage + "/", StringComparison.Ordinal))
-            throw new InvalidOperationException("Scheduler input and stage must be separate.");
-
-        return (store, stage, input);
-    }
-
     private static async Task<Job?> RunOneAsync(NpgsqlDataSource db, string stagePath,
         string inputPath, CancellationToken ct)
     {
-        if (!OperatingSystem.IsLinux()) throw new PlatformNotSupportedException();
-        var (store, stage, input) = Workspace(stagePath, inputPath);
-        await using var scheduler = await OpenSchedulerAsync(ct);
-        await WorkerContainer.RequireNoContainersAsync(ct);
-        WorkerContainer.ValidateStage(stage);
-        RequireEmpty(input);
+        var workspace = WorkerScheduler.Workspace.Open(stagePath, inputPath);
+        await using var scheduler = await WorkerScheduler.OpenAsync(ct);
+        await workspace.RequireCleanAsync(ct);
         var job = await ClaimAsync(scheduler, ct);
         if (job is null) return null;
         // No cleanup on unexpected infrastructure errors: an orphan may
@@ -242,17 +182,10 @@ internal static class PublicationQueue
             if (await active.ExecuteScalarAsync(ct) is not Guid)
                 return await FinishAsync(scheduler, job.Id, null, ct);
         }
-        var archive = Path.Combine(input, "input.locuspack");
-        await using (var source = await store.OpenVerifiedAsync(new(job.ArchiveBytes, job.ArchiveSha256), ct))
-        await using (var destination = new FileStream(archive, new FileStreamOptions
-        {
-            Mode = FileMode.CreateNew, Access = FileAccess.Write, Share = FileShare.None,
-            Options = FileOptions.Asynchronous | FileOptions.SequentialScan,
-            UnixCreateMode = LinuxPrivateFiles.PendingMode
-        }))
-            await source.CopyToAsync(destination, 65536, ct);
+        var archive = Path.Combine(workspace.Input, "input.locuspack");
+        await workspace.CopyVerifiedAsync(new(job.ArchiveBytes, job.ArchiveSha256), archive, ct);
 
-        var package = await PackageStorage.StoreAsync(archive, stage, ct);
+        var package = await PackageStorage.StoreAsync(archive, workspace.Stage, ct);
         Guid? publication = null;
         if (package is not null)
         {
@@ -260,7 +193,7 @@ internal static class PublicationQueue
             catch (UnauthorizedAccessException) { /* account disabled while preparing */ }
         }
         // The isolated calls returned, including confirmed container cleanup.
-        CleanStage(stage);
+        workspace.CleanStage();
         File.Delete(archive);
         return await FinishAsync(scheduler, job.Id, publication, ct);
     }
@@ -269,11 +202,9 @@ internal static class PublicationQueue
     {
         // Operator must have stopped the scheduler, reconciled all containers
         // and cleared both dedicated work directories before invoking this.
-        var (_, stage, input) = Workspace(stagePath, inputPath);
-        await using var scheduler = await OpenSchedulerAsync(ct);
-        await WorkerContainer.RequireNoContainersAsync(ct);
-        WorkerContainer.ValidateStage(stage);
-        RequireEmpty(input);
+        var workspace = WorkerScheduler.Workspace.Open(stagePath, inputPath);
+        await using var scheduler = await WorkerScheduler.OpenAsync(ct);
+        await workspace.RequireCleanAsync(ct);
         await using var command = Command(scheduler, null, """
             UPDATE publication_jobs SET
                 state=CASE WHEN runs<3 THEN 'queued' ELSE 'failed' END,

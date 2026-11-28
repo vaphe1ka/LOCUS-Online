@@ -333,6 +333,111 @@ def attempt_tests(valid, publication):
     issue(route())
     issue(route(), expected=429)
     print("Server attempt and replay admission passed.")
+    return path, random_path, revision
+
+def verification_tests(env, valid, path, random_path, revision):
+    work = Path(sys.argv[3]).resolve()
+    stage, inputs = work / "stage", work / "queue-input"
+    beta_token = token("beta")
+    first = request(path, valid)
+    second = request(path, beta_token)
+    def scalar(statement):
+        return subprocess.check_output(
+            ["psql", "-X", "-qAt", "-v", "ON_ERROR_STOP=1", "-h", "127.0.0.1",
+             "-U", "locus", "-d", "locus", "-c", statement], text=True, timeout=30).strip()
+    def command(*args, expected=0):
+        proc = subprocess.run(["dotnet", str(dll), *map(str, args)], env=env,
+                              capture_output=True, text=True, timeout=500)
+        assert proc.returncode == expected, (args, proc.returncode, proc.stdout, proc.stderr)
+        if expected:
+            assert not proc.stdout
+            return None
+        return json.loads(proc.stdout)
+    def run(expected=0):
+        return command("replay-queue", "run-one", stage, inputs, expected=expected)
+    def recover(attempt, expected=0):
+        return command("replay-queue", "recover", attempt["id"], stage, inputs, "--reconciled", expected=expected)
+
+    request(path + "/score", valid, 404)
+    request(path + "/score", None, 401)
+    # A publication scheduler crash must block the replay scheduler too.
+    # Use a real previously admitted terminal job as a trusted test fixture.
+    job = scalar("SELECT id FROM publication_jobs WHERE state='failed' AND runs=3 LIMIT 1")
+    assert uuid.UUID(job)
+    sql(f"UPDATE publication_jobs SET state='running',finished_at=NULL WHERE id='{job}'")
+    try:
+        run(expected=1)
+        assert request(path, valid)["state"] == "queued"
+    finally:
+        sql(f"UPDATE publication_jobs SET state='failed',finished_at=now() WHERE id='{job}'")
+
+    # Fail the score transaction after C++ has evaluated the real replay.
+    # No partial score or verified state may survive. The persistent slot
+    # must block both queues even though no worker container remains.
+    sql("""CREATE FUNCTION ci_reject_score() RETURNS trigger LANGUAGE plpgsql AS $score$
+    BEGIN RAISE EXCEPTION 'injected score failure'; END; $score$;
+    CREATE TRIGGER ci_reject_score BEFORE UPDATE ON attempts
+    FOR EACH ROW WHEN (NEW.state='verified') EXECUTE FUNCTION ci_reject_score()""")
+    try:
+        run(expected=1)
+        assert request(path, valid)["state"] == "running"
+        request(path + "/score", valid, 404)
+        assert scalar(f"SELECT count(*) FROM verified_scores WHERE attempt_id='{first["id"]}'") == "0"
+        assert not list(stage.iterdir()) and not list(inputs.iterdir())
+        run(expected=1)
+        command("publication-queue", "run-one", stage, inputs, expected=1)
+        marker = inputs / "leftover"
+        marker.write_bytes(b"operator must reconcile")
+        try:
+            recover(first, expected=1)
+        finally:
+            marker.unlink()
+    finally:
+        sql("DROP TRIGGER ci_reject_score ON attempts; DROP FUNCTION ci_reject_score()")
+    assert recover(first)["state"] == "queued"
+
+    # Historical published revisions are still valid for issued attempts.
+    sql(f"UPDATE revisions SET is_current=false,ranked=true WHERE id='{revision}'")
+    try:
+        result = run()
+        assert result == {"attemptId": first["id"], "state": "verified"}
+        verified = request(path, valid)
+        assert verified["state"] == "verified"
+        score = request(path + "/score", valid)
+        golden = json.loads((work / "score.json").read_text())
+        assert score["attemptId"] == first["id"]
+        assert score["perfect"] == 3 and score["accuracyPercent"] == 100
+        assert score["maxCombo"] == 3 and score["timedHits"] == 3
+        assert score["histogram"] == golden["histogram"]
+        assert not score["rankApproved"] and score["pp"] >= 0
+        assert score["difficultyVersion"] == 4 and score["performanceVersion"] == 1
+        assert scalar(f"SELECT verification_runs FROM attempts WHERE id='{first["id"]}'") == "2"
+        assert request(f"/api/v1/revisions/{revision}/leaderboard")["items"] == []
+        request(path + "/score", beta_token, 404)
+
+        # Disable the second account before execution: it is rejected
+        # without a score, despite having submitted mathematically valid bytes.
+        sql(f"UPDATE players SET active=false WHERE id='{beta}'")
+        try:
+            assert run() == {"attemptId": second["id"], "state": "rejected"}
+        finally:
+            sql(f"UPDATE players SET active=true WHERE id='{beta}'")
+        request(path + "/score", beta_token, 404)
+    finally:
+        sql(f"UPDATE revisions SET is_current=true,ranked=false WHERE id='{revision}'")
+
+    # A replay with wrong offset/settings is rejected by the C++ verifier.
+    data = (work / "offset.replay").read_bytes()
+    headers = {"Content-Type": "application/octet-stream",
+               "X-Content-SHA256": hashlib.sha256(data).hexdigest()}
+    queued = request(random_path + "/replay", valid, 202, "PUT", data, headers)
+    assert run() == {"attemptId": queued["id"], "state": "rejected"}
+    request(random_path + "/score", valid, 404)
+    assert request(random_path, valid)["state"] == "rejected"
+    assert run()["state"] == "idle"
+    assert not list(stage.iterdir()) and not list(inputs.iterdir())
+    assert scalar(f"SELECT count(*) FROM verified_scores WHERE attempt_id='{first["id"]}'") == "1"
+    print("Transactional replay verification passed.")
 
 @contextmanager
 def running(env):
@@ -401,7 +506,8 @@ try:
             sql(f"UPDATE players SET active=true WHERE id='{alpha}'")
         assert request(bearer=valid)["id"] == alpha
         publication = publication_tests(env, valid)
-        attempt_tests(valid, publication)
+        path, random_path, revision = attempt_tests(valid, publication)
+        verification_tests(env, valid, path, random_path, revision)
         sql(f"DELETE FROM player_identities WHERE issuer='{issuer}' AND subject='alpha'")
         request(bearer=valid, expected=403)
         request("/api/v1/maps")

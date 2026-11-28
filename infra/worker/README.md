@@ -56,7 +56,7 @@ The 60-second process budget includes container startup. Cleanup has a
 separate 10-second budget. A daemon failure can leave an orphan; the
 operator must reconcile containers labeled org.locus.worker=1 after
 recovery. Do not run a broad reaper while live jobs are active. The private durable
-publication scheduler refuses to claim or recover work if any labeled
+publication and replay schedulers share one execution gate and refuse to claim or recover work if any labeled
 container remains, and keeps a persistent running slot after an unexpected
 failure. Do not run direct worker commands concurrently with it on its host.
 See [server queue setup](../../server/README.md#private-durable-publication-queue).

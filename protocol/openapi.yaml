@@ -220,6 +220,23 @@ paths:
         '415': {description: Unsupported content type or encoding}
         '429': {description: Replay admission quota exceeded}
         '503': {description: Storage or request size boundary unavailable}
+  /api/v1/attempts/{requestId}/score:
+    parameters:
+      - $ref: '#/components/parameters/AttemptRequestId'
+    get:
+      operationId: verifiedAttemptScore
+      security:
+        - PlayerBearer: []
+      description: Returns the stored C++ verifier result only after atomic verification commit. Mathematical verification is not ranking approval.
+      responses:
+        '200':
+          description: Owner-scoped verified score, not cacheable
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/VerifiedAttemptScore'}
+        '401': {description: Missing or invalid access token}
+        '403': {description: Player authorization denied}
+        '404': {description: Unknown or not verified for this player}
   /api/v1/maps:
     get:
       operationId: listMaps
@@ -307,6 +324,30 @@ components:
       required: true
       schema: {type: string, format: uuid}
   schemas:
+    VerifiedAttemptScore:
+      type: object
+      required: [attemptId, perfect, good, bad, miss, maxCombo, accuracyPercent, difficultyVersion, performanceVersion, pp, rankApproved, stars, timedHits, meanErrorMs, unstableRate, histogram]
+      properties:
+        attemptId: {type: string, format: uuid}
+        perfect: {type: integer, minimum: 0}
+        good: {type: integer, minimum: 0}
+        bad: {type: integer, minimum: 0}
+        miss: {type: integer, minimum: 0}
+        maxCombo: {type: integer, minimum: 0}
+        accuracyPercent: {type: number, minimum: 0, maximum: 100}
+        difficultyVersion: {type: integer}
+        performanceVersion: {type: integer}
+        pp: {type: number, minimum: 0}
+        rankApproved: {type: boolean}
+        stars: {type: number, minimum: 0}
+        timedHits: {type: integer, minimum: 0}
+        meanErrorMs: {type: number}
+        unstableRate: {type: number, minimum: 0}
+        histogram:
+          type: array
+          minItems: 36
+          maxItems: 36
+          items: {type: integer, minimum: 0}
     Attempt:
       type: object
       required: [id, requestId, revisionId, gameplaySha256, audioDurationMs, ratePercent, modFlags, modSeed, judgementVersion, difficultyVersion, performanceVersion, issuedAt, expiresAt, state, replaySha256, replayBytes]

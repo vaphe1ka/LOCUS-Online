@@ -13,6 +13,7 @@ internal static class AttemptApi
         IBlobStore store = FileBlobStore.Open(Environment.GetEnvironmentVariable("LOCUS_OBJECT_ROOT"));
         app.MapPut(Route, IssueAsync).RequireAuthorization(PlayerAuth.Policy);
         app.MapGet(Route, StatusAsync).RequireAuthorization(PlayerAuth.Policy);
+        app.MapGet(Route + "/score", ScoreAsync).RequireAuthorization(PlayerAuth.Policy);
         app.MapPut(Route + "/replay", (Guid requestId, HttpContext http, CurrentPlayer player, NpgsqlDataSource db) =>
             ReplayAsync(requestId, http, player, db, store)).RequireAuthorization(PlayerAuth.Policy);
     }
@@ -26,6 +27,13 @@ internal static class AttemptApi
     {
         var attempt = await ServerAttempts.FindAsync(db, Owner(player), requestId, ct);
         return attempt is null ? Results.NotFound() : Results.Ok(attempt);
+    }
+
+    private static async Task<IResult> ScoreAsync(Guid requestId, CurrentPlayer player,
+        NpgsqlDataSource db, CancellationToken ct)
+    {
+        var score = await ReplayVerification.FindScoreAsync(db, Owner(player), requestId, ct);
+        return score is null ? Results.NotFound() : Results.Ok(score);
     }
 
     private static async Task<IResult> IssueAsync(Guid requestId, HttpContext http,

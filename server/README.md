@@ -29,7 +29,7 @@ dotnet run --project server
 Default URL: http://127.0.0.1:5080. Do not expose externally. The migration
 is explicit, transactionally applied under an advisory lock, and records
 a checksum. Re-running it is safe; an incompatible migration history
-fails. The schema is now version 6. Numbered embedded migrations are append-only;
+fails. The schema is now version 7. Numbered embedded migrations are append-only;
 a valid older prefix is upgraded atomically. Gaps, unknown versions and
 checksum mismatches are rejected. Readiness checks the complete history,
 not just its largest version. Production will require distinct migration
@@ -363,9 +363,54 @@ after stopping all API writers and reconciling the store:
 dotnet run --project server -- abort-replay-upload ATTEMPT_UUID --api-stopped
 ```
 
-The independent replay verifier, verified-score persistence and ranking
-approval are not yet connected. Queued is not verified; no leaderboard
-entry is created by these endpoints.
+Queued is not verified. The independent verifier below produces
+mathematical results; no public leaderboard entry is approved by it.
+
+## Independent replay verification
+
+```sh
+dotnet run --project server -- replay-queue run-one /private/empty-stage /private/queue-input
+```
+
+The publication and replay commands share a non-pooled PostgreSQL
+scheduler lock, persistent running-state checks, a bounded private
+workspace and container reconciliation. Run only one scheduled job
+at a time across both queues. Each command selects the oldest queued
+job of its own type; operator supervision chooses between the two.
+No HTTP process runs a worker.
+
+The verifier restores each validated flat package asset directly from
+the immutable publication inventory using verified object reads.
+No archive extraction or media re-decoding per attempt. The original
+revision, server-selected duration, exact gameplay hash, authoring
+difficulty ID, rule versions, rate and seed bind the replay evaluation.
+C++ revalidates the stage and computes all gameplay results. The server
+checks the typed response and revision key count; no score math is
+implemented in the persistence path. Active player and publication
+visibility are checked before processing and again under transaction
+locks at commit. A newer current revision does not invalidate an
+already-issued attempt against the old published revision.
+
+The score (grades, combo, accuracy, stars, PP, timing statistics,
+histogram and versions) and attempt state verified commit in one
+PostgreSQL transaction. A rejected replay has no score row. The
+rank_approved flag remains false, including on ranked maps.
+GET /api/v1/attempts/{requestId}/score returns the verified result
+only to its owner; unknown/unverified attempts return 404.
+
+Unexpected storage, worker, cleanup or DB failures retain the running
+claim and block both job queues. After stopping the scheduler,
+confirming no labeled containers remain and clearing both work
+directories, recover explicitly:
+
+```sh
+dotnet run --project server -- replay-queue recover ATTEMPT_UUID /private/empty-stage /private/queue-input --reconciled
+```
+
+Recovery requeues or marks failed after three claims. The score insert
+and verified state are atomic; a lost commit response cannot produce
+a second score. No automatic ranked approval, cheat detection, or
+distributed scheduling yet.
 
 ## Current boundaries
 
@@ -378,15 +423,17 @@ identity deployment exists; Keycloak is selected for private development. The HT
 package-backed records. Schema v3 adds immutable package inventories and
 revision links; synthetic developer records from v1 may lack those links.
 Schema v4 adds the durable publication queue; v5 adds ingress reservations;
-v6 extends attempts with issuance, rule versions and replay admission state.
-No scheduled replay verification, score approval workflow, global PP or frontend yet.
+v6 extends attempts with issuance, rule versions and replay admission state;
+v7 adds verification claims and full score statistics.
+Scheduled private replay verification and atomic score persistence are implemented.
+No score approval workflow, global PP or frontend yet.
 Private filesystem blob storage is implemented; production S3-compatible
 storage and lifecycle controls remain pending.
-Next: independent replay verification from immutable stored packages and
-transactional verified-score persistence using validated worker DTOs.
+Next: native client integration and private end-to-end gameplay, including
+immutable map download and durable account-scoped submission retries.
 
 CI builds the actual C++ executable and .NET service, exercises concurrent
-fresh migrations, a v1-to-v6 upgrade, invalid history rejection and identity
+fresh migrations, a v1-to-v7 upgrade, invalid history rejection and identity
 constraints on PostgreSQL, and checks the operator process bridge and HTTP
 visibility/ranking/pagination, real TLS discovery, invalid JWT rejection and
 active-player authorization. Authenticated ingress tests cover streaming,

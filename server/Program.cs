@@ -16,6 +16,11 @@ if (args.Length > 0 && args[0] == "abort-replay-upload")
     try { return await ServerAttempts.AbortUploadAsync(args[1..], CancellationToken.None); }
     catch (Exception) { Console.Error.WriteLine("Replay upload reconciliation failed."); return 1; }
 }
+if (args.Length > 0 && args[0] == "replay-queue")
+{
+    try { return await ReplayVerification.RunAsync(args[1..], CancellationToken.None); }
+    catch (Exception) { Console.Error.WriteLine("Replay verification operation failed."); return 1; }
+}
 if (args.Length > 0 && args[0] == "publication-queue")
 {
     try { return await PublicationQueue.RunAsync(args[1..], CancellationToken.None); }
