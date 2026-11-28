@@ -45,3 +45,8 @@ race-safe lifecycle protocol. For now clean pending names only when all
 writers are stopped. Production requires capacity/admission quotas,
 backups, integrity scrubbing, independent read/write credentials,
 durable staging, object lifecycle and S3 conditional-create semantics.
+
+Private revision delivery uses the verified read interface to stream an
+exact published archive after integrity checking. HTTP never accepts an
+object key from a client. Native clients must independently verify size
+and SHA-256. Distributed read admission and CDN delivery are pending.

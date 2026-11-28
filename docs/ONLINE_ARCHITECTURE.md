@@ -237,6 +237,15 @@ revisions. Verify content digests before installing downloads; rate-limit
 uploads/downloads and enforce per-account quotas. Do not reuse the local
 merge behavior to overwrite a published immutable revision.
 
+Private authenticated delivery is implemented by exact revision UUID:
+metadata includes the immutable archive digest/length and gameplay/asset
+identities, and a bounded streaming endpoint returns the original archive
+only after store integrity verification. Historical published revisions are
+addressable; a withdrawn sibling blocks the whole publication archive.
+No native binary streaming or immutable local install mapping yet. The
+initial transfer budget is process-local; distributed admission, moderation
+and revocable object delivery remain production gates.
+
 Suggested publication model: draft/private, pending review, unranked,
 ranked/loved (policy to be defined), archived/disabled. Publication and
 ranking eligibility are separate decisions. Only authorized owners or
@@ -309,7 +318,10 @@ cryptography or premature optimization; benchmark the actual service.
    shares the publication scheduler lock and persistent running gate,
    invokes C++ and atomically commits typed scores and attempt state.
    Owner-scoped score API implemented; ranking approval remains separate.
-7. W4.4: native HTTPS transport and private end-to-end gameplay slice.
+7. W4.4: private immutable revision descriptor and authenticated archive
+   delivery implemented. Native streaming transport, validated local
+   revision mapping, server attempt/replay integration and end-to-end
+   gameplay remain pending.
 
 Only after these gates proceed to broader catalog, online projections and
 public hosting. Public competition still requires W6 acceptance.

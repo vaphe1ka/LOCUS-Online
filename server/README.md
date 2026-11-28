@@ -204,7 +204,8 @@ difficulty-version retries return the same publication and revision IDs,
 even after a newer publication, without reactivating the old version.
 New revisions are published unranked. Ranking approval is separate.
 Failed transactions leave no partial catalog metadata but may leave
-unreferenced objects. No public upload, job admission or download yet.
+unreferenced objects. Private upload admission and authenticated delivery
+are available with explicit opt-in; public hosting is not enabled.
 
 ## Private durable publication queue
 
@@ -412,6 +413,46 @@ and verified state are atomic; a lost commit response cannot produce
 a second score. No automatic ranked approval, cheat detection, or
 distributed scheduling yet.
 
+## Immutable revision delivery (private opt-in)
+
+```sh
+export Delivery__HttpEnabled=true
+export LOCUS_OBJECT_ROOT=/private/objects
+dotnet run --project server
+```
+
+An active authenticated player can GET /api/v1/revisions/{id}/package
+to obtain the exact publication, set, server difficulty and authoring
+difficulty identities, gameplay/manifest/chart/audio/archive SHA-256,
+archive size, decoded audio duration and difficulty version.
+The descriptor does not expose filesystem keys or client-selected paths.
+
+GET /api/v1/revisions/{id}/package/archive streams the original archive
+with exact Content-Length and X-Content-SHA256. The store verifies the
+full digest before any successful binary response. No archive parsing,
+worker launch, full-body RAM buffering or SQL transaction during the
+transfer. The server rechecks visibility and active account after
+opening the verified stream; an already-started transfer cannot retract
+bytes already sent. The client must verify exact size and SHA-256
+independently, validate the extracted package and compare the selected
+authoring difficulty's gameplay identity before a safe local install.
+A downloaded chart must not silently overwrite an edited local chart.
+
+Published historical revisions remain independently addressable even
+after a new current revision is published. Synthetic rows without a
+durable package are not deliverable. If any revision of the same
+publication is not published, its entire archive is unavailable (the
+archive contains every difficulty). Withdrawal is not global
+content-hash moderation across independent publications.
+
+Both endpoints require locus.player and return no-store responses.
+The initial single-process transfer limit is two concurrent downloads
+globally, one per player, with a three-minute deadline including the
+integrity check; excess requests receive 429. No Range requests, CDN,
+signed URLs, distributed bandwidth quotas or automatic cache eviction.
+Delivery remains disabled by default. Native streaming download,
+local revision binding and installation are the next client work.
+
 ## Current boundaries
 
 SQL defines server IDs, ownership, published revision references, attempt
@@ -429,8 +470,8 @@ Scheduled private replay verification and atomic score persistence are implement
 No score approval workflow, global PP or frontend yet.
 Private filesystem blob storage is implemented; production S3-compatible
 storage and lifecycle controls remain pending.
-Next: native client integration and private end-to-end gameplay, including
-immutable map download and durable account-scoped submission retries.
+Next: native streaming download and validated immutable revision binding,
+then private end-to-end gameplay and durable account-scoped submission retries.
 
 CI builds the actual C++ executable and .NET service, exercises concurrent
 fresh migrations, a v1-to-v7 upgrade, invalid history rejection and identity
@@ -438,7 +479,8 @@ constraints on PostgreSQL, and checks the operator process bridge and HTTP
 visibility/ranking/pagination, real TLS discovery, invalid JWT rejection and
 active-player authorization. Authenticated ingress tests cover streaming,
 pre-body reservation, owner isolation, quotas, digest mismatch and the
-real scheduler. Publication CI uses real workers and tests
+real scheduler. Delivery tests cover real JWT, exact old/new archive bytes,
+withdrawal and missing/corrupted objects. Publication CI uses real workers and tests
 retry identity, account isolation, rollback and catalog visibility. CI also exercises the actual imported Keycloak
 realm, browser-form authorization code with PKCE, provisioning rollback,
 ID-token rejection and refresh rotation. The local game has no network dependency.

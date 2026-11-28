@@ -79,7 +79,7 @@ def request(path="/api/v1/me", bearer=None, expected=200, method="GET", data=Non
         response = error
     with response:
         assert response.code == expected, (path, response.code, expected, response.read())
-        if path == "/api/v1/me" or path.startswith(("/api/v1/map-publications/", "/api/v1/attempts/")):
+        if path == "/api/v1/me" or path.startswith(("/api/v1/map-publications/", "/api/v1/attempts/", "/api/v1/revisions/")):
             assert response.headers.get("Cache-Control") == "no-store"
         if expected == 401:
             assert response.headers.get("WWW-Authenticate", "").startswith("Bearer")
@@ -186,6 +186,91 @@ def publication_tests(env, valid):
     upload(route(), good, expected=429)
     print("Authenticated publication ingress passed.")
     return done["publicationId"]
+
+def delivery_tests(valid):
+    work = Path(sys.argv[3]).resolve()
+    def scalar(statement):
+        return subprocess.check_output(
+            ["psql", "-X", "-qAt", "-v", "ON_ERROR_STOP=1", "-h", "127.0.0.1",
+             "-U", "locus", "-d", "locus", "-c", statement], text=True, timeout=30).strip()
+    owner = "00000000-0000-0000-0000-000000000011"
+    ids = scalar(f"""SELECT r.id FROM revisions r JOIN difficulties d ON d.id=r.difficulty_id
+        JOIN song_sets s ON s.id=d.set_id WHERE s.owner_id='{owner}' ORDER BY r.is_current""").splitlines()
+    assert len(ids) == 2
+    old, new = ids
+    def route(revision):
+        return "/api/v1/revisions/" + revision + "/package"
+    def archive(path, bearer=valid, expected=200, extra=None):
+        headers = dict(extra or {})
+        if bearer is not None:
+            headers["Authorization"] = "Bearer " + bearer
+        req = urllib.request.Request(base + path + "/archive", headers=headers)
+        try:
+            response = urllib.request.urlopen(req, timeout=15)
+        except urllib.error.HTTPError as error:
+            response = error
+        with response:
+            assert response.code == expected, (path, response.code, expected)
+            assert response.headers.get("Cache-Control") == "no-store"
+            if expected != 200:
+                assert response.headers.get("X-Content-SHA256") is None
+                return None
+            data = response.read()
+            assert response.headers["Content-Type"] == "application/octet-stream"
+            assert int(response.headers["Content-Length"]) == len(data)
+            assert response.headers["X-Content-SHA256"] == hashlib.sha256(data).hexdigest()
+            assert response.headers["Content-Disposition"] == 'attachment; filename="map.locuspack"'
+            return data
+
+    request(route(old), expected=401)
+    archive(route(old), bearer=None, expected=401)
+    request(route(old), token("disabled"), 403)
+    request(route(str(uuid.uuid4())), valid, 404)
+    request(route("30000000-0000-0000-0000-000000000001"), valid, 404)
+    archive(route("30000000-0000-0000-0000-000000000001"), expected=404)
+    previous = None
+    for rev, name in [(old, "prepared.locuspack"), (new, "publication-v2.locuspack")]:
+        path = route(rev)
+        descriptor = request(path, valid)
+        data = (work / name).read_bytes()
+        assert descriptor["revisionId"] == rev and descriptor["archiveBytes"] == len(data)
+        assert descriptor["archiveSha256"] == hashlib.sha256(data).hexdigest()
+        assert descriptor["authoringDifficultyId"] == "a"*32
+        assert descriptor["audioDurationMs"] == 3000 and descriptor["difficultyVersion"] == 4
+        assert len(descriptor["gameplaySha256"]) == 64
+        assert archive(path, token("beta")) == data
+        if previous:
+            assert previous["difficultyId"] == descriptor["difficultyId"]
+            assert previous["publicationId"] != descriptor["publicationId"]
+            assert previous["archiveSha256"] != descriptor["archiveSha256"]
+        previous = descriptor
+    archive(route(old), extra={"Range": "bytes=0-9"}, expected=400)
+
+    # Withdrawal is checked by revision, not by knowledge of the digest.
+    sql(f"UPDATE revisions SET publication='withdrawn' WHERE id='{old}'")
+    try:
+        request(route(old), valid, 404)
+        archive(route(old), expected=404)
+        assert archive(route(new)) == (work / "publication-v2.locuspack").read_bytes()
+    finally:
+        sql(f"UPDATE revisions SET publication='published' WHERE id='{old}'")
+
+    # Missing or corrupted storage must fail before binary headers or bytes.
+    digest = previous["archiveSha256"]
+    stored = work / "objects" / digest[:2] / digest
+    backup = work / "delivery-backup"
+    stored.rename(backup)
+    try:
+        archive(route(new), expected=503)
+        data = backup.read_bytes()
+        stored.write_bytes(bytes([data[0] ^ 1]) + data[1:])
+        stored.chmod(0o400)
+        archive(route(new), expected=503)
+    finally:
+        stored.unlink(missing_ok=True)
+        backup.rename(stored)
+    assert archive(route(new)) == (work / "publication-v2.locuspack").read_bytes()
+    print("Authenticated immutable map delivery passed.")
 
 def attempt_tests(valid, publication):
     work = Path(sys.argv[3]).resolve()
@@ -481,7 +566,7 @@ thread = threading.Thread(target=server.serve_forever, daemon=True)
 thread.start()
 try:
     env = dict(os.environ, Auth__Issuer=issuer, Auth__Audience=audience,
-               Publication__HttpEnabled="true", Attempts__HttpEnabled="true",
+               Publication__HttpEnabled="true", Attempts__HttpEnabled="true", Delivery__HttpEnabled="true",
                LOCUS_OBJECT_ROOT=str(Path(sys.argv[3]).resolve() / "objects"))
     with running(env):
         request(expected=401)
@@ -505,6 +590,7 @@ try:
         finally:
             sql(f"UPDATE players SET active=true WHERE id='{alpha}'")
         assert request(bearer=valid)["id"] == alpha
+        delivery_tests(valid)
         publication = publication_tests(env, valid)
         path, random_path, revision = attempt_tests(valid, publication)
         verification_tests(env, valid, path, random_path, revision)
@@ -515,6 +601,7 @@ try:
     env.pop("Auth__Audience")
     env.pop("Publication__HttpEnabled")
     env.pop("Attempts__HttpEnabled")
+    env.pop("Delivery__HttpEnabled")
     with running(env):
         request(bearer=token("beta"), expected=401)
         request("/api/v1/maps")

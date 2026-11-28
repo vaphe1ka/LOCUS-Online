@@ -82,7 +82,8 @@ app.Use(async (context, next) =>
     if (context.Request.Path.Equals("/api/v1/me", StringComparison.OrdinalIgnoreCase) ||
         context.Request.Path.Equals("/api/v1/me/", StringComparison.OrdinalIgnoreCase) ||
         context.Request.Path.StartsWithSegments("/api/v1/map-publications", StringComparison.OrdinalIgnoreCase) ||
-        context.Request.Path.StartsWithSegments("/api/v1/attempts", StringComparison.OrdinalIgnoreCase))
+        context.Request.Path.StartsWithSegments("/api/v1/attempts", StringComparison.OrdinalIgnoreCase) ||
+        context.Request.Path.StartsWithSegments("/api/v1/revisions", StringComparison.OrdinalIgnoreCase))
         context.Response.Headers.CacheControl = "no-store";
     await next(context);
 });
@@ -92,5 +93,6 @@ ReadApi.Map(app);
 PlayerAuth.Map(app);
 PublicationApi.Map(app);
 AttemptApi.Map(app);
+MapDelivery.Map(app);
 await app.RunAsync();
 return 0;

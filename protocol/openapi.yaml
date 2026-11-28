@@ -2,7 +2,7 @@ openapi: 3.1.0
 info:
   title: LOCUS private API
   version: 1.0.0
-  description: Development-only API with opt-in map publication, server attempts and replay admission. No token issuance or competitive score approval.
+  description: Development-only API with opt-in map publication and delivery, server attempts and replay verification. No token issuance or competitive score approval.
 servers:
   - url: http://127.0.0.1:5080
 paths:
@@ -280,6 +280,51 @@ paths:
                   displayName: {type: string}
                   createdAt: {type: string, format: date-time}
         '404': {description: Missing or inactive player}
+  /api/v1/revisions/{id}/package:
+    get:
+      operationId: revisionPackage
+      security:
+        - PlayerBearer: []
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      description: Private opt-in. Exact published revision, including historical revisions; no synthetic or withdrawn package. The archive is identified by immutable digest and byte length.
+      responses:
+        '200':
+          description: Revision package descriptor; not cacheable
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RevisionPackage'}
+        '401': {description: Missing or invalid token}
+        '403': {description: Player authorization denied}
+        '404': {description: Revision missing, not package-backed, or package not deliverable}
+  /api/v1/revisions/{id}/package/archive:
+    get:
+      operationId: revisionPackageArchive
+      security:
+        - PlayerBearer: []
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      description: Private opt-in. Streams the exact original archive only after storage integrity verification. No ranges or redirects. Clients must independently validate digest and size before installing.
+      responses:
+        '200':
+          description: Complete immutable .locuspack archive; not cacheable
+          headers:
+            X-Content-SHA256:
+              schema: {type: string, pattern: '^[0-9a-f]{64}$'}
+            Content-Length:
+              schema: {type: integer, minimum: 1, maximum: 335544320}
+            Content-Disposition:
+              schema: {type: string}
+          content:
+            application/octet-stream:
+              schema: {type: string, format: binary}
+        '400': {description: Range requests are not supported}
+        '401': {description: Missing or invalid token}
+        '403': {description: Player authorization denied}
+        '404': {description: Revision or package unavailable}
+        '408': {description: Deadline exceeded before response started}
+        '429': {description: Download concurrency limit reached}
+        '503': {description: Object missing, corrupt or inaccessible}
   /api/v1/revisions/{id}/leaderboard:
     get:
       operationId: revisionLeaderboard
@@ -324,6 +369,23 @@ components:
       required: true
       schema: {type: string, format: uuid}
   schemas:
+    RevisionPackage:
+      type: object
+      required: [revisionId, difficultyId, setId, publicationId, authoringDifficultyId, gameplaySha256, manifestSha256, chartSha256, audioSha256, archiveSha256, archiveBytes, audioDurationMs, difficultyVersion]
+      properties:
+        revisionId: {type: string, format: uuid}
+        difficultyId: {type: string, format: uuid}
+        setId: {type: string, format: uuid}
+        publicationId: {type: string, format: uuid}
+        authoringDifficultyId: {type: string, pattern: '^[0-9a-f]{32}$'}
+        gameplaySha256: {type: string, pattern: '^[0-9a-f]{64}$'}
+        manifestSha256: {type: string, pattern: '^[0-9a-f]{64}$'}
+        chartSha256: {type: string, pattern: '^[0-9a-f]{64}$'}
+        audioSha256: {type: string, pattern: '^[0-9a-f]{64}$'}
+        archiveSha256: {type: string, pattern: '^[0-9a-f]{64}$'}
+        archiveBytes: {type: integer, minimum: 1, maximum: 335544320}
+        audioDurationMs: {type: integer, minimum: 1, maximum: 86400000}
+        difficultyVersion: {type: integer, minimum: 1}
     VerifiedAttemptScore:
       type: object
       required: [attemptId, perfect, good, bad, miss, maxCombo, accuracyPercent, difficultyVersion, performanceVersion, pp, rankApproved, stars, timedHits, meanErrorMs, unstableRate, histogram]
