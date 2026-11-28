@@ -253,10 +253,29 @@ by handle; successful verification flushes and clears that disposition.
 The caller owns trusted private staging paths and must reconcile any
 crash leftovers before using them. Cancellation is cooperative around
 bounded synchronous WinHTTP calls; no UI thread I/O. The 180-second
-deadline matches the initial server transfer budget. Descriptor parsing,
-immutable local installation, account-worker orchestration and UI remain
-pending. The server transfer budget is process-local; distributed
-admission, moderation and revocable delivery remain production gates.
+deadline matches the initial server transfer budget.
+
+The portable online revision module strictly parses the authenticated
+13-field descriptor, rejects unexpected/duplicate fields, unsupported
+difficulty versions and mismatched revision UUIDs, and constructs API
+paths only from validated UUIDs. Its local store is separate from Songs
+and scoped to one trusted API origin by the caller. Original archives are
+stored once per SHA-256 under packages/; revision UUID receipts under
+revisions/ bind server and authoring identities, exact hashes, duration
+and rule version. The installer verifies bytes, uses the existing bounded
+archive extractor and recomputes manifest, chart, audio and effective
+gameplay hashes before atomic no-replace commits. Historical receipts
+are never overwritten; multiple difficulties can reuse an archive.
+No persistent duplicate extraction is kept. Materialization into an
+exclusive empty playback stage revalidates the archive and selected
+difficulty before returning validated chart objects. Normal failed
+installations leave no new receipt; a complete unreferenced blob or
+crash-leftover staging directory can remain. This is not protection
+against an attacker controlling the local account/filesystem, and no
+power-loss durability or physical disk quota is claimed. Media decoding,
+safe playback-stage lifecycle, cache GC, account-worker orchestration
+and UI remain pending. The server transfer budget is process-local;
+distributed admission, moderation and revocable delivery remain production gates.
 
 Suggested publication model: draft/private, pending review, unranked,
 ranked/loved (policy to be defined), archived/disabled. Publication and
@@ -332,8 +351,10 @@ cryptography or premature optimization; benchmark the actual service.
    Owner-scoped score API implemented; ranking approval remains separate.
 7. W4.4: private immutable revision descriptor and authenticated archive
    delivery and native verified streaming transport implemented.
-   Descriptor parsing, validated local revision mapping, server
-   attempt/replay integration and end-to-end gameplay remain pending.
+   Strict descriptor parsing and the separate immutable archive/receipt
+   store with verified materialization are implemented. Native account
+   worker orchestration, playback lifecycle, server attempt/replay
+   integration and end-to-end gameplay remain pending.
 
 Only after these gates proceed to broader catalog, online projections and
 public hosting. Public competition still requires W6 acceptance.
