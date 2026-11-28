@@ -496,6 +496,8 @@ an attempt, and offers a one-shot owner-bound launch lease. Explicit retry
 retains the exact request UUID in memory after ambiguous issue errors.
 No automatic retry, durable request journal or server abandonment is implemented yet.
 
+Portable replay outbox records now persist the issued attempt and exact LOCREP04 bytes with SHA-256, separated by API origin and owner. Reopening validates the envelope; only a matching durable server receipt permits removal. Gameplay capture and network submission are not yet wired.
+
 Next: online mod selection, durable replay submission and server score polling; server attempt
 issuance before gameplay, and durable account-scoped submission retries.
 
