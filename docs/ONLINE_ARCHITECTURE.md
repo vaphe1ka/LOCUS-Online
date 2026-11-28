@@ -294,8 +294,7 @@ snapshots. One content operation is admitted at a time; cancellation or
 failure preserves the previous page, logout clears it. Selection binds
 the visible page generation and revision UUID rather than a mutable row
 index. Pages are live, not a cross-request database snapshot; fresh
-metadata is still required before downloading. Graphical catalog and
-playback integration are not yet implemented. The server transfer budget is process-local;
+metadata is still required before downloading. The native ONLINE RmlUi screen is accessible from the signed-in Home account panel. It shows the current page, revision details, first/next navigation, download status and cancellation. The presenter uses immutable page snapshots, escapes remote text, and binds selection to revision UUID and page generation. Leaving the screen cancels pending operations. Local Songs and editor remain separate. Playback and a fallback online browser are not implemented. The server transfer budget is process-local;
 distributed admission, moderation and revocable delivery remain production gates.
 
 Suggested publication model: draft/private, pending review, unranked,
@@ -377,7 +376,7 @@ cryptography or premature optimization; benchmark the actual service.
    map fetching on the native account worker is implemented, including
    cancellation, origin-scoped cache and owner-bound state snapshots.
    Downloadable catalog API, strict client page parser and account-worker
-   pagination are implemented. Catalog UI, playback lifecycle, server attempt/replay integration
+   pagination and native graphical catalog are implemented. Playback lifecycle, server attempt/replay integration
    and end-to-end gameplay remain pending.
 
 Only after these gates proceed to broader catalog, online projections and

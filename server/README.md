@@ -455,8 +455,8 @@ to a private staging file is implemented. The portable client module
 parses revision descriptors and installs validated archives into a
 separate content-addressed store with immutable revision receipts.
 The native account worker now orchestrates descriptor fetch, cache reuse,
-streaming download and installation; catalog UI and playback-stage
-ownership are pending.
+streaming download and installation; native catalog UI is implemented,
+and playback-stage ownership is pending.
 
 ## Current boundaries
 
@@ -481,7 +481,9 @@ but excludes synthetic and non-deliverable publications. Catalog pages do
 not guarantee storage availability; exact download rechecks it. The
 client validates and reads 50 entries per page via its account worker.
 
-Next: native graphical catalog and playback-stage ownership, server attempt
+The native ONLINE screen is available from the signed-in Home account panel, with first/next pages, selected revision details, download and cancel controls. Installed maps are not playable from that screen yet.
+
+Next: playback-stage ownership, server attempt
 issuance before gameplay, and durable account-scoped submission retries.
 
 CI builds the actual C++ executable and .NET service, exercises concurrent
