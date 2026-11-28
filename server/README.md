@@ -488,7 +488,12 @@ revision identity and authoritative chart bounds. The desktop activation
 adapter compares decoder duration before committing chart/audio state.
 Neither is yet wired to gameplay entry.
 
-Next: account-worker lease handoff, application playback-stage ownership, server attempt
+The client attempt issue contract now supports authenticated bounded JSON PUT,
+cryptographic request IDs and strict immutable receipt validation. An issued
+receipt is required for launch; expired or consumed attempts cannot restart.
+No automatic retry or durable request journal is implemented yet.
+
+Next: account-worker lease/attempt handoff, application playback-stage ownership, server attempt
 issuance before gameplay, and durable account-scoped submission retries.
 
 CI builds the actual C++ executable and .NET service, exercises concurrent
