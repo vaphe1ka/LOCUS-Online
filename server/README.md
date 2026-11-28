@@ -457,7 +457,7 @@ parses revision descriptors and installs validated archives into a
 separate content-addressed store with immutable revision receipts.
 The native account worker now orchestrates descriptor fetch, cache reuse,
 streaming download and installation; native catalog UI is implemented,
-and native NM gameplay entry are implemented.
+and native gameplay entry are implemented.
 
 ## Current boundaries
 
@@ -487,7 +487,7 @@ The native ONLINE screen is available from the signed-in Home account panel, wit
 The portable client can now prepare an owned extraction lease with exact
 revision identity and authoritative chart bounds. The desktop activation
 adapter compares decoder duration before committing chart/audio state.
-The ONLINE screen uses both for NM gameplay, with explicit retry of ambiguous issuance. Results are not submitted or saved to local history yet.
+The ONLINE screen uses both for gameplay, with explicit retry of ambiguous issuance. Results are not submitted or saved to local history yet.
 
 The client attempt issue contract now supports authenticated bounded JSON PUT,
 cryptographic request IDs and strict immutable receipt validation. An issued
@@ -499,7 +499,9 @@ No automatic retry, durable request journal or server abandonment is implemented
 
 Portable replay outbox records now persist the issued attempt and exact LOCREP04 bytes with SHA-256, separated by API origin and owner. Reopening validates the envelope; only a matching durable server receipt permits removal. Authenticated binary PUT and GET-before-upload reconciliation are implemented in the native transport and Windows backend adapters. Gameplay capture and worker scheduling now save completed live traces on the account worker and resume owner-scoped uploads after login. Result presentation distinguishes local persistence, server acceptance and verification. While Results is open, the account worker reconciles the accepted attempt and replay digest, then retrieves the verified score and presents authoritative PP, grades and timing statistics with separate rank approval. Leaving Results stops that watch; historical online results and queue recovery UI remain pending. Interrupted or invalid upload bodies now consume one of three reservations; before expiry the same immutable digest and length can be retried. Retained bytes are counted once, and the original attempt remains the only score identity. Terminal verifier failures and exhausted upload budgets remain terminal. After an API crash, operator reconciliation with all API writers stopped is still required.
 
-Next: online mod selection, queue recovery and online profile/history; server attempt
+The online catalog now offers all non-assisted core modifiers and fixed rates from 50–150%, with the same conflict rules as local play. Server issuance remains authoritative for the frozen rate, flags and Random seed. Catalog difficulty stars are NM values.
+
+Next: queue recovery and online profile/history; server attempt
 issuance before gameplay, and durable account-scoped submission retries.
 
 CI builds the actual C++ executable and .NET service, exercises concurrent
