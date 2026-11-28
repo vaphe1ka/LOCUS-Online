@@ -76,8 +76,8 @@ with zipfile.ZipFile(new, "w", compression=zipfile.ZIP_STORED) as archive:
 
 # Inject a trusted DB-side failure after writing inventory and clearing
 # the previous current pointer. All metadata must roll back.
-sql("""CREATE FUNCTION ci_reject_publication() RETURNS trigger LANGUAGE plpgsql AS $$
-BEGIN RAISE EXCEPTION 'injected publication failure'; END; $;
+sql("""CREATE FUNCTION ci_reject_publication() RETURNS trigger LANGUAGE plpgsql AS $ci$
+BEGIN RAISE EXCEPTION 'injected publication failure'; END; $ci$;
 CREATE TRIGGER ci_reject_publication BEFORE INSERT ON revisions
 FOR EACH ROW EXECUTE FUNCTION ci_reject_publication()""")
 try:
