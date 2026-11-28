@@ -273,8 +273,19 @@ installations leave no new receipt; a complete unreferenced blob or
 crash-leftover staging directory can remain. This is not protection
 against an attacker controlling the local account/filesystem, and no
 power-loss durability or physical disk quota is claimed. Media decoding,
-safe playback-stage lifecycle, cache GC, account-worker orchestration
-and UI remain pending. The server transfer budget is process-local;
+safe playback-stage lifecycle, cache GC and UI remain pending. The
+account worker now accepts a single typed map-fetch operation for
+its active player. It prioritizes due credential refresh before
+starting a queued fetch; a long download can defer refresh until
+completion. Each request obtains current authorized metadata even
+on cache hits, downloads missing bytes via the trusted API origin,
+and commits through the immutable installer. The cache namespace
+is SHA-256 of the normalized HTTPS host and port under Online/.
+No bearer, arbitrary URL or filesystem target is supplied by the UI.
+Cancellation and logout invalidate results, and normal temporary
+files are cleaned; a commit already in progress may leave verified
+shared cache content. HTTP authorization errors and rate limits
+surface without an automatic retry. Offline local play is unchanged. The server transfer budget is process-local;
 distributed admission, moderation and revocable delivery remain production gates.
 
 Suggested publication model: draft/private, pending review, unranked,
@@ -352,9 +363,11 @@ cryptography or premature optimization; benchmark the actual service.
 7. W4.4: private immutable revision descriptor and authenticated archive
    delivery and native verified streaming transport implemented.
    Strict descriptor parsing and the separate immutable archive/receipt
-   store with verified materialization are implemented. Native account
-   worker orchestration, playback lifecycle, server attempt/replay
-   integration and end-to-end gameplay remain pending.
+   store with verified materialization are implemented. Typed authenticated
+   map fetching on the native account worker is implemented, including
+   cancellation, origin-scoped cache and owner-bound state snapshots.
+   Catalog UI, playback lifecycle, server attempt/replay integration
+   and end-to-end gameplay remain pending.
 
 Only after these gates proceed to broader catalog, online projections and
 public hosting. Public competition still requires W6 acceptance.

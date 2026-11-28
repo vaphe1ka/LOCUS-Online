@@ -454,7 +454,9 @@ Delivery remains disabled by default. Native WinHTTP verified streaming
 to a private staging file is implemented. The portable client module
 parses revision descriptors and installs validated archives into a
 separate content-addressed store with immutable revision receipts.
-Account-worker integration, playback-stage ownership and UI are pending.
+The native account worker now orchestrates descriptor fetch, cache reuse,
+streaming download and installation; catalog UI and playback-stage
+ownership are pending.
 
 ## Current boundaries
 
@@ -473,9 +475,8 @@ Scheduled private replay verification and atomic score persistence are implement
 No score approval workflow, global PP or frontend yet.
 Private filesystem blob storage is implemented; production S3-compatible
 storage and lifecycle controls remain pending.
-Next: integrate authenticated downloads and the immutable revision store
-with the native account worker and gameplay, then durable account-scoped
-submission retries.
+Next: native catalog and playback-stage ownership, server attempt
+issuance before gameplay, and durable account-scoped submission retries.
 
 CI builds the actual C++ executable and .NET service, exercises concurrent
 fresh migrations, a v1-to-v7 upgrade, invalid history rejection and identity
