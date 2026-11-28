@@ -16,6 +16,9 @@ internal sealed record BlobReference(string Key, long Bytes, string Sha256)
     }
 }
 
+// Distinguish invalid incoming bytes from a storage/integrity failure.
+internal sealed class BlobContentMismatchException : IOException { }
+
 // Content identity is independent of the backend. Put never replaces a key,
 // and only succeeds after checking the exact bytes and durable commit.
 // A verified read returns a stream at offset zero, owned by the caller.
@@ -135,13 +138,16 @@ internal sealed class FileBlobStore : IBlobStore
                 (int)Math.Min(65536, expected.Bytes - total + 1)), ct)) != 0)
             {
                 total += count;
-                if (total > expected.Bytes) throw new IOException("Object exceeds expected size.");
+                if (total > expected.Bytes)
+                    throw destination is not null ? new BlobContentMismatchException() :
+                        new IOException("Stored object exceeds expected size.");
                 hash.AppendData(buffer, 0, count);
                 if (destination is not null)
                     await destination.WriteAsync(buffer.AsMemory(0, count), ct);
             }
             if (total != expected.Bytes || Convert.ToHexStringLower(hash.GetHashAndReset()) != expected.Sha256)
-                throw new IOException("Object digest mismatch.");
+                throw destination is not null ? new BlobContentMismatchException() :
+                    new IOException("Stored object digest mismatch.");
         }
         finally { ArrayPool<byte>.Shared.Return(buffer, clearArray: true); }
     }

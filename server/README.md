@@ -3,7 +3,8 @@
 .NET 10 (ASP.NET Core Minimal API), PostgreSQL 17, Npgsql 10.0.3.
 The C++ worker remains the sole implementation of gameplay calculations.
 This is a runnable private development service, **not a public deployment**.
-There are no account creation, token issuance, map upload or score submission endpoints.
+There are no public account creation, token issuance or score submission endpoints.
+Authenticated map upload is available only with explicit private opt-in.
 The optional JWT bearer resource-server boundary authenticates already provisioned players.
 
 ## Local start
@@ -28,7 +29,7 @@ dotnet run --project server
 Default URL: http://127.0.0.1:5080. Do not expose externally. The migration
 is explicit, transactionally applied under an advisory lock, and records
 a checksum. Re-running it is safe; an incompatible migration history
-fails. The schema is now version 4. Numbered embedded migrations are append-only;
+fails. The schema is now version 5. Numbered embedded migrations are append-only;
 a valid older prefix is upgraded atomically. Gaps, unknown versions and
 checksum mismatches are rejected. Readiness checks the complete history,
 not just its largest version. Production will require distinct migration
@@ -193,8 +194,8 @@ archive/stage, object root and migrated database as above. It prepares
 and stores the package in process, then atomically records the package
 inventory, decoded audio properties, server IDs and current chart
 revisions in PostgreSQL. No DB transaction is held during worker jobs.
-The active account is checked again inside the transaction. The HTTP API
-has no upload route or Docker access.
+The active account is checked again inside the transaction. The HTTP API has no Docker access; the independent scheduler handles
+queued uploads when private HTTP ingestion is enabled.
 
 Each owner has an independent namespace of authoring IDs. A complete
 package replaces the current set snapshot (including removed charts);
@@ -250,7 +251,65 @@ the job or marks it failed after three claims. Retrying a
 committed publication is safe because its content identity is immutable.
 No automatic lease expiry or reaper is enabled. Production supervision,
 distributed execution, disk quotas, object lifecycle and authenticated
-HTTP admission/status are still pending.
+HTTP admission/status are implemented below; public deployment is not enabled.
+
+## Authenticated HTTP publication ingress (private opt-in)
+
+The API process needs the private object root, but must not have access
+to the Docker socket. The scheduler remains a separate operator process.
+For this single-host backend both processes must have trusted access
+to the same object storage; use separate runtime credentials and a
+capacity-limited filesystem. Enable only in a controlled environment:
+
+```sh
+export Publication__HttpEnabled=true
+export LOCUS_OBJECT_ROOT=/private/objects
+dotnet run --project server
+```
+
+PUT /api/v1/map-publications/{requestId} accepts only an exact
+Content-Length (1..320 MiB), application/octet-stream, and the
+X-Content-SHA256 lowercase hex header. No content encoding or chunked
+transfer. The bearer token identifies the active server account; no
+owner ID is accepted. The request UUID is scoped to that account.
+The service reserves quota transactionally before reading the body,
+streams the exact bytes into IBlobStore with a three-minute deadline,
+then marks the job queued only after durable digest-checked commit.
+There is no archive/media parsing, temporary full-body buffering, or
+worker execution in the HTTP process. GET on the same URL returns
+owner-scoped job state; both responses are no-store.
+
+Identical declared digest and size for an existing UUID return its
+status without writing again; different bytes declared for that UUID
+return 409. Clients should GET status before retransmitting a body.
+Pending jobs return 202 from PUT with Location, terminal jobs return
+200. A failed upload is terminal; use a new UUID for a new request.
+The scheduler returns the final publication ID after validation.
+
+In addition to pending quotas, HTTP reserves at most two simultaneous
+uploads globally and one per account. All retained HTTP jobs (including
+failed/terminal jobs) count against 128 jobs / 16 GiB of declared archive
+bytes globally and eight jobs / 2 GiB per account. This intentionally
+bounds growth until a reference-aware retention and GC policy exists;
+actual extracted objects and pending files also need filesystem quotas.
+These private defaults are not a public service capacity promise.
+Quota exhaustion returns 429 without streaming a new archive to storage.
+For actual isolation use distinct security domains (e.g. separate services
+or hosts with a shared storage backend); a common Unix UID on the current
+filesystem backend is not a privilege boundary. Do not expose this setup
+publicly.
+
+A crash or unavailable DB during upload finalization may leave a durable
+uploading reservation. Stop all API writers, reconcile pending files
+and committed objects, then explicitly mark it failed:
+
+```sh
+dotnet run --project server -- publication-queue abort-upload JOB_UUID --api-stopped
+```
+
+Never invoke this while any API writer is active. No automatic expiry
+or slot stealing is permitted. All retained references, even failed
+uploads, must be considered by future object lifecycle tooling.
 
 ## Current boundaries
 
@@ -259,21 +318,23 @@ idempotency and verified-score records. Schema v2 adds operator-only
 external identity bindings: exact case-sensitive (issuer, subject) maps
 to a server player, with at most one binding per issuer per player. No
 identity is linked by display name, email or a desktop ID. The API can resolve validated bearer tokens to these bindings; no production
-identity deployment exists; Keycloak is selected for private development. The HTTP API is read-only; the operator publication command creates real
+identity deployment exists; Keycloak is selected for private development. The HTTP API defaults to read-only; opt-in authenticated ingress and the operator publication command create real
 package-backed records. Schema v3 adds immutable package inventories and
 revision links; synthetic developer records from v1 may lack those links.
-Schema v4 adds the durable publication queue.
+Schema v4 adds the durable publication queue; v5 adds ingress reservations.
 No submission transaction, score approval workflow, global PP or frontend yet.
 Private filesystem blob storage is implemented; production S3-compatible
 storage and lifecycle controls remain pending.
-Next: authenticated HTTP ingestion into the durable queue, then the replay submission vertical
-slice with validated worker DTOs and durable object references.
+Next: server-owned attempts and idempotent replay submission with
+validated worker DTOs and durable object references.
 
 CI builds the actual C++ executable and .NET service, exercises concurrent
-fresh migrations, a v1-to-v4 upgrade, invalid history rejection and identity
+fresh migrations, a v1-to-v5 upgrade, invalid history rejection and identity
 constraints on PostgreSQL, and checks the operator process bridge and HTTP
 visibility/ranking/pagination, real TLS discovery, invalid JWT rejection and
-active-player authorization. Publication CI uses real workers and tests
+active-player authorization. Authenticated ingress tests cover streaming,
+pre-body reservation, owner isolation, quotas, digest mismatch and the
+real scheduler. Publication CI uses real workers and tests
 retry identity, account isolation, rollback and catalog visibility. CI also exercises the actual imported Keycloak
 realm, browser-form authorization code with PKCE, provisioning rollback,
 ID-token rejection and refresh rotation. The local game has no network dependency.

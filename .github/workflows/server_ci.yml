@@ -95,7 +95,12 @@ jobs:
             -keyout build/auth-smoke/tls.key -out build/auth-smoke/tls.crt
           sudo cp build/auth-smoke/tls.crt /usr/local/share/ca-certificates/locus-ci-issuer.crt
           sudo update-ca-certificates
-          python3 server/tests/auth.py server/bin/Release/net10.0/Locus.Server.dll build/auth-smoke
+          export LOCUS_WORKER_IMAGE="$(docker image inspect --format '{{.Id}}' locus-worker-ci)"
+          export LOCUS_MEDIA_IMAGE="$(docker image inspect --format '{{.Id}}' locus-media-ci)"
+          sudo mount -t tmpfs -o size=384m,nr_inodes=1024,nosuid,nodev,noexec,mode=0700,uid="$(id -u)",gid="$(id -g)" tmpfs "$PWD/build/backend-smoke/stage"
+          trap 'sudo umount "$PWD/build/backend-smoke/stage"; docker ps -aq --filter label=org.locus.worker=1 | xargs -r docker rm -f' EXIT
+          python3 server/tests/auth.py server/bin/Release/net10.0/Locus.Server.dll build/auth-smoke build/backend-smoke
+          test -z "$(docker ps -aq --filter label=org.locus.worker=1)"
       - name: Real Keycloak browser code and PKCE
         run: |
           set -euo pipefail

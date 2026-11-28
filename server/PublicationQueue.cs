@@ -12,6 +12,15 @@ internal static class PublicationQueue
     private const int MaxPending = 32;
     private const int MaxOwnerPending = 2;
     private const long MaxPendingBytes = 2L * 1024 * 1024 * 1024;
+    private const int MaxUploading = 2;
+    private const int MaxHttpJobs = 128;
+    private const int MaxOwnerHttpJobs = 8;
+    private const long MaxHttpBytes = 16L * 1024 * 1024 * 1024;
+    private const long MaxOwnerHttpBytes = 2L * 1024 * 1024 * 1024;
+
+    internal sealed class RequestConflict : Exception { }
+    internal sealed class CapacityExceeded : Exception { }
+    internal sealed record Admission(Job Job, bool Created);
 
     internal sealed record Job(Guid Id, Guid OwnerId, Guid RequestId,
         string ArchiveSha256, long ArchiveBytes, string State, int Runs, Guid? PublicationId);
@@ -39,7 +48,14 @@ internal static class PublicationQueue
     // Caller must already have committed and verified the raw input blob.
     // Only a trusted owner and content reference enter this boundary.
     internal static async Task<Job> EnqueueAsync(NpgsqlDataSource db, Guid owner, Guid request,
-        BlobReference blob, CancellationToken ct)
+        BlobReference blob, CancellationToken ct) =>
+        (await AdmitAsync(db, owner, request, blob, false, ct)).Job;
+
+    internal static Task<Admission> ReserveUploadAsync(NpgsqlDataSource db, Guid owner, Guid request,
+        BlobReference expected, CancellationToken ct) => AdmitAsync(db, owner, request, expected, true, ct);
+
+    private static async Task<Admission> AdmitAsync(NpgsqlDataSource db, Guid owner, Guid request,
+        BlobReference blob, bool uploading, CancellationToken ct)
     {
         if (owner == Guid.Empty || request == Guid.Empty ||
             blob != BlobReference.FromDigest(new(blob.Bytes, blob.Sha256)))
@@ -62,31 +78,75 @@ internal static class PublicationQueue
         if (existing is not null)
         {
             if (existing.ArchiveSha256 != blob.Sha256 || existing.ArchiveBytes != blob.Bytes)
-                throw new InvalidOperationException("Publication request identity conflict.");
+                throw new RequestConflict();
             await tx.CommitAsync(ct);
-            return existing;
+            return new(existing, false);
         }
 
         await using (var quota = Command(connection, tx, """
             SELECT count(*), count(*) FILTER (WHERE owner_id=@owner),
-                   COALESCE(sum(archive_bytes),0)::bigint
-            FROM publication_jobs WHERE state IN ('queued','running')
+                   COALESCE(sum(archive_bytes),0)::bigint,
+                   count(*) FILTER (WHERE state='uploading'),
+                   count(*) FILTER (WHERE state='uploading' AND owner_id=@owner)
+            FROM publication_jobs WHERE state IN ('uploading','queued','running')
             """, ("owner", owner)))
         await using (var row = await quota.ExecuteReaderAsync(ct))
         {
             if (!await row.ReadAsync(ct) || row.GetInt64(0) >= MaxPending ||
-                row.GetInt64(1) >= MaxOwnerPending || row.GetInt64(2) > MaxPendingBytes - blob.Bytes)
-                throw new InvalidOperationException("Publication queue capacity exceeded.");
+                row.GetInt64(1) >= MaxOwnerPending || row.GetInt64(2) > MaxPendingBytes - blob.Bytes ||
+                (uploading && (row.GetInt64(3) >= MaxUploading || row.GetInt64(4) != 0)))
+                throw new CapacityExceeded();
+        }
+        // Terminal HTTP jobs still reserve their logical storage budget.
+        // Until reference-aware GC exists, repeated submissions cannot
+        // grow raw stored objects or database rows without a finite bound.
+        if (uploading)
+        {
+            await using var retained = Command(connection, tx, """
+                SELECT count(*), count(*) FILTER (WHERE owner_id=@owner),
+                       COALESCE(sum(archive_bytes),0)::bigint,
+                       COALESCE(sum(archive_bytes) FILTER (WHERE owner_id=@owner),0)::bigint
+                FROM publication_jobs WHERE http_ingress
+                """, ("owner", owner));
+            await using var row = await retained.ExecuteReaderAsync(ct);
+            if (!await row.ReadAsync(ct) || row.GetInt64(0) >= MaxHttpJobs ||
+                row.GetInt64(1) >= MaxOwnerHttpJobs || row.GetInt64(2) > MaxHttpBytes - blob.Bytes ||
+                row.GetInt64(3) > MaxOwnerHttpBytes - blob.Bytes)
+                throw new CapacityExceeded();
         }
         Job job;
         await using (var insert = Command(connection, tx, """
-            INSERT INTO publication_jobs(id,owner_id,request_id,archive_sha256,archive_bytes)
-            VALUES (@id,@owner,@request,@hash,@bytes) RETURNING
+            INSERT INTO publication_jobs(id,owner_id,request_id,archive_sha256,archive_bytes,state,http_ingress)
+            VALUES (@id,@owner,@request,@hash,@bytes,@state,@http) RETURNING
             """ + " " + Columns, ("id", Guid.NewGuid()), ("owner", owner), ("request", request),
-            ("hash", blob.Sha256), ("bytes", blob.Bytes)))
+            ("hash", blob.Sha256), ("bytes", blob.Bytes),
+            ("state", uploading ? "uploading" : "queued"), ("http", uploading)))
             job = await OneAsync(insert, ct) ?? throw new InvalidOperationException("Missing admitted job.");
         await tx.CommitAsync(ct);
-        return job;
+        return new(job, true);
+    }
+
+    internal static async Task<Job?> FindAsync(NpgsqlDataSource db, Guid owner, Guid request, CancellationToken ct)
+    {
+        await using var connection = await db.OpenConnectionAsync(ct);
+        await using var command = Command(connection, null,
+            "SELECT " + Columns + " FROM publication_jobs WHERE owner_id=@owner AND request_id=@request",
+            ("owner", owner), ("request", request));
+        return await OneAsync(command, ct);
+    }
+
+    // Only the request which created the reservation may complete it.
+    // No lease stealing or automatic expiry can race an active writer.
+    internal static async Task<Job> CompleteUploadAsync(NpgsqlDataSource db, Guid id, bool committed,
+        CancellationToken ct)
+    {
+        await using var connection = await db.OpenConnectionAsync(ct);
+        await using var command = Command(connection, null, """
+            UPDATE publication_jobs SET state=CASE WHEN @committed THEN 'queued' ELSE 'failed' END,
+                finished_at=CASE WHEN @committed THEN NULL ELSE now() END
+            WHERE id=@id AND state='uploading' AND http_ingress RETURNING
+            """ + " " + Columns, ("id", id), ("committed", committed));
+        return await OneAsync(command, ct) ?? throw new InvalidOperationException("Upload reservation not available.");
     }
 
     // Non-pooled session lock coordinates run/recover commands. The durable
@@ -247,6 +307,11 @@ internal static class PublicationQueue
                 var store = FileBlobStore.Open(Environment.GetEnvironmentVariable("LOCUS_OBJECT_ROOT"));
                 await using (var verified = await store.OpenVerifiedAsync(digest, token)) { }
                 WorkerProcess.Write(await EnqueueAsync(db, Guid.ParseExact(player, "D"), Guid.ParseExact(request, "D"), blob, token));
+                return 0;
+            case ["abort-upload", var uploadId, "--api-stopped"]:
+                // Offline operator reconciliation only. All API writers
+                // must be stopped before releasing an interrupted slot.
+                WorkerProcess.Write(await CompleteUploadAsync(db, Guid.ParseExact(uploadId, "D"), false, token));
                 return 0;
             case ["run-one", var stage, var input]:
                 var job = await RunOneAsync(db, stage, input, token);

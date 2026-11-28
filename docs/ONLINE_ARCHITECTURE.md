@@ -1,7 +1,7 @@
 # LOCUS — Online architecture and preparation
 
 **Status: private backend prototype; public service remains planned.** The desktop game remains
-local-first. There is a local read API for published maps, player identities and revision leaderboards, but no public account registration, real online submissions, public upload endpoint, global PP, web frontend or deployed infrastructure. This
+local-first. There is a local read API for published maps, player identities and revision leaderboards, but no public account registration, real online submissions, publicly deployed upload endpoint, global PP, web frontend or deployed infrastructure. This
 document defines preparation and acceptance gates; implementation details
 remain subject to design review. It is not an API specification.
 
@@ -13,7 +13,7 @@ remain subject to design review. It is not an API specification.
 | Song Set ID + difficulty ID | Stable local identity through rename/copy/import | Server-owned published IDs, ownership and revision mapping |
 | `ChartGameplayRevision` | Detect changed gameplay within local history | Local fingerprint is unchanged; SHA-256 publication content descriptor binds effective chart and exact audio bytes, not ownership |
 | Results v3 + LOCREP04 | Immutable summaries and separate replay data | Portable local result model, persistent local player ID and random 128-bit attempt ID implemented; authenticated server identity is separate; submission status pending |
-| `.locuspack` | Portable package with shared audio, metadata, optional background and charts | Portable structural validation shared with desktop; full media inspection and private immutable publication implemented; quotas and authenticated ingestion pending |
+| `.locuspack` | Portable package with shared audio, metadata, optional background and charts | Portable structural validation shared with desktop; full media inspection and private immutable publication implemented; private authenticated ingestion and initial quotas implemented; production quotas pending |
 | Async catalog/history | Cached, cancellable off-frame data loading | Network I/O, paging, cancellation, session ownership and durable submission retries |
 | Local file transactions | Protect local edits and recoverable import | Not a server persistence layer; Windows-only chart/byte I/O and local paths must not leak into API |
 
@@ -55,7 +55,7 @@ Suggested repository boundaries when needed:
 - `infra/`: reproducible local and deployed configuration; no secrets.
 - `workers/`: isolated validation/calculation entry points.
 
-The first concrete worker is implemented: [internal protocol 1](../workers/README.md) builds `locus_worker` in core-only CI, inspects a staged package and derives a score from an exact expected gameplay digest and replay. It requires independently decoded audio duration and expected attempt settings from the future orchestrator. The [private backend](../server/README.md) now provides explicit SQL migration, a versioned read-only HTTP API and operator-only C# process adapter. The optional JWT bearer resource-server boundary authenticates pre-provisioned players; a private Keycloak realm and operator provisioning command are implemented; isolated media preparation, durable private object storage and operator-only transactional publication are implemented. Authenticated ingestion, submission, production deployment and ranking approval workflow are pending.
+The first concrete worker is implemented: [internal protocol 1](../workers/README.md) builds `locus_worker` in core-only CI, inspects a staged package and derives a score from an exact expected gameplay digest and replay. It requires independently decoded audio duration and expected attempt settings from the future orchestrator. The [private backend](../server/README.md) now provides explicit SQL migration, a versioned HTTP API and operator-only C# process adapter. The optional JWT bearer resource-server boundary authenticates pre-provisioned players; a private Keycloak realm and operator provisioning command are implemented; isolated media preparation, durable private object storage and operator-only transactional publication are implemented. Private authenticated ingestion is implemented; submission, production deployment and ranking approval workflow are pending.
 
 Do not create empty directories or abstract repositories for hypothetical
 consumers. Extract actual boundaries as the first vertical slice requires.
@@ -253,7 +253,7 @@ No legal workflow is currently operational.
 | W1 | Portable verifier + package validation boundary (verifier, structural package validation and SHA-256 content descriptor implemented; media/session policy pending) | Linux tests against exact chart/replay fixtures; reject mismatched offset, malformed input and unsupported rules; no desktop dependencies |
 | W2 | Local run/profile ownership and PP contract (portable attempt model, local identity and owner-scoped storage implemented; experimental PP calculator and pure profile projection implemented; owner-scoped full history scan and compact Home summary implemented; local profile and paginated best scores implemented; account API and competitive policy pending) | Stable local attempt identity, explicit owner and immutable run snapshot; versioned calculator; offline regression tests |
 | W3 | API/data contract and private backend (read API, append-only schema with identity bindings and process bridge implemented; resource-server authentication, private provider config, provisioning and native/browser login implemented; gameplay writes pending) | OpenAPI, migrations, auth, isolated dev environment, secrets and authorization tests; no public uploads |
-| W4 | Private vertical slice (operator publication implemented, authenticated ingestion and replay submission pending) | Publish one authorized test map, play, submit replay, server rejudge, show leaderboard and profile through the same API; retry idempotency |
+| W4 | Private vertical slice (operator publication implemented, private authenticated ingestion implemented; replay submission pending) | Publish one authorized test map, play, submit replay, server rejudge, show leaderboard and profile through the same API; retry idempotency |
 | W5 | Catalog/download/upload workflow | Immutable revision mapping, paging, cancellation, safe install, quotas, rollback and fault recovery |
 | W6 | Competitive and public readiness | Ranking/mod policies, anomaly review, moderation tools, legal/privacy workflows, backups, monitoring, load/abuse tests, real Windows acceptance |
 
@@ -291,13 +291,16 @@ cryptography or premature optimization; benchmark the actual service.
    reads. The worker store command prepares and persists the archive and
    assets before issuing a typed receipt. Production S3-compatible backend,
    storage quotas, reconciliation and garbage collection remain pending.
-5. W4.2: operator-only transactional publication implemented: active server
+5. W4.2: transactional publication implemented: active server
    owner, immutable package inventory, atomic current revision changes,
    exact archive/version idempotency, unranked by default. Authenticated
-   queued ingestion: durable operator admission and independent run-one
+   queued ingestion: durable admission and independent run-one
    scheduler implemented (one persistent running slot, FIFO, owner/request
-   idempotency and bounded pending jobs/bytes). Authenticated HTTP upload,
-   status, supervision and production capacity controls remain pending.
+   idempotency and bounded pending jobs/bytes). Opt-in authenticated HTTP upload and
+   owner-scoped status implemented: pre-body durable quota reservation,
+   streaming digest validation, terminal retained-job budgets and no Docker
+   access from HTTP. Supervision, lifecycle/GC and production capacity
+   controls remain pending.
 6. W4.3: trusted attempt creation, idempotent replay submission, verification
    and durable score records; ranking approval remains separate.
 7. W4.4: native HTTPS transport and private end-to-end gameplay slice.

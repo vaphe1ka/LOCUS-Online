@@ -1,8 +1,8 @@
 openapi: 3.1.0
 info:
-  title: LOCUS private read API
+  title: LOCUS private API
   version: 1.0.0
-  description: Development-only read interface, including an authenticated player self endpoint. No write or token issuance endpoints.
+  description: Development-only API with optional authenticated map publication ingress. No token issuance or score submission endpoints.
 servers:
   - url: http://127.0.0.1:5080
 paths:
@@ -54,6 +54,69 @@ paths:
                   createdAt: {type: string, format: date-time}
         '401': {description: Missing or invalid access token, or authentication disabled}
         '403': {description: Missing player scope, unmapped identity or inactive player}
+  /api/v1/map-publications/{requestId}:
+    parameters:
+      - name: requestId
+        in: path
+        required: true
+        description: Client-generated idempotency UUID scoped to the authenticated player
+        schema: {type: string, format: uuid}
+    put:
+      operationId: uploadMapPublication
+      security:
+        - PlayerBearer: []
+      description: Opt-in private endpoint. Raw archive only; no parsing in HTTP. Identical declared digest and length return existing status without another upload. Failed jobs require a new request UUID.
+      parameters:
+        - name: X-Content-SHA256
+          in: header
+          required: true
+          schema: {type: string, pattern: '^[0-9a-f]{64}$'}
+        - name: Content-Length
+          in: header
+          required: true
+          schema: {type: integer, minimum: 1, maximum: 335544320}
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema: {type: string, format: binary}
+      responses:
+        '200':
+          description: Existing terminal job
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PublicationJob'}
+        '202':
+          description: Upload committed and queued, or an existing pending job
+          headers:
+            Location:
+              schema: {type: string}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PublicationJob'}
+        '400': {description: Invalid request identity, digest or body}
+        '401': {description: Missing or invalid access token}
+        '403': {description: Player authorization denied}
+        '408': {description: Upload deadline exceeded}
+        '409': {description: Request UUID already bound to different bytes}
+        '411': {description: Exact Content-Length required}
+        '413': {description: Archive exceeds 320 MiB}
+        '415': {description: Unsupported content type or content encoding}
+        '429': {description: Pending, concurrent or retained quota exceeded}
+        '503': {description: Storage or request size boundary unavailable}
+    get:
+      operationId: mapPublicationStatus
+      security:
+        - PlayerBearer: []
+      responses:
+        '200':
+          description: Owner-scoped job state, not cacheable
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PublicationJob'}
+        '401': {description: Missing or invalid access token}
+        '403': {description: Player authorization denied}
+        '404': {description: Unknown request for this player}
   /api/v1/maps:
     get:
       operationId: listMaps
@@ -136,6 +199,17 @@ components:
       required: true
       schema: {type: string, format: uuid}
   schemas:
+    PublicationJob:
+      type: object
+      required: [id, requestId, archiveSha256, archiveBytes, state, runs, publicationId]
+      properties:
+        id: {type: string, format: uuid}
+        requestId: {type: string, format: uuid}
+        archiveSha256: {type: string, pattern: '^[0-9a-f]{64}$'}
+        archiveBytes: {type: integer, minimum: 1, maximum: 335544320}
+        state: {type: string, enum: [uploading, queued, running, succeeded, rejected, failed]}
+        runs: {type: integer, minimum: 0, maximum: 3}
+        publicationId: {type: [string, 'null'], format: uuid}
     Map:
       type: object
       required: [revisionId, difficultyId, setId, title, artist, difficulty, stars, difficultyVersion, keyPresses, audioDurationMs, ranked]
