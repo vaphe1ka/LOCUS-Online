@@ -59,8 +59,8 @@ recovery. Do not run a broad reaper while live jobs are active.
 
 This is defense in depth, not a proof against kernel/container escapes.
 Aggregate admission/concurrency quotas, dedicated worker host, hardened
-production runtime, media decoder isolation and durable staging are still
-required. Strict typed output validation is implemented in the server adapter. Explicit trusted-local mode
+production runtime and durable staging are still required. Media decoder
+isolation is implemented below. Strict typed output validation is implemented in the server adapter. Explicit trusted-local mode
 is for private, already trusted inputs only; never use it for uploads.
 
 
@@ -87,6 +87,7 @@ SHA-256 and exact bytes. No decoded PCM or images leave the container.
 
 These checks do not certify every unused byte or prove compatibility
 with raylib's desktop decoders. MP3 delay/padding and rounding parity,
-full chart-duration validation and production image pinning remain
-release gates. The trusted operator owns immutable input; hashing before
+and production image pinning remain release gates. Complete chart-duration
+validation against decoded samples is implemented by worker prepare/store and
+publish-map. The trusted operator owns immutable input; hashing before
 and after does not protect against concurrent adversarial replacement.

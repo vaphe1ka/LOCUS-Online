@@ -28,7 +28,7 @@ dotnet run --project server
 Default URL: http://127.0.0.1:5080. Do not expose externally. The migration
 is explicit, transactionally applied under an advisory lock, and records
 a checksum. Re-running it is safe; an incompatible migration history
-fails. The schema is now version 2. Numbered embedded migrations are append-only;
+fails. The schema is now version 3. Numbered embedded migrations are append-only;
 a valid older prefix is upgraded atomically. Gaps, unknown versions and
 checksum mismatches are rejected. Readiness checks the complete history,
 not just its largest version. Production will require distinct migration
@@ -39,7 +39,7 @@ curl http://127.0.0.1:5080/health/ready
 curl 'http://127.0.0.1:5080/api/v1/maps?limit=20'
 ```
 
-An empty catalog is expected until trusted publication is implemented.
+An empty catalog is expected until the operator publishes a validated package.
 See [HTTP contract](../protocol/openapi.yaml). Only current published
 revisions appear in the catalog; only active users have visible profiles.
 Leaderboards are exact-revision, restricted to explicitly ranked published
@@ -181,6 +181,30 @@ leave complete unreferenced blobs; crash leftovers have private pending
 names. No automatic garbage collection or deletion API exists yet.
 See [object storage](../infra/storage/README.md) for boundaries.
 
+## Private transactional map publication
+
+```sh
+dotnet run --project server -- publish-map PLAYER_ID /private/input.locuspack /private/empty-stage
+```
+
+Operator-only: PLAYER_ID is an existing active server account, not a
+client-provided identity. Requires the same isolated workers, private
+archive/stage, object root and migrated database as above. It prepares
+and stores the package in process, then atomically records the package
+inventory, decoded audio properties, server IDs and current chart
+revisions in PostgreSQL. No DB transaction is held during worker jobs.
+The active account is checked again inside the transaction. The HTTP API
+has no upload route or Docker access.
+
+Each owner has an independent namespace of authoring IDs. A complete
+package replaces the current set snapshot (including removed charts);
+historical revision content and IDs remain intact. Exact archive and
+difficulty-version retries return the same publication and revision IDs,
+even after a newer publication, without reactivating the old version.
+New revisions are published unranked. Ranking approval is separate.
+Failed transactions leave no partial catalog metadata but may leave
+unreferenced objects. No public upload, job admission or download yet.
+
 ## Current boundaries
 
 SQL defines server IDs, ownership, published revision references, attempt
@@ -188,19 +212,20 @@ idempotency and verified-score records. Schema v2 adds operator-only
 external identity bindings: exact case-sensitive (issuer, subject) maps
 to a server player, with at most one binding per issuer per player. No
 identity is linked by display name, email or a desktop ID. The API can resolve validated bearer tokens to these bindings; no production
-identity deployment exists; Keycloak is selected for private development. The HTTP API is read-only; the CI fixture
-inserts synthetic records through SQL. No real publication or
-submission transaction, score approval workflow, global PP or frontend yet.
+identity deployment exists; Keycloak is selected for private development. The HTTP API is read-only; the operator publication command creates real
+package-backed records. Schema v3 adds immutable package inventories and
+revision links; synthetic developer records from v1 may lack those links.
+No submission transaction, score approval workflow, global PP or frontend yet.
 Private filesystem blob storage is implemented; production S3-compatible
 storage and lifecycle controls remain pending.
-Next: a private
-authenticated publication/submission vertical slice with
-validated worker DTOs and durable object references.
+Next: authenticated queued ingestion, then the replay submission vertical
+slice with validated worker DTOs and durable object references.
 
 CI builds the actual C++ executable and .NET service, exercises concurrent
-fresh migrations, a v1-to-v2 upgrade, invalid history rejection and identity
+fresh migrations, a v1-to-v3 upgrade, invalid history rejection and identity
 constraints on PostgreSQL, and checks the operator process bridge and HTTP
 visibility/ranking/pagination, real TLS discovery, invalid JWT rejection and
-active-player authorization. CI also exercises the actual imported Keycloak
+active-player authorization. Publication CI uses real workers and tests
+retry identity, account isolation, rollback and catalog visibility. CI also exercises the actual imported Keycloak
 realm, browser-form authorization code with PKCE, provisioning rollback,
 ID-token rejection and refresh rotation. The local game has no network dependency.

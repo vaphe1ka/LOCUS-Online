@@ -12,7 +12,8 @@ internal static class Database
     private static readonly Migration[] Migrations =
     [
         Load(1, "001_initial.sql"),
-        Load(2, "002_player_identities.sql")
+        Load(2, "002_player_identities.sql"),
+        Load(3, "003_map_publications.sql")
     ];
     internal static int SchemaVersion => Migrations[^1].Version;
 

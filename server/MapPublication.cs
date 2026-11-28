@@ -1,0 +1,158 @@
+using Npgsql;
+
+namespace Locus.Server;
+
+// The only real publication writer. The caller owns the trusted player
+// identity and the in-process stored receipt; neither is deserialized from
+// an upload. No transaction or DB connection is held during worker jobs.
+internal static class MapPublication
+{
+    internal sealed record PublishedDifficulty(Guid DifficultyId, Guid RevisionId, string AuthoringId);
+    internal sealed record Receipt(Guid PublicationId, Guid SetId, IReadOnlyList<PublishedDifficulty> Difficulties);
+
+    internal static async Task<Receipt> PublishAsync(NpgsqlDataSource db, Guid ownerId,
+        PackageStorage.StoredPackage package, CancellationToken ct)
+    {
+        var inspection = package.Preparation.Inspection;
+        var audio = package.Preparation.Audio.Audio ?? throw new InvalidOperationException("Missing decoded audio.");
+        await using var connection = await db.OpenConnectionAsync(ct);
+        await using var tx = await connection.BeginTransactionAsync(ct);
+
+        NpgsqlCommand Command(string sql, params (string Name, object Value)[] args)
+        {
+            var command = new NpgsqlCommand(sql, connection, tx);
+            foreach (var (name, value) in args) command.Parameters.AddWithValue(name, value);
+            return command;
+        }
+        async Task Execute(string sql, params (string Name, object Value)[] args)
+        {
+            await using var command = Command(sql, args);
+            await command.ExecuteNonQueryAsync(ct);
+        }
+        async Task<Guid> Id(string sql, params (string Name, object Value)[] args)
+        {
+            await using var command = Command(sql, args);
+            return (Guid)(await command.ExecuteScalarAsync(ct)
+                ?? throw new InvalidOperationException("Publication identity missing."));
+        }
+
+        // Serialize account disable with publication commit. Identity is
+        // never read from the package metadata.
+        await using (var active = Command("SELECT id FROM players WHERE id=@owner AND active FOR SHARE",
+            ("owner", ownerId)))
+            if (await active.ExecuteScalarAsync(ct) is not Guid)
+                throw new UnauthorizedAccessException("Inactive publication owner.");
+
+        // Unique owner/authoring identity and row lock serialize all
+        // publications for this set, including concurrent first imports.
+        // Do not update mutable metadata before checking idempotency.
+        var setId = await Id("""
+            INSERT INTO song_sets(id, owner_id, authoring_id, title, artist)
+            VALUES (@id,@owner,@authoring,@title,@artist)
+            ON CONFLICT (owner_id, authoring_id) DO UPDATE SET authoring_id=EXCLUDED.authoring_id
+            RETURNING id
+            """, ("id", Guid.NewGuid()), ("owner", ownerId), ("authoring", inspection.SetId),
+            ("title", inspection.Title), ("artist", inspection.Artist));
+
+        Guid publicationId;
+        await using (var previous = Command("""
+            SELECT id FROM map_publications
+            WHERE set_id=@set AND archive_sha256=@hash AND difficulty_version=@version
+            """, ("set", setId), ("hash", package.Archive.Sha256), ("version", inspection.DifficultyVersion)))
+        {
+            publicationId = await previous.ExecuteScalarAsync(ct) is Guid existing ? existing : Guid.Empty;
+        }
+
+        if (publicationId == Guid.Empty)
+        {
+            publicationId = Guid.NewGuid();
+            await Execute("""
+                INSERT INTO map_publications(id,set_id,archive_sha256,archive_bytes,title,artist,
+                    audio_sample_frames,audio_sample_rate,audio_channels,difficulty_version)
+                VALUES (@id,@set,@hash,@bytes,@title,@artist,@frames,@rate,@channels,@version)
+                """, ("id", publicationId), ("set", setId), ("hash", package.Archive.Sha256),
+                ("bytes", package.Archive.Bytes), ("title", inspection.Title), ("artist", inspection.Artist),
+                ("frames", audio.SampleFrames), ("rate", audio.SampleRate), ("channels", audio.Channels),
+                ("version", inspection.DifficultyVersion));
+            foreach (var file in package.Files)
+                await Execute("""
+                    INSERT INTO map_publication_files(publication_id,name,sha256,bytes)
+                    VALUES (@id,@name,@hash,@bytes)
+                    """, ("id", publicationId), ("name", file.Name),
+                    ("hash", file.Blob.Sha256), ("bytes", file.Blob.Bytes));
+
+            // A package is a complete set snapshot. Removed difficulties
+            // lose their current pointer too; old revisions remain intact.
+            await Execute("""
+                UPDATE revisions r SET is_current=false FROM difficulties d
+                WHERE r.difficulty_id=d.id AND d.set_id=@set AND r.is_current
+                """, ("set", setId));
+            await Execute("UPDATE song_sets SET title=@title, artist=@artist WHERE id=@set",
+                ("title", inspection.Title), ("artist", inspection.Artist), ("set", setId));
+
+            foreach (var chart in inspection.Difficulties)
+            {
+                var difficultyId = await Id("""
+                    INSERT INTO difficulties(id,set_id,authoring_id) VALUES (@id,@set,@authoring)
+                    ON CONFLICT (set_id,authoring_id) DO UPDATE SET authoring_id=EXCLUDED.authoring_id
+                    RETURNING id
+                    """, ("id", Guid.NewGuid()), ("set", setId), ("authoring", chart.DifficultyId));
+                await Execute("""
+                    INSERT INTO revisions(id,difficulty_id,title,gameplay_sha256,manifest_sha256,chart_sha256,
+                        audio_sha256,package_key,audio_duration_ms,difficulty_version,stars,key_presses,
+                        publication,ranked,is_current,published_at,package_publication_id)
+                    VALUES (@id,@difficulty,@title,@gameplay,@manifest,@chart,@audio,@key,@duration,
+                        @version,@stars,@presses,'published',false,true,now(),@package)
+                    """, ("id", Guid.NewGuid()), ("difficulty", difficultyId), ("title", chart.Title),
+                    ("gameplay", chart.GameplaySha256), ("manifest", inspection.Manifest.Sha256),
+                    ("chart", chart.Content.Sha256), ("audio", inspection.Audio.Sha256),
+                    ("key", package.Archive.Key), ("duration", audio.DurationMs),
+                    ("version", inspection.DifficultyVersion), ("stars", chart.Stars),
+                    ("presses", chart.KeyPresses), ("package", publicationId));
+            }
+        }
+
+        // Retries return the original immutable identities, even when a
+        // newer package has since become current. They cannot roll it back.
+        var result = new List<PublishedDifficulty>();
+        await using (var command = Command("""
+            SELECT d.id,r.id,d.authoring_id FROM revisions r JOIN difficulties d ON d.id=r.difficulty_id
+            WHERE r.package_publication_id=@package ORDER BY d.authoring_id
+            """, ("package", publicationId)))
+        await using (var rows = await command.ExecuteReaderAsync(ct))
+            while (await rows.ReadAsync(ct))
+                result.Add(new(rows.GetGuid(0), rows.GetGuid(1), rows.GetString(2)));
+        if (result.Count != inspection.Difficulties.Count)
+            throw new InvalidOperationException("Incomplete publication.");
+        await tx.CommitAsync(ct);
+        return new(publicationId, setId, result.AsReadOnly());
+    }
+
+    // Private operator entry point only. The future authenticated ingestion
+    // queue supplies a server-resolved owner instead of an operator argument.
+    internal static async Task<int> RunAsync(string[] args, CancellationToken ct)
+    {
+        if (args.Length != 3 || !Guid.TryParseExact(args[0], "D", out var owner) || owner == Guid.Empty)
+            throw new ArgumentException("Usage: publish-map PLAYER_ID ARCHIVE STAGE");
+        using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        budget.CancelAfter(TimeSpan.FromMinutes(7));
+        await using var db = Database.Connect(Environment.GetEnvironmentVariable("ConnectionStrings__Locus"));
+        if (!await Database.ReadyAsync(db, budget.Token))
+            throw new InvalidOperationException("Database schema not ready.");
+        await using (var check = db.CreateCommand("SELECT id FROM players WHERE id=@owner AND active"))
+        {
+            check.Parameters.AddWithValue("owner", owner);
+            if (await check.ExecuteScalarAsync(budget.Token) is not Guid)
+                throw new UnauthorizedAccessException("Inactive publication owner.");
+        }
+        var package = await PackageStorage.StoreAsync(args[1], args[2], budget.Token);
+        if (package is null)
+        {
+            WorkerProcess.Write(new WorkerContract.Rejection());
+            return 2;
+        }
+        var receipt = await PublishAsync(db, owner, package, budget.Token);
+        WorkerProcess.Write(receipt);
+        return 0;
+    }
+}

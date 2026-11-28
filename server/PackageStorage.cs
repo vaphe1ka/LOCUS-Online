@@ -12,6 +12,18 @@ internal static class PackageStorage
 
     internal static async Task<int> RunAsync(string archivePath, string stagePath, CancellationToken ct)
     {
+        var result = await StoreAsync(archivePath, stagePath, ct);
+        if (result is null)
+        {
+            WorkerProcess.Write(new WorkerContract.Rejection());
+            return 2;
+        }
+        WorkerProcess.Write(result);
+        return 0;
+    }
+
+    internal static async Task<StoredPackage?> StoreAsync(string archivePath, string stagePath, CancellationToken ct)
+    {
         var store = FileBlobStore.Open(Environment.GetEnvironmentVariable("LOCUS_OBJECT_ROOT"));
         var archive = WorkerContainer.SafePath(archivePath, false);
         var stage = WorkerContainer.SafePath(stagePath, true);
@@ -20,14 +32,8 @@ internal static class PackageStorage
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct);
         budget.CancelAfter(TimeSpan.FromMinutes(6));
         var prepared = await PackagePreparation.PrepareAsync(archive, stage, budget.Token);
-        if (prepared is null)
-        {
-            WorkerProcess.Write(new WorkerContract.Rejection());
-            return 2;
-        }
-        var result = await PersistAsync(store, archive, stage, prepared, budget.Token);
-        WorkerProcess.Write(result);
-        return 0;
+        if (prepared is null) return null;
+        return await PersistAsync(store, archive, stage, prepared, budget.Token);
     }
 
     internal static async Task<StoredPackage> PersistAsync(IBlobStore store, string archive, string stage,
