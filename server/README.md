@@ -483,7 +483,12 @@ client validates and reads 50 entries per page via its account worker.
 
 The native ONLINE screen is available from the signed-in Home account panel, with first/next pages, selected revision details, download and cancel controls. Installed maps are not playable from that screen yet.
 
-Next: playback-stage ownership, server attempt
+The portable client can now prepare an owned extraction lease with exact
+revision identity and authoritative chart bounds. The desktop activation
+adapter compares decoder duration before committing chart/audio state.
+Neither is yet wired to gameplay entry.
+
+Next: account-worker lease handoff, application playback-stage ownership, server attempt
 issuance before gameplay, and durable account-scoped submission retries.
 
 CI builds the actual C++ executable and .NET service, exercises concurrent

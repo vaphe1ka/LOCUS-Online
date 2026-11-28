@@ -273,7 +273,7 @@ installations leave no new receipt; a complete unreferenced blob or
 crash-leftover staging directory can remain. This is not protection
 against an attacker controlling the local account/filesystem, and no
 power-loss durability or physical disk quota is claimed. Media decoding,
-safe playback-stage lifecycle, cache GC and UI remain pending. The
+cache GC and full application playback lifecycle remain pending. The
 account worker now accepts a single typed map-fetch operation for
 its active player. It prioritizes due credential refresh before
 starting a queued fetch; a long download can defer refresh until
@@ -294,7 +294,7 @@ snapshots. One content operation is admitted at a time; cancellation or
 failure preserves the previous page, logout clears it. Selection binds
 the visible page generation and revision UUID rather than a mutable row
 index. Pages are live, not a cross-request database snapshot; fresh
-metadata is still required before downloading. The native ONLINE RmlUi screen is accessible from the signed-in Home account panel. It shows the current page, revision details, first/next navigation, download status and cancellation. The presenter uses immutable page snapshots, escapes remote text, and binds selection to revision UUID and page generation. Leaving the screen cancels pending operations. Local Songs and editor remain separate. Playback and a fallback online browser are not implemented. The server transfer budget is process-local;
+metadata is still required before downloading. The native ONLINE RmlUi screen is accessible from the signed-in Home account panel. It shows the current page, revision details, first/next navigation, download status and cancellation. The presenter uses immutable page snapshots, escapes remote text, and binds selection to revision UUID and page generation. Leaving the screen cancels pending operations. Local Songs and editor remain separate. Playback and a fallback online browser are not implemented. The authenticated preparation pipeline can now retain a move-only lease of the validated extraction during installation, instead of extracting the archive again. Only the selected effective chart and immutable revision identity survive in memory; stage ownership is explicit, and normal destruction removes the stage. Preparation validates chart bounds against server milliseconds. The existing library activation transaction is shared with the online adapter, which rejects desktop decoder duration mismatch greater than 1 ms and checks actual note coverage before changing the current chart/audio. This is a conservative decoder parity gate, not a claim that all MP3 decoders agree. Device calls remain on the device owner thread. The application still needs to acquire the lease via an authenticated operation, issue the server attempt, and retain/release the lease at gameplay boundaries (cleanup off the frame thread). The server transfer budget is process-local;
 distributed admission, moderation and revocable delivery remain production gates.
 
 Suggested publication model: draft/private, pending review, unranked,
@@ -376,7 +376,7 @@ cryptography or premature optimization; benchmark the actual service.
    map fetching on the native account worker is implemented, including
    cancellation, origin-scoped cache and owner-bound state snapshots.
    Downloadable catalog API, strict client page parser and account-worker
-   pagination and native graphical catalog are implemented. Playback lifecycle, server attempt/replay integration
+   pagination and native graphical catalog are implemented. Prepared-revision lease and shared activation adapter are implemented. Application playback lifecycle, server attempt/replay integration
    and end-to-end gameplay remain pending.
 
 Only after these gates proceed to broader catalog, online projections and
