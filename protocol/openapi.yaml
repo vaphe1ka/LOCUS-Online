@@ -457,7 +457,7 @@ components:
         performanceVersion: {type: integer}
         issuedAt: {type: string, format: date-time}
         expiresAt: {type: string, format: date-time}
-        state: {type: string, enum: [issued, expired, uploading, queued, running, verified, rejected, failed]}
+        state: {type: string, enum: [issued, expired, uploading, retryable, queued, running, verified, rejected, failed]}
         replaySha256: {type: [string, 'null'], pattern: '^[0-9a-f]{64}$'}
         replayBytes: {type: [integer, 'null'], minimum: 1, maximum: 18000036}
     PublicationJob:

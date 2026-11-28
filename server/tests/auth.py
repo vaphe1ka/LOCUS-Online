@@ -364,9 +364,18 @@ def attempt_tests(valid, publication):
     bad = issue(bad_path)
     wrong = hashlib.sha256(b"wrong replay").hexdigest()
     replay(bad_path, data, expected=400, digest=wrong)
-    assert request(bad_path, valid)["state"] == "failed"
+    reserved = request(bad_path, valid)
+    assert reserved["state"] == "retryable" and reserved["replaySha256"] == wrong
+    assert reserved["replayBytes"] == len(data)
     assert not (store / wrong[:2] / wrong).exists()
-    replay(bad_path, data, expected=409)
+    replay(bad_path, data, expected=409)  # Cannot replace the frozen digest.
+    replay(bad_path, data[:-1], expected=409, digest=wrong)
+    replay(bad_path, data, expected=400, digest=wrong)
+    assert request(bad_path, valid)["state"] == "retryable"
+    replay(bad_path, data, expected=400, digest=wrong)
+    assert request(bad_path, valid)["state"] == "failed"
+    assert replay(bad_path, data, expected=200, digest=wrong)["state"] == "failed"
+    assert not (store / wrong[:2] / wrong).exists()
 
     # Hold replay admission open; another replay for the same player
     # must be denied before it writes a second body.
@@ -424,10 +433,21 @@ def attempt_tests(valid, publication):
                 {"Content-Type": "application/octet-stream",
                  "X-Content-SHA256": hashlib.sha256(b"map").hexdigest()})
         request(map_path, beta_token, 404)
-        cross.send(data[1:])
-        with cross.getresponse() as response:
-            assert response.status == 202, (response.status, response.read())
-            assert json.load(response)["id"] == other_attempt["id"]
+        # Abort a real partial HTTP body while the reservation owns the slot.
+        cross.close()
+        for _ in range(100):
+            interrupted = request(path, beta_token)
+            if interrupted["state"] == "retryable":
+                break
+            time.sleep(.05)
+        else:
+            raise AssertionError("Interrupted upload was not released for retry")
+        assert interrupted["id"] == other_attempt["id"]
+        assert interrupted["replaySha256"] == digest and interrupted["replayBytes"] == len(data)
+        replay(path, b"wrong", bearer=beta_token, expected=409)
+        retry = replay(path, data, bearer=beta_token)
+        assert retry["state"] == "queued" and retry["id"] == other_attempt["id"]
+        assert replay(path, data, bearer=beta_token) == retry
     finally:
         cross.close()
 

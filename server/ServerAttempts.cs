@@ -32,7 +32,7 @@ internal static class ServerAttempts
         SELECT a.id,a.idempotency_key,a.revision_id,r.gameplay_sha256,r.audio_duration_ms,
                a.rate_percent,a.mod_flags,a.mod_seed,a.judgement_version,a.difficulty_version,
                a.performance_version,a.issued_at,a.expires_at,
-               CASE WHEN a.state='issued' AND a.expires_at<=now() THEN 'expired' ELSE a.state END,
+               CASE WHEN a.state IN ('issued','retryable') AND a.expires_at<=now() THEN 'expired' ELSE a.state END,
                a.replay_sha256,a.replay_bytes
         FROM attempts a JOIN revisions r ON r.id=a.revision_id
         WHERE a.player_id=@owner AND a.idempotency_key=@request AND a.issued_at IS NOT NULL
@@ -104,7 +104,7 @@ internal static class ServerAttempts
         await using (var quota = Command(connection, tx, """
             SELECT count(*), count(*) FILTER (WHERE player_id=@owner),
                 count(*) FILTER (WHERE player_id=@owner AND
-                    ((state='issued' AND expires_at>now()) OR state IN ('uploading','queued','running')))
+                    ((state IN ('issued','retryable') AND expires_at>now()) OR state IN ('uploading','queued','running')))
             FROM attempts WHERE issued_at IS NOT NULL
             """, ("owner", owner)))
         await using (var row = await quota.ExecuteReaderAsync(ct))
@@ -140,13 +140,22 @@ internal static class ServerAttempts
         await using var tx = await connection.BeginTransactionAsync(ct);
         await IngressAdmission.LockAsync(connection, tx, owner, ct);
         var attempt = await FindAsync(connection, tx, owner, request, true, ct) ?? throw new Missing();
+        // The first reservation freezes identity even if its body never
+        // arrives. Retrying may only send the same bytes. A concurrent PUT
+        // observes uploading; it cannot obtain a second writer.
+        var retry = attempt.State == "retryable";
         if (attempt.ReplaySha256 is not null)
         {
             if (attempt.ReplaySha256 != blob.Sha256 || attempt.ReplayBytes != blob.Bytes) throw new Conflict();
-            await tx.CommitAsync(ct);
-            return new(attempt, false);
+            if (attempt.State == "expired") throw new Conflict();
+            if (!retry)
+            {
+                await tx.CommitAsync(ct);
+                return new(attempt, false);
+            }
         }
-        if (attempt.State != "issued") throw new Conflict();
+        if (attempt.State != "issued" && !retry) throw new Conflict();
+        var additionalBytes = retry ? 0L : blob.Bytes;
 
         // Existing revisions remain valid for already-issued attempts after
         // a new version, unless withdrawn or the rule version is unsupported.
@@ -169,16 +178,18 @@ internal static class ServerAttempts
         await using (var row = await quota.ExecuteReaderAsync(ct))
         {
             if (!await row.ReadAsync(ct) || row.GetInt64(0) >= MaxReplayPending ||
-                row.GetInt64(1) >= MaxOwnerReplayPending || row.GetInt64(2) > MaxReplayRetainedBytes - blob.Bytes ||
-                row.GetInt64(3) > MaxOwnerReplayRetainedBytes - blob.Bytes)
+                row.GetInt64(1) >= MaxOwnerReplayPending || row.GetInt64(2) > MaxReplayRetainedBytes - additionalBytes ||
+                row.GetInt64(3) > MaxOwnerReplayRetainedBytes - additionalBytes)
                 throw new Capacity();
         }
 
         if (!await IngressAdmission.HasUploadSlotAsync(connection, tx, owner, ct))
             throw new Capacity();
         await using (var update = Command(connection, tx, """
-            UPDATE attempts SET state='uploading',replay_key=@key,replay_sha256=@hash,replay_bytes=@bytes
-            WHERE id=@id AND state='issued' AND expires_at>now()
+            UPDATE attempts SET state='uploading',replay_key=@key,replay_sha256=@hash,replay_bytes=@bytes,
+                upload_runs=upload_runs+1
+            WHERE id=@id AND state IN ('issued','retryable') AND expires_at>now() AND upload_runs<3
+                AND (replay_sha256 IS NULL OR (replay_sha256=@hash AND replay_bytes=@bytes))
             """, ("id", attempt.Id), ("key", blob.Key), ("hash", blob.Sha256), ("bytes", blob.Bytes)))
             if (await update.ExecuteNonQueryAsync(ct) != 1) throw new Conflict();
         var reserved = await FindAsync(connection, tx, owner, request, false, ct)
@@ -195,7 +206,8 @@ internal static class ServerAttempts
         // Account/withdrawal is rechecked by the future verifier before any
         // score commit. Only fully committed bytes may become queued.
         await using (var update = Command(connection, tx, """
-            UPDATE attempts SET state=CASE WHEN @ok AND expires_at>now() THEN 'queued' ELSE 'failed' END,
+            UPDATE attempts SET state=CASE WHEN @ok AND expires_at>now() THEN 'queued'
+                    WHEN NOT @ok AND expires_at>now() AND upload_runs<3 THEN 'retryable' ELSE 'failed' END,
                 received_at=CASE WHEN @ok AND expires_at>now() THEN now() ELSE NULL END
             WHERE player_id=@owner AND idempotency_key=@request AND state='uploading'
             """, ("owner", owner), ("request", request), ("ok", committed)))
@@ -214,7 +226,12 @@ internal static class ServerAttempts
         budget.CancelAfter(TimeSpan.FromSeconds(30));
         await using var db = Database.Connect(Environment.GetEnvironmentVariable("ConnectionStrings__Locus"));
         if (!await Database.ReadyAsync(db, budget.Token)) throw new InvalidOperationException("Database schema not ready.");
-        await using var command = db.CreateCommand("UPDATE attempts SET state='failed' WHERE id=@id AND state='uploading'");
+        // Only after all API processes are stopped: no previous writer
+        // may still commit. Preserve the frozen digest and consumed run.
+        await using var command = db.CreateCommand("""
+            UPDATE attempts SET state=CASE WHEN expires_at>now() AND upload_runs<3
+                THEN 'retryable' ELSE 'failed' END WHERE id=@id AND state='uploading'
+            """);
         command.Parameters.AddWithValue("id", Guid.ParseExact(args[0], "D"));
         if (await command.ExecuteNonQueryAsync(budget.Token) != 1)
             throw new InvalidOperationException("Replay reservation unavailable.");

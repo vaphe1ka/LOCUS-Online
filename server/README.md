@@ -29,7 +29,7 @@ dotnet run --project server
 Default URL: http://127.0.0.1:5080. Do not expose externally. The migration
 is explicit, transactionally applied under an advisory lock, and records
 a checksum. Re-running it is safe; an incompatible migration history
-fails. The schema is now version 7. Numbered embedded migrations are append-only;
+fails. The schema is now version 8. Numbered embedded migrations are append-only;
 a valid older prefix is upgraded atomically. Gaps, unknown versions and
 checksum mismatches are rejected. Readiness checks the complete history,
 not just its largest version. Production will require distinct migration
@@ -302,7 +302,8 @@ publicly.
 
 A crash or unavailable DB during upload finalization may leave a durable
 uploading reservation. Stop all API writers, reconcile pending files
-and committed objects, then explicitly mark it failed:
+and committed objects, then release the reservation for an exact retry if
+its original deadline and three-run budget permit (otherwise mark it failed):
 
 ```sh
 dotnet run --project server -- publication-queue abort-upload JOB_UUID --api-stopped
@@ -496,13 +497,13 @@ an attempt, and offers a one-shot owner-bound launch lease. Explicit retry
 retains the exact request UUID in memory after ambiguous issue errors.
 No automatic retry, durable request journal or server abandonment is implemented yet.
 
-Portable replay outbox records now persist the issued attempt and exact LOCREP04 bytes with SHA-256, separated by API origin and owner. Reopening validates the envelope; only a matching durable server receipt permits removal. Authenticated binary PUT and GET-before-upload reconciliation are implemented in the native transport and Windows backend adapters. Gameplay capture and worker scheduling are not yet wired. A failed server reservation is terminal under the current server contract; local bytes are retained, but retryable admission is still required.
+Portable replay outbox records now persist the issued attempt and exact LOCREP04 bytes with SHA-256, separated by API origin and owner. Reopening validates the envelope; only a matching durable server receipt permits removal. Authenticated binary PUT and GET-before-upload reconciliation are implemented in the native transport and Windows backend adapters. Gameplay capture and worker scheduling are not yet wired. Interrupted or invalid upload bodies now consume one of three reservations; before expiry the same immutable digest and length can be retried. Retained bytes are counted once, and the original attempt remains the only score identity. Terminal verifier failures and exhausted upload budgets remain terminal. After an API crash, operator reconciliation with all API writers stopped is still required.
 
 Next: online mod selection, durable replay submission and server score polling; server attempt
 issuance before gameplay, and durable account-scoped submission retries.
 
 CI builds the actual C++ executable and .NET service, exercises concurrent
-fresh migrations, a v1-to-v7 upgrade, invalid history rejection and identity
+fresh migrations, a v1-to-v8 upgrade, invalid history rejection and identity
 constraints on PostgreSQL, and checks the operator process bridge and HTTP
 visibility/ranking/pagination, real TLS discovery, invalid JWT rejection and
 active-player authorization. Authenticated ingress tests cover streaming,
