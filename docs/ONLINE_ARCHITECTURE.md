@@ -242,9 +242,21 @@ metadata includes the immutable archive digest/length and gameplay/asset
 identities, and a bounded streaming endpoint returns the original archive
 only after store integrity verification. Historical published revisions are
 addressable; a withdrawn sibling blocks the whole publication archive.
-No native binary streaming or immutable local install mapping yet. The
-initial transfer budget is process-local; distributed admission, moderation
-and revocable object delivery remain production gates.
+The native WinHTTP adapter now supports verified binary streaming to a
+new, exclusively opened private staging file, using a 64 KiB buffer and
+incremental Windows CNG SHA-256. The expected size/hash must come from
+the separate authenticated descriptor. It rejects missing, duplicate or
+mismatched identity headers, compression, redirects, partial HTTP status,
+short/oversized bodies and corrupt content. TLS settings are shared with
+the existing account transport. The incomplete file is marked for deletion
+by handle; successful verification flushes and clears that disposition.
+The caller owns trusted private staging paths and must reconcile any
+crash leftovers before using them. Cancellation is cooperative around
+bounded synchronous WinHTTP calls; no UI thread I/O. The 180-second
+deadline matches the initial server transfer budget. Descriptor parsing,
+immutable local installation, account-worker orchestration and UI remain
+pending. The server transfer budget is process-local; distributed
+admission, moderation and revocable delivery remain production gates.
 
 Suggested publication model: draft/private, pending review, unranked,
 ranked/loved (policy to be defined), archived/disabled. Publication and
@@ -319,9 +331,9 @@ cryptography or premature optimization; benchmark the actual service.
    invokes C++ and atomically commits typed scores and attempt state.
    Owner-scoped score API implemented; ranking approval remains separate.
 7. W4.4: private immutable revision descriptor and authenticated archive
-   delivery implemented. Native streaming transport, validated local
-   revision mapping, server attempt/replay integration and end-to-end
-   gameplay remain pending.
+   delivery and native verified streaming transport implemented.
+   Descriptor parsing, validated local revision mapping, server
+   attempt/replay integration and end-to-end gameplay remain pending.
 
 Only after these gates proceed to broader catalog, online projections and
 public hosting. Public competition still requires W6 acceptance.

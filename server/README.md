@@ -450,8 +450,9 @@ The initial single-process transfer limit is two concurrent downloads
 globally, one per player, with a three-minute deadline including the
 integrity check; excess requests receive 429. No Range requests, CDN,
 signed URLs, distributed bandwidth quotas or automatic cache eviction.
-Delivery remains disabled by default. Native streaming download,
-local revision binding and installation are the next client work.
+Delivery remains disabled by default. Native WinHTTP verified streaming
+to a private staging file is implemented. Descriptor parsing, local
+revision binding and installation are the next client work.
 
 ## Current boundaries
 
@@ -470,7 +471,7 @@ Scheduled private replay verification and atomic score persistence are implement
 No score approval workflow, global PP or frontend yet.
 Private filesystem blob storage is implemented; production S3-compatible
 storage and lifecycle controls remain pending.
-Next: native streaming download and validated immutable revision binding,
+Next: native revision descriptor parsing and validated immutable installs,
 then private end-to-end gameplay and durable account-scoped submission retries.
 
 CI builds the actual C++ executable and .NET service, exercises concurrent
