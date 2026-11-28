@@ -294,7 +294,10 @@ cryptography or premature optimization; benchmark the actual service.
 5. W4.2: operator-only transactional publication implemented: active server
    owner, immutable package inventory, atomic current revision changes,
    exact archive/version idempotency, unranked by default. Authenticated
-   queued ingestion, bounded admission and HTTP upload remain pending.
+   queued ingestion: durable operator admission and independent run-one
+   scheduler implemented (one persistent running slot, FIFO, owner/request
+   idempotency and bounded pending jobs/bytes). Authenticated HTTP upload,
+   status, supervision and production capacity controls remain pending.
 6. W4.3: trusted attempt creation, idempotent replay submission, verification
    and durable score records; ranking approval remains separate.
 7. W4.4: native HTTPS transport and private end-to-end gameplay slice.

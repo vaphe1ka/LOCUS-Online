@@ -116,6 +116,18 @@ internal static class WorkerContainer
         }
     }
 
+    // Dedicated scheduler hosts may not start another job while an orphan
+    // container from any isolated worker operation still exists.
+    internal static async Task RequireNoContainersAsync(CancellationToken ct)
+    {
+        EnsureOperator();
+        using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        budget.CancelAfter(TimeSpan.FromSeconds(10));
+        var result = await WorkerProcess.ExecuteAsync(Docker(["ps", "-aq", "--filter", "label=org.locus.worker=1"]), budget.Token);
+        if (result.ExitCode != 0 || !string.IsNullOrWhiteSpace(result.Output))
+            throw new InvalidOperationException("Worker host requires container reconciliation.");
+    }
+
     private static ProcessStartInfo Docker(IEnumerable<string> args)
     {
         // Fixed local daemon; no inherited database credentials, Docker
@@ -169,7 +181,7 @@ internal static class WorkerContainer
             throw new InvalidOperationException("Nested mounts in worker stage.");
     }
 
-    private static void ValidateStage(string stage)
+    internal static void ValidateStage(string stage)
     {
         var mounts = Mounts().ToArray();
         var exact = mounts.Where(m => m.Target == stage).ToArray();

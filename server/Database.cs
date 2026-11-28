@@ -13,7 +13,8 @@ internal static class Database
     [
         Load(1, "001_initial.sql"),
         Load(2, "002_player_identities.sql"),
-        Load(3, "003_map_publications.sql")
+        Load(3, "003_map_publications.sql"),
+        Load(4, "004_publication_jobs.sql")
     ];
     internal static int SchemaVersion => Migrations[^1].Version;
 

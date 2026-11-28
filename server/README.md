@@ -28,7 +28,7 @@ dotnet run --project server
 Default URL: http://127.0.0.1:5080. Do not expose externally. The migration
 is explicit, transactionally applied under an advisory lock, and records
 a checksum. Re-running it is safe; an incompatible migration history
-fails. The schema is now version 3. Numbered embedded migrations are append-only;
+fails. The schema is now version 4. Numbered embedded migrations are append-only;
 a valid older prefix is upgraded atomically. Gaps, unknown versions and
 checksum mismatches are rejected. Readiness checks the complete history,
 not just its largest version. Production will require distinct migration
@@ -205,6 +205,53 @@ New revisions are published unranked. Ranking approval is separate.
 Failed transactions leave no partial catalog metadata but may leave
 unreferenced objects. No public upload, job admission or download yet.
 
+## Private durable publication queue
+
+The scheduler is a separate operator process; the HTTP API still has no
+Docker access. A committed raw blob is not a publication. First use
+object put with the exact digest and byte length, then admit a job:
+
+```sh
+dotnet run --project server -- publication-queue enqueue PLAYER_ID REQUEST_UUID SHA256 BYTES
+mkdir -m 700 /private/queue-input
+dotnet run --project server -- publication-queue run-one /private/empty-stage /private/queue-input
+```
+
+Use a dedicated bounded empty tmpfs stage as for worker prepare, and a
+separate private empty input directory on a capacity-limited filesystem.
+The operator invokes run-one repeatedly under supervision, not from
+the API. It processes at most one queued job, FIFO by admission order,
+or returns idle. A durable database slot and non-pooled scheduler lock
+exclude concurrent scheduled execution. Do not run direct operator
+worker commands alongside the scheduler on the same host.
+
+Admission serializes owner/request idempotency and enforces at most two
+pending jobs per account, 32 globally and 2 GiB of logical pending input.
+These are initial private defaults, not public upload or disk quotas.
+The same owner/request UUID is bound to exact archive digest and size.
+Reusing it with different bytes fails; terminal states are retained.
+
+The scheduler verifies and copies input from the object store to private
+staging, checks the active owner, calls the same isolated preparation and
+transactional publication path, and records the publication ID or a
+rejection. No database transaction is held during processing. A crash,
+unexpected exception or uncertain container cleanup leaves the job
+running and prevents any further scheduled execution. After stopping
+the scheduler, confirming all labeled worker containers are gone and
+clearing both work directories, the operator may explicitly recover:
+
+```sh
+dotnet run --project server -- publication-queue recover JOB_UUID /private/empty-stage /private/queue-input --reconciled
+```
+
+The scheduler checks both empty directories, the bounded stage mount and
+absence of labeled containers before claiming or recovering. This requeues
+the job or marks it failed after three claims. Retrying a
+committed publication is safe because its content identity is immutable.
+No automatic lease expiry or reaper is enabled. Production supervision,
+distributed execution, disk quotas, object lifecycle and authenticated
+HTTP admission/status are still pending.
+
 ## Current boundaries
 
 SQL defines server IDs, ownership, published revision references, attempt
@@ -215,14 +262,15 @@ identity is linked by display name, email or a desktop ID. The API can resolve v
 identity deployment exists; Keycloak is selected for private development. The HTTP API is read-only; the operator publication command creates real
 package-backed records. Schema v3 adds immutable package inventories and
 revision links; synthetic developer records from v1 may lack those links.
+Schema v4 adds the durable publication queue.
 No submission transaction, score approval workflow, global PP or frontend yet.
 Private filesystem blob storage is implemented; production S3-compatible
 storage and lifecycle controls remain pending.
-Next: authenticated queued ingestion, then the replay submission vertical
+Next: authenticated HTTP ingestion into the durable queue, then the replay submission vertical
 slice with validated worker DTOs and durable object references.
 
 CI builds the actual C++ executable and .NET service, exercises concurrent
-fresh migrations, a v1-to-v3 upgrade, invalid history rejection and identity
+fresh migrations, a v1-to-v4 upgrade, invalid history rejection and identity
 constraints on PostgreSQL, and checks the operator process bridge and HTTP
 visibility/ranking/pagination, real TLS discovery, invalid JWT rejection and
 active-player authorization. Publication CI uses real workers and tests

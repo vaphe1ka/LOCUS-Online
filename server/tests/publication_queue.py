@@ -1,0 +1,132 @@
+"""Durable queue admission, execution, fail-closed recovery and ownership."""
+import concurrent.futures
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import uuid
+
+dll, root = map(lambda s: Path(s).resolve(), sys.argv[1:3])
+stage = root / "stage"
+inputs = root / "queue-input"
+inputs.mkdir(mode=0o700)
+for file in stage.iterdir():
+    file.unlink()
+store = root / "objects"
+env = dict(os.environ, LOCUS_OBJECT_ROOT=str(store))
+owner = "00000000-0000-0000-0000-000000000011"
+other = "00000000-0000-0000-0000-000000000012"
+disabled = "00000000-0000-0000-0000-000000000013"
+
+def invoke(*args, expected=0):
+    p = subprocess.run(["dotnet", str(dll), *map(str, args)], env=env,
+                       capture_output=True, text=True, timeout=500)
+    assert p.returncode == expected, (args, p.returncode, p.stdout, p.stderr)
+    if expected:
+        assert not p.stdout
+        return None
+    return json.loads(p.stdout)
+
+def sql(statement):
+    p = subprocess.run(["psql", "-X", "-qAt", "-v", "ON_ERROR_STOP=1", "-h", "127.0.0.1",
+                        "-U", "locus", "-d", "locus", "-c", statement],
+                       capture_output=True, text=True, timeout=30)
+    assert p.returncode == 0, p.stderr
+    return p.stdout.strip()
+
+def put(path):
+    data = path.read_bytes()
+    digest = hashlib.sha256(data).hexdigest()
+    invoke("object", "put", path, digest, len(data))
+    return digest, len(data)
+
+def enqueue(player, request, blob, expected=0):
+    return invoke("publication-queue", "enqueue", player, request, *blob, expected=expected)
+
+def run(expected=0):
+    return invoke("publication-queue", "run-one", stage, inputs, expected=expected)
+
+def recover(job):
+    return invoke("publication-queue", "recover", job["id"], stage, inputs, "--reconciled")
+
+good = put(root / "prepared.locuspack")
+bad = put(root / "invalid-timing.locuspack")
+req = str(uuid.uuid4())
+first = enqueue(owner, req, good)
+assert first["state"] == "queued" and first["runs"] == 0
+assert enqueue(owner, req, good) == first
+enqueue(owner, req, bad, expected=1)
+enqueue(disabled, req, good, expected=1)
+# Concurrent admission has only one remaining per-owner slot.
+requests = [str(uuid.uuid4()) for _ in range(4)]
+def attempt(request):
+    p = subprocess.run(["dotnet", str(dll), "publication-queue", "enqueue", owner,
+                        request, good[0], str(good[1])], env=env,
+                       capture_output=True, text=True, timeout=60)
+    assert p.returncode in (0, 1), p.stderr
+    return json.loads(p.stdout) if p.returncode == 0 else None
+with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+    admitted = [job for job in pool.map(attempt, requests) if job]
+assert len(admitted) == 1
+second = admitted[0]
+third = enqueue(other, req, bad)
+assert third["id"] != first["id"]
+assert sql("SELECT count(*) FROM publication_jobs WHERE state='queued'") == "3"
+
+result = run()
+assert result["id"] == first["id"] and result["state"] == "succeeded" and result["runs"] == 1
+assert enqueue(owner, req, good) == result
+assert result["publicationId"] == sql(f"""SELECT p.id FROM map_publications p JOIN song_sets s ON s.id=p.set_id
+ WHERE s.owner_id='{owner}' AND p.archive_sha256='{good[0]}'""")
+assert not list(stage.iterdir()) and not list(inputs.iterdir())
+
+# A disabled owner is rejected before launching a worker.
+sql(f"UPDATE players SET active=false WHERE id='{owner}'")
+try:
+    result = run()
+    assert result["id"] == second["id"] and result["state"] == "rejected"
+finally:
+    sql(f"UPDATE players SET active=true WHERE id='{owner}'")
+result = run()
+assert result["id"] == third["id"] and result["state"] == "rejected"
+assert not list(stage.iterdir()) and not list(inputs.iterdir())
+assert run()["state"] == "idle"
+
+# Missing/corrupt input leaves a durable running slot, not a blind retry.
+raw = root / "queue-raw"
+raw.write_bytes(b"not a locus package")
+blob = put(raw)
+interrupted = enqueue(owner, str(uuid.uuid4()), blob)
+waiting = enqueue(other, str(uuid.uuid4()), good)
+path = store / blob[0][:2] / blob[0]
+backup = root / "queue-raw-backup"
+path.rename(backup)
+run(expected=1)
+assert sql(f"SELECT state||':'||runs FROM publication_jobs WHERE id='{interrupted['id']}'") == "running:1"
+run(expected=1)
+assert sql(f"SELECT state FROM publication_jobs WHERE id='{waiting['id']}'") == "queued"
+# No orphan was started because verification failed before creating input.
+assert not list(stage.iterdir()) and not list(inputs.iterdir())
+# Recovery must also reject a nonempty work directory or a leftover container.
+marker = inputs / "leftover"
+marker.write_bytes(b"operator must reconcile")
+invoke("publication-queue", "recover", interrupted["id"], stage, inputs, "--reconciled", expected=1)
+marker.unlink()
+orphan = subprocess.check_output(["docker", "create", "--label", "org.locus.worker=1",
+                                  env["LOCUS_WORKER_IMAGE"]], text=True).strip()
+try:
+    invoke("publication-queue", "recover", interrupted["id"], stage, inputs, "--reconciled", expected=1)
+finally:
+    subprocess.run(["docker", "rm", "-f", orphan], check=True)
+assert recover(interrupted)["state"] == "queued"
+run(expected=1)
+assert recover(interrupted)["runs"] == 2
+run(expected=1)
+assert recover(interrupted)["state"] == "failed"
+backup.rename(path)
+result = run()
+assert result["id"] == waiting["id"] and result["state"] == "succeeded"
+assert run()["state"] == "idle"
+print("Durable publication queue passed.")

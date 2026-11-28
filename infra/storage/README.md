@@ -31,7 +31,9 @@ stored: exact archive download and cross-revision asset deduplication
 have different roles. This costs extra storage in the private slice.
 A storedPackage receipt is not a publication. The private publish-map
 command commits PostgreSQL package inventories and revisions only after
-all required object puts return successfully. HTTP ingestion is not enabled.
+all required object puts return successfully. The private publication queue also retains raw input references before
+validation, including terminal jobs. Future GC must account for these
+references. HTTP ingestion is not enabled.
 An interrupted job can leave unreferenced complete objects or pending
 files, but must not expose a partial object under a content key.
 No automatic GC yet; reconcile only with a future reference-aware,
