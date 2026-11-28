@@ -456,7 +456,7 @@ parses revision descriptors and installs validated archives into a
 separate content-addressed store with immutable revision receipts.
 The native account worker now orchestrates descriptor fetch, cache reuse,
 streaming download and installation; native catalog UI is implemented,
-and playback-stage ownership is pending.
+and native NM gameplay entry are implemented.
 
 ## Current boundaries
 
@@ -486,7 +486,7 @@ The native ONLINE screen is available from the signed-in Home account panel, wit
 The portable client can now prepare an owned extraction lease with exact
 revision identity and authoritative chart bounds. The desktop activation
 adapter compares decoder duration before committing chart/audio state.
-Neither is yet wired to gameplay entry.
+The ONLINE screen uses both for NM gameplay, with explicit retry of ambiguous issuance. Results are not submitted or saved to local history yet.
 
 The client attempt issue contract now supports authenticated bounded JSON PUT,
 cryptographic request IDs and strict immutable receipt validation. An issued
@@ -496,7 +496,7 @@ an attempt, and offers a one-shot owner-bound launch lease. Explicit retry
 retains the exact request UUID in memory after ambiguous issue errors.
 No automatic retry, durable request journal or server abandonment is implemented yet.
 
-Next: application gameplay entry and playback-stage ownership, server attempt
+Next: online mod selection, durable replay submission and server score polling; server attempt
 issuance before gameplay, and durable account-scoped submission retries.
 
 CI builds the actual C++ executable and .NET service, exercises concurrent
