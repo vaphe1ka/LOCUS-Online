@@ -148,7 +148,14 @@ The scheduler processes one replay and one publication per cycle, sleeps
 when idle, stops on infrastructure failure and never steals running
 claims. It prints completed job JSON. Wait for publication state
 `succeeded`. The API binds HTTPS loopback only; publication HTTP ingress
-is intentionally disabled, delivery and attempts are enabled. Check:
+is disabled by default, delivery and attempts are enabled. For invited local
+publication testing, start only the API with
+`LOCUS_DEV_HTTP_PUBLICATION=1 bash infra/dev/stand.sh api` (stop the old API first;
+no database reset or worker rebuild). Never expose this stand publicly.
+In the signed-in Windows editor SET tab, save all difficulties, click PUBLISH,
+wait for PUBLISHED, then open ONLINE MAPS and refresh the catalog. RETRY
+reconciles the same request if a transport error occurs. The first UI supports
+one publication in the active login; no crash/restart recovery yet. Check:
 
 ```sh
 curl --fail https://127.0.0.1:5445/health/ready

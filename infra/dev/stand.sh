@@ -205,7 +205,12 @@ case "${1:-help}" in
         [[ -f "$LOCUS_DEV_API_CERT" && -f "$LOCUS_DEV_API_KEY" ]] || die "API TLS files missing."
         export ASPNETCORE_Kestrel__Certificates__Default__Path="$LOCUS_DEV_API_CERT"
         export ASPNETCORE_Kestrel__Certificates__Default__KeyPath="$LOCUS_DEV_API_KEY"
-        export Attempts__HttpEnabled=true Delivery__HttpEnabled=true Publication__HttpEnabled=false
+        case "${LOCUS_DEV_HTTP_PUBLICATION:-0}" in
+            0) export Publication__HttpEnabled=false ;;
+            1) export Publication__HttpEnabled=true ;;
+            *) die "LOCUS_DEV_HTTP_PUBLICATION must be 0 or 1." ;;
+        esac
+        export Attempts__HttpEnabled=true Delivery__HttpEnabled=true
         exec dotnet "$dll" --urls https://127.0.0.1:5445
         ;;
     scheduler)
