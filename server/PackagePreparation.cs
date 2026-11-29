@@ -114,7 +114,7 @@ internal static class PackagePreparation
     }
 
     private static bool IsAudio(string name) =>
-        Path.GetExtension(name).ToLowerInvariant() is ".mp3" or ".wav";
+        Path.GetExtension(name).ToLowerInvariant() is ".mp3" or ".wav" or ".ogg";
     private static bool IsImage(string name) =>
         Path.GetExtension(name).ToLowerInvariant() is ".png" or ".jpg" or ".jpeg";
 

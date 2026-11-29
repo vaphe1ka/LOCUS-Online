@@ -63,11 +63,26 @@ call(wrong, 2)
 # Encode real MP3 and JPEG fixtures with the host test tool, not the
 # production container. MP3 gapless delay/padding is handled by the decoder.
 mp3 = root / "fixture.mp3"
+ogg = root / "fixture.ogg"
 jpg = root / "fixture.jpg"
-for source, target, args in [(wav, mp3, ["-c:a","libmp3lame"]), (picture, jpg, ["-frames:v","1","-c:v","mjpeg"])]:
+for source, target, args in [(wav, mp3, ["-c:a","libmp3lame"]), (wav, ogg, ["-c:a","libvorbis"]), (picture, jpg, ["-frames:v","1","-c:v","mjpeg"])]:
     subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-i", str(source), *args, str(target)], check=True)
 decoded = call(mp3)["audio"]
 assert decoded["sampleRate"] == 48000 and decoded["channels"] == 2
 assert decoded["durationMs"] == 3000, decoded
+decoded_ogg = call(ogg)["audio"]
+assert decoded_ogg["sampleRate"] == 48000 and decoded_ogg["channels"] == 2
+assert decoded_ogg["durationMs"] == 3000, decoded_ogg
+bad_ogg = root / "truncated.ogg"
+bad_ogg.write_bytes(ogg.read_bytes()[:-1])
+call(bad_ogg, 2)
+bad_ogg.write_bytes(wav.read_bytes())
+call(bad_ogg, 2)
+bad_ogg.write_bytes(ogg.read_bytes()+ogg.read_bytes())
+call(bad_ogg, 2)
+corrupt = bytearray(ogg.read_bytes())
+corrupt[-1] ^= 1
+bad_ogg.write_bytes(corrupt)
+call(bad_ogg, 2)
 assert call(jpg)["image"] == {"width": 16, "height": 8}
 print("Isolated media verification passed.")

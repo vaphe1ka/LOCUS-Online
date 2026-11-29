@@ -37,7 +37,7 @@ struct Frame {
 bool Header(std::string_view format) {
     std::ifstream file(Input, std::ios::binary | std::ios::ate);
     const auto size = file.tellg();
-    const bool audio = format == "wav" || format == "mp3";
+    const bool audio = format == "wav" || format == "mp3" || format == "ogg";
     if (size < 12 || size > (audio ? 256LL : 24LL) * 1024 * 1024) return false;
     file.seekg(0);
     std::array<unsigned char, 12> head{}, tail{};
@@ -51,6 +51,54 @@ bool Header(std::string_view format) {
         return std::string_view(reinterpret_cast<const char*>(head.data()), 4) == "RIFF" &&
             std::string_view(reinterpret_cast<const char*>(head.data()+8), 4) == "WAVE" &&
             static_cast<std::int64_t>(bytes) + 8 == static_cast<std::int64_t>(size);
+    }
+    if (format == "ogg") {
+        // Require one complete logical stream, no chained or multiplexed Ogg.
+        // FFmpeg can otherwise treat a truncated final page as normal EOF.
+        file.seekg(0);
+        std::array<unsigned char,27> page{};
+        std::array<unsigned char,255> lacing{};
+        std::array<unsigned char,65025> payload{};
+        std::array<std::uint32_t,256> crcTable{};
+        for (unsigned i=0;i<256;++i) {
+            std::uint32_t crc=i<<24;
+            for (int b=0;b<8;++b)
+                crc=(crc<<1)^((crc&0x80000000u)?0x04c11db7u:0u);
+            crcTable[i]=crc;
+        }
+        const auto read32=[](const unsigned char* p) {
+            return std::uint32_t(p[0])|(std::uint32_t(p[1])<<8)|
+                (std::uint32_t(p[2])<<16)|(std::uint32_t(p[3])<<24);
+        };
+        std::uint32_t serial=0,sequence=0;
+        bool first=true,continued=false;
+        while (file.read(reinterpret_cast<char*>(page.data()),page.size())) {
+            if (std::string_view(reinterpret_cast<const char*>(page.data()),4)!="OggS" ||
+                page[4]!=0 || (page[5]&~7u) || bool(page[5]&1)!=continued ||
+                bool(page[5]&2)!=first) return false;
+            if (first) serial=read32(page.data()+14);
+            if (read32(page.data()+14)!=serial || read32(page.data()+18)!=sequence++) return false;
+            first=false;
+            const unsigned count=page[26];
+            if (!file.read(reinterpret_cast<char*>(lacing.data()),count)) return false;
+            unsigned length=0;
+            for (unsigned j=0;j<count;++j) length+=lacing[j];
+            if (!file.read(reinterpret_cast<char*>(payload.data()),length)) return false;
+            const auto expected=read32(page.data()+22);
+            for (unsigned j=22;j<26;++j) page[j]=0;
+            std::uint32_t crc=0;
+            const auto add=[&](const unsigned char* bytes,unsigned n) {
+                for (unsigned j=0;j<n;++j)
+                    crc=(crc<<8)^crcTable[((crc>>24)^bytes[j])&255u];
+            };
+            add(page.data(),static_cast<unsigned>(page.size()));
+            add(lacing.data(),count);
+            add(payload.data(),length);
+            if (crc!=expected) return false;
+            continued=count ? lacing[count-1]==255 : continued;
+            if (page[5]&4) return !continued && file.peek()==std::char_traits<char>::eof();
+        }
+        return false;
     }
     if (format == "mp3") return true; // forced demuxer and codec, no extension probing
     if (format == "png") {
@@ -67,6 +115,7 @@ bool Header(std::string_view format) {
 
 bool AllowedCodec(std::string_view format, AVCodecID id) {
     if (format=="mp3") return id==AV_CODEC_ID_MP3;
+    if (format=="ogg") return id==AV_CODEC_ID_VORBIS;
     if (format=="png") return id==AV_CODEC_ID_PNG;
     if (format=="jpeg") return id==AV_CODEC_ID_MJPEG;
     return id==AV_CODEC_ID_PCM_U8 || id==AV_CODEC_ID_PCM_S16LE ||
@@ -98,9 +147,9 @@ struct Decoded {
 
 bool Decode(std::string_view kind, Decoded& result) {
     if (!Header(kind)) return false;
-    result.audio = kind=="wav" || kind=="mp3";
+    result.audio = kind=="wav" || kind=="mp3" || kind=="ogg";
     const auto* demux = av_find_input_format(kind=="png" ? "png_pipe" :
-        kind=="jpeg" ? "jpeg_pipe" : kind=="wav" ? "wav" : "mp3");
+        kind=="jpeg" ? "jpeg_pipe" : kind=="wav" ? "wav" : kind=="ogg" ? "ogg" : "mp3");
     if (!demux) return false;
     Format input;
     input.value = avformat_alloc_context();
@@ -154,7 +203,7 @@ bool Decode(std::string_view kind, Decoded& result) {
 int main(int argc,char** argv) {
     if (argc!=2) return 64;
     const std::string_view kind=argv[1];
-    if (kind!="wav" && kind!="mp3" && kind!="png" && kind!="jpeg") return 64;
+    if (kind!="wav" && kind!="mp3" && kind!="ogg" && kind!="png" && kind!="jpeg") return 64;
     av_log_set_level(AV_LOG_ERROR);
     Decoded result;
     if (!Decode(kind,result)) {

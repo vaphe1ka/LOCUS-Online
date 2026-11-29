@@ -79,7 +79,7 @@ dotnet run --project server -- worker media /private/stage/music.wav EXPECTED_SH
 The separate image receives only one read-only file and the format selected
 by the trusted adapter from its extension. It uses the same container
 resource limits and cannot write a staging directory. No direct mode.
-Only WAV (ordinary RIFF PCM 8/16/24/32-bit integer or float32), MP3,
+Only WAV (ordinary RIFF PCM 8/16/24/32-bit integer or float32), MP3, Ogg Vorbis (single complete logical stream),
 PNG and JPEG are accepted by this initial online policy; audio must have
 one stream, one or two channels and a constant sample rate 8–192 kHz.
 MP3 with additional embedded picture streams is currently rejected.

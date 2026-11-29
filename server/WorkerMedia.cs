@@ -33,10 +33,10 @@ internal static class WorkerMedia
         var path = WorkerContainer.SafePath(input, false);
         var format = Path.GetExtension(path).ToLowerInvariant() switch
         {
-            ".wav" => "wav", ".mp3" => "mp3", ".png" => "png", ".jpg" or ".jpeg" => "jpeg",
+            ".wav" => "wav", ".mp3" => "mp3", ".ogg" => "ogg", ".png" => "png", ".jpg" or ".jpeg" => "jpeg",
             _ => throw new InvalidOperationException("Unsupported media extension.")
         };
-        var audio = format is "wav" or "mp3";
+        var audio = format is "wav" or "mp3" or "ogg";
         long limit = (audio ? 256L : 24L) * 1024 * 1024;
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct);
         budget.CancelAfter(TimeSpan.FromSeconds(60));
