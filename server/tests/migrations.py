@@ -87,3 +87,30 @@ bind("https://third.example", "Subject", "aaaaaaaa-0000-0000-0000-000000000003",
 bind("https://third.example", "", p1, False)
 assert psql("SELECT count(*) FROM player_identities", db) == "3"
 print("Migration and identity constraints passed.")
+
+# Exercise the real materialized formula on an isolated upgraded database.
+# The fixture includes repeats, an inactive player, unapproved and V2 scores.
+seed=(repo / "server" / "tests" / "seed.sql").read_text(encoding="utf-8")
+assert psql("BEGIN;\n"+seed+"""
+INSERT INTO revisions(id,difficulty_id,title,gameplay_sha256,manifest_sha256,chart_sha256,audio_sha256,
+    package_key,audio_duration_ms,difficulty_version,stars,key_presses,publication,ranked,is_current,published_at)
+SELECT ('30000000-0000-0000-0000-00000000000'||n)::uuid,
+    ('20000000-0000-0000-0000-00000000000'||(n-3))::uuid,
+    'Historical',repeat('a',64),repeat('b',64),repeat('c',64),repeat('d',64),
+    'fixture',3000,4,2.0,3,'published',true,false,now()
+FROM generate_series(4,5) n;
+INSERT INTO attempts(id,player_id,revision_id,idempotency_key,rate_percent,mod_flags,mod_seed,judgement_version,replay_key,replay_sha256,state)
+SELECT ('40000000-0000-0000-0000-00000000000'||n)::uuid,
+    '00000000-0000-0000-0000-000000000001',
+    ('30000000-0000-0000-0000-00000000000'||(n-3))::uuid,
+    ('50000000-0000-0000-0000-00000000000'||n)::uuid,100,0,0,1,'fixture',repeat('e',64),'legacy'
+FROM generate_series(7,8) n;
+INSERT INTO verified_scores(attempt_id,perfect,good,bad,miss,max_combo,accuracy_percent,difficulty_version,performance_version,pp,rank_approved)
+SELECT ('40000000-0000-0000-0000-00000000000'||n)::uuid,3,0,0,0,3,100,4,1,
+    CASE WHEN n=7 THEN 30 ELSE 10 END,true FROM generate_series(7,8) n;
+REFRESH MATERIALIZED VIEW global_ranking_v1;
+SELECT string_agg(p.display_name||':'||g.total_pp::text||':'||g.ranked_difficulties::text,',' ORDER BY g.total_pp DESC)
+FROM global_ranking_v1 g JOIN players p ON p.id=g.player_id;
+ROLLBACK;
+""",db) == "Alpha:39.500000:2,Beta:15.000000:1"
+print("Global ranking weights and revision deduplication passed.")
