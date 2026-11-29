@@ -3,7 +3,7 @@ using Npgsql;
 namespace Locus.Server;
 
 // Reads use an indexed persistent snapshot. Rank approval remains operator-only;
-// refresh after any eligibility mutation. Failure preserves the old snapshot.
+// ranking policy refreshes in the same transaction as supported mutations.
 internal static class GlobalRanking
 {
     internal static async Task RefreshAsync(NpgsqlDataSource db,CancellationToken ct)

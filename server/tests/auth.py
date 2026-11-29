@@ -599,13 +599,32 @@ def verification_tests(env, valid, path, random_path, revision):
     data = (work / "valid.replay").read_bytes()
     headers = {"Content-Type": "application/octet-stream",
                "X-Content-SHA256": hashlib.sha256(data).hexdigest()}
-    for bearer in (valid, beta_token):
-        new_path = "/api/v1/attempts/" + str(uuid.uuid4())
-        request(new_path, bearer, 201, "PUT",
-                json.dumps(dict(revisionId=revision, ratePercent=100, modFlags=0)).encode(),
-                {"Content-Type": "application/json"})
-        accepted = request(new_path + "/replay", bearer, 202, "PUT", data, headers)
-        assert run() == {"attemptId": accepted["id"], "state": "verified"}
+    # The explicit private opt-in approves only new verified ranked plays.
+    # Test the same real replay on ranked and unranked revisions.
+    prior_auto=env.get("LOCUS_PRIVATE_AUTO_RANK")
+    env["LOCUS_PRIVATE_AUTO_RANK"]="1"
+    try:
+        for bearer in (valid, beta_token):
+            ranked=bearer==valid
+            command("ranking","revision",revision,"rank" if ranked else "unrank")
+            new_path = "/api/v1/attempts/" + str(uuid.uuid4())
+            request(new_path, bearer, 201, "PUT",
+                    json.dumps(dict(revisionId=revision, ratePercent=100, modFlags=0)).encode(),
+                    {"Content-Type": "application/json"})
+            accepted = request(new_path + "/replay", bearer, 202, "PUT", data, headers)
+            assert run() == {"attemptId": accepted["id"], "state": "verified"}
+            assert request(new_path+"/score",bearer)["rankApproved"]==ranked
+            if ranked:
+                assert request(f"/api/v1/revisions/{revision}/leaderboard")["items"][0]["attemptId"]==accepted["id"]
+                # The older identical score stays revoked.
+                assert not request(path+"/score",valid)["rankApproved"]
+                command("ranking","score",accepted["id"],"revoke")
+    finally:
+        if prior_auto is None:
+            env.pop("LOCUS_PRIVATE_AUTO_RANK",None)
+        else:
+            env["LOCUS_PRIVATE_AUTO_RANK"]=prior_auto
+        command("ranking","revision",revision,"unrank")
     all_scores = request(history, valid)["items"]
     foreign = request(history, beta_token)["items"]
     assert len(all_scores) == 2 and len(foreign) == 1

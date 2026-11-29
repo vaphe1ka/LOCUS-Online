@@ -100,7 +100,7 @@ internal static class RankPolicy
         if(!changed)throw new InvalidOperationException("Ranking target not found or ineligible.");
         await GlobalRanking.RefreshLockedAsync(connection,tx,ct);
         await tx.CommitAsync(ct);
-        Console.WriteLine("Ranking operation committed.");
+        WorkerProcess.Write(new { id, target=args[0], operation=args[2] });
         return 0;
     }
 }
