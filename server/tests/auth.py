@@ -487,6 +487,12 @@ def verification_tests(env, valid, path, random_path, revision):
     def recover(attempt, expected=0):
         return command("replay-queue", "recover", attempt["id"], stage, inputs, "--reconciled", expected=expected)
 
+    history = "/api/v1/attempts/history"
+    request(history, None, 401)
+    request(history, token("disabled"), 403)
+    request(history + "?limit=0", valid, 400)
+    request(history + "?limit=101", valid, 400)
+    assert request(history, valid) == {"items": [], "next": None}
     request(path + "/score", valid, 404)
     request(path + "/score", None, 401)
     # A publication scheduler crash must block the replay scheduler too.
@@ -543,6 +549,13 @@ def verification_tests(env, valid, path, random_path, revision):
         assert scalar(f"SELECT verification_runs FROM attempts WHERE id='{first["id"]}'") == "2"
         assert request(f"/api/v1/revisions/{revision}/leaderboard")["items"] == []
         request(path + "/score", beta_token, 404)
+        page = request(history, valid)
+        assert page["next"] is None and len(page["items"]) == 1
+        entry = page["items"][0]
+        assert entry["attemptId"] == first["id"] and entry["requestId"] == verified["requestId"]
+        assert entry["revisionId"] == revision and entry["pp"] == score["pp"]
+        assert entry["accuracyPercent"] == score["accuracyPercent"] and not entry["rankApproved"]
+        assert request(history, beta_token) == {"items": [], "next": None}
 
         # Disable the second account before execution: it is rejected
         # without a score, despite having submitted mathematically valid bytes.
@@ -566,7 +579,29 @@ def verification_tests(env, valid, path, random_path, revision):
     assert run()["state"] == "idle"
     assert not list(stage.iterdir()) and not list(inputs.iterdir())
     assert scalar(f"SELECT count(*) FROM verified_scores WHERE attempt_id='{first["id"]}'") == "1"
-    print("Transactional replay verification passed.")
+    # Two more real scores, including one for another owner.
+    data = (work / "valid.replay").read_bytes()
+    headers = {"Content-Type": "application/octet-stream",
+               "X-Content-SHA256": hashlib.sha256(data).hexdigest()}
+    for bearer in (valid, beta_token):
+        new_path = "/api/v1/attempts/" + str(uuid.uuid4())
+        request(new_path, bearer, 201, "PUT",
+                json.dumps(dict(revisionId=revision, ratePercent=100, modFlags=0)).encode(),
+                {"Content-Type": "application/json"})
+        accepted = request(new_path + "/replay", bearer, 202, "PUT", data, headers)
+        assert run() == {"attemptId": accepted["id"], "state": "verified"}
+    all_scores = request(history, valid)["items"]
+    foreign = request(history, beta_token)["items"]
+    assert len(all_scores) == 2 and len(foreign) == 1
+    assert all_scores[0]["pp"] == all_scores[1]["pp"]
+    assert [x["attemptId"] for x in all_scores] == sorted(x["attemptId"] for x in all_scores)
+    first_page = request(history + "?limit=1", valid)
+    assert first_page["items"] == all_scores[:1] and first_page["next"] == all_scores[0]["attemptId"]
+    assert request(history + "?limit=1&after=" + first_page["next"], valid) == {
+        "items": all_scores[1:], "next": None}
+    assert request(history + "?after=" + foreign[0]["attemptId"], valid) == {"items": [], "next": None}
+    assert request(history + "?after=" + all_scores[0]["attemptId"], beta_token) == {"items": [], "next": None}
+    print("Transactional replay verification and private score history passed.")
 
 @contextmanager
 def running(env):

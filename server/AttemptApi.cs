@@ -14,6 +14,7 @@ internal static class AttemptApi
         app.MapPut(Route, IssueAsync).RequireAuthorization(PlayerAuth.Policy);
         app.MapGet(Route, StatusAsync).RequireAuthorization(PlayerAuth.Policy);
         app.MapGet(Route + "/score", ScoreAsync).RequireAuthorization(PlayerAuth.Policy);
+        app.MapGet("/api/v1/attempts/history", HistoryAsync).RequireAuthorization(PlayerAuth.Policy);
         app.MapPut(Route + "/replay", (Guid requestId, HttpContext http, CurrentPlayer player, NpgsqlDataSource db) =>
             ReplayAsync(requestId, http, player, db, store)).RequireAuthorization(PlayerAuth.Policy);
     }
@@ -35,6 +36,10 @@ internal static class AttemptApi
         var score = await ReplayVerification.FindScoreAsync(db, Owner(player), requestId, ct);
         return score is null ? Results.NotFound() : Results.Ok(score);
     }
+
+    private static Task<IResult> HistoryAsync(CurrentPlayer player, NpgsqlDataSource db,
+        Guid? after, int? limit, CancellationToken ct) =>
+        ScoreHistory.ListAsync(db, Owner(player), after, limit, ct);
 
     private static async Task<IResult> IssueAsync(Guid requestId, HttpContext http,
         CurrentPlayer player, NpgsqlDataSource db)

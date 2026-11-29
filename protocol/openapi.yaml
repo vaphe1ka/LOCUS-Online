@@ -220,6 +220,35 @@ paths:
         '415': {description: Unsupported content type or encoding}
         '429': {description: Replay admission quota exceeded}
         '503': {description: Storage or request size boundary unavailable}
+  /api/v1/attempts/history:
+    get:
+      operationId: listOwnVerifiedScores
+      security:
+        - PlayerBearer: []
+      description: Private verified history (Attempts HTTP opt-in). Includes unranked scores and historical revisions, excludes unverified/legacy attempts. Ordered by performance version descending, PP descending, accuracy descending, attempt UUID ascending. Unknown or foreign cursor returns an empty page.
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - name: after
+          in: query
+          description: Attempt UUID returned as next by the previous page
+          schema: {type: string, format: uuid}
+      responses:
+        '200':
+          description: Owner-scoped page, not cacheable
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, next]
+                properties:
+                  items:
+                    type: array
+                    maxItems: 100
+                    items: {$ref: '#/components/schemas/OwnScoreEntry'}
+                  next: {type: string, format: uuid, nullable: true}
+        '400': {description: Invalid pagination}
+        '401': {description: Missing or invalid access token}
+        '403': {description: Player authorization denied}
   /api/v1/attempts/{requestId}/score:
     parameters:
       - $ref: '#/components/parameters/AttemptRequestId'
@@ -416,6 +445,32 @@ components:
         archiveBytes: {type: integer, minimum: 1, maximum: 335544320}
         audioDurationMs: {type: integer, minimum: 1, maximum: 86400000}
         difficultyVersion: {type: integer, minimum: 1}
+    OwnScoreEntry:
+      type: object
+      required: [attemptId, requestId, revisionId, title, artist, difficulty, ratePercent, modFlags, modSeed, judgementVersion, difficultyVersion, performanceVersion, stars, pp, accuracyPercent, maxCombo, perfect, good, bad, miss, rankApproved, verifiedAt]
+      properties:
+        attemptId: {type: string, format: uuid}
+        requestId: {type: string, format: uuid}
+        revisionId: {type: string, format: uuid}
+        title: {type: string}
+        artist: {type: string}
+        difficulty: {type: string}
+        ratePercent: {type: integer, minimum: 50, maximum: 150}
+        modFlags: {type: integer, minimum: 0, maximum: 511}
+        modSeed: {type: integer, minimum: 0, maximum: 4294967295}
+        judgementVersion: {type: integer, minimum: 1}
+        difficultyVersion: {type: integer, minimum: 1}
+        performanceVersion: {type: integer, minimum: 1}
+        stars: {type: number, minimum: 0}
+        pp: {type: number, minimum: 0}
+        accuracyPercent: {type: number, minimum: 0, maximum: 100}
+        maxCombo: {type: integer, minimum: 0}
+        perfect: {type: integer, minimum: 0}
+        good: {type: integer, minimum: 0}
+        bad: {type: integer, minimum: 0}
+        miss: {type: integer, minimum: 0}
+        rankApproved: {type: boolean}
+        verifiedAt: {type: string, format: date-time}
     VerifiedAttemptScore:
       type: object
       required: [attemptId, perfect, good, bad, miss, maxCombo, accuracyPercent, difficultyVersion, performanceVersion, pp, rankApproved, stars, timedHits, meanErrorMs, unstableRate, histogram]

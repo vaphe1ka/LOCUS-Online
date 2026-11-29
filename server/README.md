@@ -400,6 +400,13 @@ PostgreSQL transaction. A rejected replay has no score row. The
 rank_approved flag remains false, including on ranked maps.
 GET /api/v1/attempts/{requestId}/score returns the verified result
 only to its owner; unknown/unverified attempts return 404.
+GET /api/v1/attempts/history lists the authenticated owner's verified
+scores (including unranked and historical revisions), with immutable
+publication metadata and bounded keyset pagination (limit 1..100,
+default 50; after is the previous next attempt UUID). Orders performance
+versions separately, PP descending, accuracy descending, attempt UUID
+ascending. Unknown/foreign cursors return an empty page. No aggregate
+online PP or public ranking is inferred.
 
 Unexpected storage, worker, cleanup or DB failures retain the running
 claim and block both job queues. After stopping the scheduler,
