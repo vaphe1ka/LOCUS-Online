@@ -312,7 +312,7 @@ non-reparse file with read-only sharing, checks its exact size and SHA-256
 before transmission, rewinds the same handle, and sends 64 KiB chunks
 through the existing authenticated TLS request path. Replay buffer limits
 are unchanged. This is a transport primitive, not yet an editor publish
-action, publication receipt parser or durable upload queue.
+action or durable upload queue. The portable publication receipt parser now validates exact request UUID, archive digest/size, job identity, state, run count and publication identity. The account worker exposes one owner-scoped publication operation and explicit status refresh/retry; it reconciles with GET before any PUT and preserves the last known receipt on failure. The caller must supply and retain an immutable exported archive and request UUID. No editor UI, automatic polling or restart recovery is supplied yet.
 
 ## 7. Implementation gates (ordered)
 
