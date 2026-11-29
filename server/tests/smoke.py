@@ -73,6 +73,14 @@ with (root / "server.log").open("w+") as log:
         assert [x["pp"] for x in board["items"]] == [20, 15], board
         request("/api/v1/revisions/30000000-0000-0000-0000-000000000002/leaderboard", 404)
         request("/api/v1/revisions/30000000-0000-0000-0000-000000000003/leaderboard", 404)
+        profile = request("/api/v1/players/00000000-0000-0000-0000-000000000001/profile")
+        assert profile["rankedRevisions"] == 1 and profile["performanceVersion"] == 1, profile
+        assert [x["pp"] for x in profile["items"]] == [20], profile
+        assert profile["items"][0]["attemptId"] == board["items"][0]["attemptId"]
+        beta = request("/api/v1/players/00000000-0000-0000-0000-000000000002/profile")
+        assert beta["rankedRevisions"] == 1 and [x["pp"] for x in beta["items"]] == [15], beta
+        request("/api/v1/players/00000000-0000-0000-0000-000000000003/profile", 404)
+        request("/api/v1/players/00000000-0000-0000-0000-000000000099/profile", 404)
         request("/api/v1/me", 401)
         # No write route: framework may challenge via the fallback policy.
         try:
