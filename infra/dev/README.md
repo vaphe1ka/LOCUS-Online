@@ -187,6 +187,8 @@ is passed on the command line.
 - Open ONLINE MAPS; select Test Pulse, download and play NM. Complete the
   chart; Results should progress from saving/pending to accepted and
   SERVER VERIFIED, with PP and NOT RANK APPROVED.
+- Return to ONLINE, open SCORES and refresh. The verified attempt should
+  appear with its server PP, accuracy, combo, mods and approval status.
 - Return to catalog, test 75% HT and 125% DT, and verify server-issued RD.
 - Disconnect the client network after issuing an attempt (or temporarily
   stop only the API), finish a run, verify the pending replay survives a

@@ -370,8 +370,7 @@ cryptography or premature optimization; benchmark the actual service.
    invokes C++ and atomically commits typed scores and attempt state.
    Owner-scoped score API and bounded best-first verified history implemented;
    history includes unranked scores and immutable publication metadata,
-   never mixes local scores or grants ranking approval. Native history UI,
-   aggregate online profile and physical Windows acceptance remain pending.
+   never mixes local scores or grants ranking approval. Native ONLINE / SCORES history UI implemented; aggregate online profile and physical Windows acceptance remain pending.
 7. W4.4: private immutable revision descriptor and authenticated archive
    delivery and native verified streaming transport implemented.
    Strict descriptor parsing and the separate immutable archive/receipt
