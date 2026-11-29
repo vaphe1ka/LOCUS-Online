@@ -178,6 +178,10 @@ case "${1:-help}" in
         db_env
         dotnet "$dll" migrate
         ;;
+    ranking)
+        db_env
+        dotnet "$dll" ranking "${@:2}"
+        ;;
     refresh-ranking)
         db_env
         dotnet "$dll" refresh-ranking
@@ -220,6 +224,10 @@ case "${1:-help}" in
     scheduler)
         db_env
         images
+        case "${LOCUS_DEV_AUTO_RANK:-0}" in
+            0|1) export LOCUS_PRIVATE_AUTO_RANK="${LOCUS_DEV_AUTO_RANK:-0}" ;;
+            *) die "LOCUS_DEV_AUTO_RANK must be 0 or 1." ;;
+        esac
         exec dotnet "$dll" queues run "$stage" "$input"
         ;;
     stop-services)
@@ -236,7 +244,7 @@ case "${1:-help}" in
         if mountpoint -q "$stage"; then sudo umount "$stage"; fi
         ;;
     help)
-        printf '%s\n' "init | trust-linux | build | prepare | api | scheduler | stop-services | unmount --scheduler-stopped" "Manual setup: services | storage | migrate | refresh-ranking | provision SUBJECT NAME | demo PLAYER_UUID"
+        printf '%s\n' "init | trust-linux | build | prepare | api | scheduler | stop-services | unmount --scheduler-stopped" "Manual setup: services | storage | migrate | refresh-ranking | ranking revision UUID rank|unrank | ranking score UUID approve|revoke | provision SUBJECT NAME | demo PLAYER_UUID"
         ;;
     *) die "Unknown command; use help." ;;
 esac

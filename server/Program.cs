@@ -36,6 +36,15 @@ if (args.Length > 0 && args[0] == "publish-map")
     try { return await MapPublication.RunAsync(args[1..], CancellationToken.None); }
     catch (Exception) { Console.Error.WriteLine("Map publication failed."); return 1; }
 }
+if (args.Length > 0 && args[0] == "ranking")
+{
+    try
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+        return await RankPolicy.RunAsync(args[1..],timeout.Token);
+    }
+    catch (Exception) { Console.Error.WriteLine("Ranking operation failed or target ineligible."); return 1; }
+}
 if (args.Length == 1 && args[0] == "refresh-ranking")
 {
     try

@@ -11,16 +11,27 @@ internal static class GlobalRanking
         if (!await Database.ReadyAsync(db,ct)) throw new InvalidOperationException("Database schema not ready.");
         await using var connection=await db.OpenConnectionAsync(ct);
         await using var tx=await connection.BeginTransactionAsync(ct);
-        async Task Execute(string sql)
-        {
-            await using var command=new NpgsqlCommand(sql,connection,tx);
-            command.CommandTimeout=120;
-            await command.ExecuteNonQueryAsync(ct);
-        }
-        await Execute("SELECT pg_advisory_xact_lock(1279872086)");
-        await Execute("REFRESH MATERIALIZED VIEW CONCURRENTLY global_ranking_v1");
-        await Execute("UPDATE global_ranking_snapshot SET refreshed_at=clock_timestamp() WHERE singleton");
+        await LockAsync(connection,tx,ct);
+        await RefreshLockedAsync(connection,tx,ct);
         await tx.CommitAsync(ct);
+    }
+
+    // All ranking writers take this lock before player/revision/attempt locks.
+    internal static async Task LockAsync(NpgsqlConnection connection,NpgsqlTransaction tx,CancellationToken ct)
+    {
+        await using var command=new NpgsqlCommand("SELECT pg_advisory_xact_lock(1279872086)",connection,tx);
+        command.CommandTimeout=120;
+        await command.ExecuteNonQueryAsync(ct);
+    }
+
+    internal static async Task RefreshLockedAsync(NpgsqlConnection connection,NpgsqlTransaction tx,CancellationToken ct)
+    {
+        await using var refresh=new NpgsqlCommand("REFRESH MATERIALIZED VIEW CONCURRENTLY global_ranking_v1",connection,tx);
+        refresh.CommandTimeout=120;
+        await refresh.ExecuteNonQueryAsync(ct);
+        await using var stamp=new NpgsqlCommand(
+            "UPDATE global_ranking_snapshot SET refreshed_at=clock_timestamp() WHERE singleton",connection,tx);
+        if(await stamp.ExecuteNonQueryAsync(ct)!=1)throw new InvalidOperationException("Missing ranking snapshot.");
     }
     private sealed record Entry(Guid PlayerId,string DisplayName,double TotalPp,long RankedDifficulties);
     internal static async Task<IResult> ListAsync(NpgsqlDataSource db,int? limit,CancellationToken ct)

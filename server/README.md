@@ -481,7 +481,7 @@ Schema v4 adds the durable publication queue; v5 adds ingress reservations;
 v6 extends attempts with issuance, rule versions and replay admission state;
 v7 adds verification claims and full score statistics.
 Scheduled private replay verification and atomic score persistence are implemented.
-No score approval workflow or frontend yet.
+No public score approval workflow or web frontend yet.
 Private filesystem blob storage is implemented; production S3-compatible
 storage and lifecycle controls remain pending.
 GET /api/v1/maps/downloadable is available with delivery opt-in and active
@@ -527,3 +527,7 @@ ID-token rejection and refresh rotation. The local game has no network dependenc
 ### Global ranking V1
 
 An indexed PostgreSQL materialized view stores the weighted aggregate of each active player's best positive approved score per stable difficulty, across ranked published revisions. Top 100 contributions decay by 0.95, no bonus; round total PP to six decimal places, ties by player UUID. API reads only the bounded projection and live active identity. After eligibility changes run `dotnet run --project server -- refresh-ranking` (or stand.sh refresh-ranking). Concurrent refresh and its timestamp commit together; failures preserve the previous snapshot. Withdrawn approvals/maps can remain in the last snapshot until refreshed. Do not expose publicly until a moderation/refresh workflow exists.
+
+### Private rank moderation
+
+`ranking revision UUID rank|unrank` and `ranking score UUID approve|revoke` are operator-only CLI commands (also available through stand.sh). Ranking requires a published deliverable current-rule revision; approval requires a real server-issued, verified, current-rule attempt with an active owner and ranked revision. Unrank hides ranked results without erasing them; re-ranking restores still-approved scores. Revocation clears the approval flag. Each operation refreshes the ranking snapshot in the same transaction. For trusted local playtests only, `LOCUS_DEV_AUTO_RANK=1 bash infra/dev/stand.sh scheduler` approves newly verified attempts on eligible ranked revisions and refreshes atomically. Off by default; replay verification is not cheat detection. Existing scores are not automatically approved. Full snapshot refresh per approved score is a private-scale implementation; replace with incremental projection before high traffic. No public moderation endpoint, moderator identity/audit log or anomaly review yet.

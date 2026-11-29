@@ -5,7 +5,7 @@ namespace Locus.Server;
 
 // The scheduler reads only immutable server metadata and stored bytes.
 // C++ evaluates the replay; C# checks the transport contract and persists
-// exactly the typed result. No public rank approval is inferred.
+// exactly the typed result. Rank approval is a separate operator policy.
 internal static class ReplayVerification
 {
     private sealed record Job(Guid Id, Guid Owner, Guid Revision, Guid Publication,
@@ -111,7 +111,11 @@ internal static class ReplayVerification
         WorkerContract.Score? score, CancellationToken ct)
     {
         await using var tx = await connection.BeginTransactionAsync(ct);
+        var autoApprove = RankPolicy.PrivateAutoApproval();
+        if (autoApprove && score is not null) await GlobalRanking.LockAsync(connection,tx,ct);
         if (!await EligibleAsync(connection, tx, job, ct)) score = null;
+        var approved = score is not null && autoApprove &&
+            await RankPolicy.EligibleAsync(connection,tx,job.Owner,job.Revision,ct);
         if (score is not null)
         {
             var g = score.Grades;
@@ -120,11 +124,11 @@ internal static class ReplayVerification
                     difficulty_version,performance_version,pp,rank_approved,stars,timed_hits,
                     mean_error_ms,unstable_rate,histogram)
                 VALUES (@id,@perfect,@good,@bad,@miss,@combo,@accuracy,@difficulty,@performance,
-                    @pp,false,@stars,@hits,@mean,@ur,@histogram)
+                    @pp,@approved,@stars,@hits,@mean,@ur,@histogram)
                 """, ("id", job.Id), ("perfect", g.Perfect), ("good", g.Good), ("bad", g.Bad),
                 ("miss", g.Miss), ("combo", score.MaxCombo), ("accuracy", score.AccuracyPercent),
                 ("difficulty", score.DifficultyVersion), ("performance", score.PerformanceVersion),
-                ("pp", score.Pp), ("stars", score.Stars), ("hits", score.TimedHits),
+                ("pp", score.Pp), ("approved",approved), ("stars", score.Stars), ("hits", score.TimedHits),
                 ("mean", score.MeanErrorMs), ("ur", score.UnstableRate), ("histogram", score.Histogram.ToArray()));
             await insert.ExecuteNonQueryAsync(ct);
         }
@@ -134,12 +138,14 @@ internal static class ReplayVerification
             """, ("id", job.Id), ("state", state)))
             if (await update.ExecuteNonQueryAsync(ct) != 1)
                 throw new InvalidOperationException("Verification claim lost.");
+        if(approved)await GlobalRanking.RefreshLockedAsync(connection,tx,ct);
         await tx.CommitAsync(ct);
         return new(job.Id, state);
     }
 
     internal static async Task<Result?> RunOneAsync(string stage, string input, CancellationToken ct)
     {
+        _ = RankPolicy.PrivateAutoApproval(); // validate before claiming work
         var workspace = WorkerScheduler.Workspace.Open(stage, input);
         await using var scheduler = await WorkerScheduler.OpenAsync(ct);
         await workspace.RequireCleanAsync(ct);

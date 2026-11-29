@@ -231,3 +231,5 @@ automatically grants Docker access. This is a private integration harness;
 actual Windows/WSL networking and hardware acceptance remain to be tested.
 
 After an operator changes rank eligibility, run `bash infra/dev/stand.sh refresh-ranking`. This rebuilds the global ranking snapshot, not score approval. No public ranking writes or automatic approval yet.
+
+For a trusted local ranked test, use `bash infra/dev/stand.sh ranking revision REVISION_UUID rank` and restart the scheduler with `LOCUS_DEV_AUTO_RANK=1 bash infra/dev/stand.sh scheduler`. Existing verified results can be explicitly approved with `bash infra/dev/stand.sh ranking score ATTEMPT_UUID approve`. To revoke use `revoke`, to remove a map from ranked use `unrank`. Changes refresh global PP atomically. Auto-approval is off by default and must never be used as public anti-cheat.

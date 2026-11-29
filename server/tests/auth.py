@@ -532,7 +532,8 @@ def verification_tests(env, valid, path, random_path, revision):
     assert recover(first)["state"] == "queued"
 
     # Historical published revisions are still valid for issued attempts.
-    sql(f"UPDATE revisions SET is_current=false,ranked=true WHERE id='{revision}'")
+    command("ranking","revision",revision,"rank")
+    sql(f"UPDATE revisions SET is_current=false WHERE id='{revision}'")
     try:
         result = run()
         assert result == {"attemptId": first["id"], "state": "verified"}
@@ -547,7 +548,21 @@ def verification_tests(env, valid, path, random_path, revision):
         assert not score["rankApproved"] and score["pp"] >= 0
         assert score["difficultyVersion"] == 4 and score["performanceVersion"] == 1
         assert scalar(f"SELECT verification_runs FROM attempts WHERE id='{first["id"]}'") == "2"
-        assert request(f"/api/v1/revisions/{revision}/leaderboard")["items"] == []
+        board_path=f"/api/v1/revisions/{revision}/leaderboard"
+        assert request(board_path)["items"] == []
+        command("ranking","score",second["id"],"approve",expected=1)
+        command("ranking","score",first["id"],"approve")
+        assert request(path+"/score",valid)["rankApproved"]
+        assert request(board_path)["items"][0]["attemptId"]==first["id"]
+        assert request(f"/api/v1/players/{alpha}/profile")["rankedRevisions"]>=1
+        assert any(x["playerId"]==alpha for x in request("/api/v1/rankings/players")["items"])
+        command("ranking","revision",revision,"unrank")
+        request(board_path,expected=404)
+        command("ranking","score",first["id"],"approve",expected=1)
+        command("ranking","revision",revision,"rank")
+        command("ranking","score",first["id"],"revoke")
+        assert not request(path+"/score",valid)["rankApproved"]
+        assert request(board_path)["items"]==[]
         request(path + "/score", beta_token, 404)
         page = request(history, valid)
         assert page["next"] is None and len(page["items"]) == 1
@@ -566,7 +581,8 @@ def verification_tests(env, valid, path, random_path, revision):
             sql(f"UPDATE players SET active=true WHERE id='{beta}'")
         request(path + "/score", beta_token, 404)
     finally:
-        sql(f"UPDATE revisions SET is_current=true,ranked=false WHERE id='{revision}'")
+        command("ranking","revision",revision,"unrank")
+        sql(f"UPDATE revisions SET is_current=true WHERE id='{revision}'")
 
     # A replay with wrong offset/settings is rejected by the C++ verifier.
     data = (work / "offset.replay").read_bytes()
