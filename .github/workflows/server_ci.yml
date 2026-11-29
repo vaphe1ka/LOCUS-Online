@@ -53,8 +53,10 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: "10.0.x"
-      - name: Check private stand script syntax
-        run: bash -n infra/dev/stand.sh
+      - name: Validate private stand configuration and generated TLS
+        run: |
+          bash -n infra/dev/stand.sh
+          python3 server/tests/dev_bootstrap.py
       - name: Build backend
         run: dotnet build server/Locus.Server.csproj -c Release
       - name: Build real worker
@@ -105,24 +107,20 @@ jobs:
           trap 'sudo umount "$PWD/build/backend-smoke/stage"; docker ps -aq --filter label=org.locus.worker=1 | xargs -r docker rm -f' EXIT
           python3 server/tests/auth.py server/bin/Release/net10.0/Locus.Server.dll build/auth-smoke build/backend-smoke
           test -z "$(docker ps -aq --filter label=org.locus.worker=1)"
-      - name: Real Keycloak browser code and PKCE
+      - name: Real generated playtest identity and HTTPS API
         run: |
           set -euo pipefail
-          mkdir -p build/keycloak-smoke
-          python3 server/tests/keycloak.py server/bin/Release/net10.0/Locus.Server.dll build/keycloak-smoke prepare
-          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=LOCUS CI Keycloak' \
-            -addext 'subjectAltName=IP:127.0.0.1' -addext 'basicConstraints=critical,CA:TRUE' \
-            -keyout build/keycloak-smoke/tls.key -out build/keycloak-smoke/tls.crt
-          sudo cp build/keycloak-smoke/tls.crt /usr/local/share/ca-certificates/locus-ci-keycloak.crt
+          mkdir -m 700 build/keycloak-smoke
+          python3 infra/dev/bootstrap.py "$PWD/build/keycloak-smoke"
+          setup="$PWD/build/keycloak-smoke/bootstrap"
+          source "$setup/env.sh"
+          sudo cp "$setup/ca.crt" /usr/local/share/ca-certificates/locus-ci-keycloak.crt
           sudo update-ca-certificates
-          # Private disposable fixture; grant only the container group read access.
-          sudo chgrp 0 build/keycloak-smoke/tls.key
-          chmod 640 build/keycloak-smoke/tls.key
-          docker run -d --name locus-keycloak-ci -p 127.0.0.1:5444:8443 \
-            -v "$PWD/build/keycloak-smoke/realm.json:/opt/keycloak/data/import/locus-realm.json:ro" \
-            -v "$PWD/build/keycloak-smoke/tls.key:/tls/tls.key:ro" \
-            -v "$PWD/build/keycloak-smoke/tls.crt:/tls/tls.crt:ro" \
-            quay.io/keycloak/keycloak:26.8.2@sha256:7e66a96e4739239070aeaf72e4c5decf0f7f682cfc725b9f7ea2b336eaba38b3 start-dev --import-realm --http-enabled=false \
-            --hostname=https://127.0.0.1:5444 --https-certificate-file=/tls/tls.crt --https-certificate-key-file=/tls/tls.key
-          trap 'docker rm -f locus-keycloak-ci >/dev/null 2>&1 || true; rm -f build/keycloak-smoke/password build/keycloak-smoke/realm.json build/keycloak-smoke/tls.key' EXIT
+          sudo chgrp 0 "$LOCUS_IDENTITY_TLS_DIR" "$LOCUS_IDENTITY_TLS_DIR/tls.key" "$LOCUS_DEV_REALM_FILE"
+          chmod 750 "$LOCUS_IDENTITY_TLS_DIR"
+          chmod 640 "$LOCUS_IDENTITY_TLS_DIR/tls.key" "$LOCUS_DEV_REALM_FILE"
+          chmod 644 "$LOCUS_IDENTITY_TLS_DIR/tls.crt"
+          # Disposable CI volume only. The real stand never resets volumes.
+          trap 'docker compose -p locus-keycloak-ci -f infra/identity/compose.yaml down -v >/dev/null 2>&1 || true; rm -rf "$setup"' EXIT
+          docker compose -p locus-keycloak-ci -f infra/identity/compose.yaml up -d
           python3 server/tests/keycloak.py server/bin/Release/net10.0/Locus.Server.dll build/keycloak-smoke

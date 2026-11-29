@@ -18,23 +18,16 @@ import uuid
 dll = Path(sys.argv[1]).resolve()
 root = Path(sys.argv[2]).resolve()
 issuer = "https://127.0.0.1:5444/realms/locus"
-api = "http://127.0.0.1:5080"
+api = "https://127.0.0.1:5445"
 client = "locus-desktop"
 callback = "http://127.0.0.1:39193"
-subject = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
-
-if len(sys.argv) == 4 and sys.argv[3] == "prepare":
-    root.mkdir(parents=True, exist_ok=True)
-    realm = json.loads((Path(__file__).resolve().parents[2] /
-                        "infra/identity/locus-realm.json").read_text())
-    password = secrets.token_urlsafe(32)
-    realm["users"] = [{"id": subject, "username": "ci-player", "enabled": True,
-                       "emailVerified": True, "firstName": "CI", "lastName": "Player",
-                       "email": "ci@example.test",
-                       "credentials": [{"type": "password", "value": password, "temporary": False}]}]
-    (root / "realm.json").write_text(json.dumps(realm))
-    (root / "password").write_text(password)
-    sys.exit(0)
+# Consume the exact same private setup as the documented playtest.
+setup = root / "bootstrap"
+realm = json.loads((setup / "identity/realm.json").read_text())
+user = realm["users"][0]
+subject = str(uuid.UUID(user["id"]))
+username = user["username"]
+password = user["credentials"][0]["value"]
 
 def get_json(url):
     with urllib.request.urlopen(url, timeout=5) as r:
@@ -55,7 +48,9 @@ assert "code" in metadata["response_types_supported"]
 for endpoint in ("authorization_endpoint", "token_endpoint", "revocation_endpoint"):
     assert metadata[endpoint].startswith("https://127.0.0.1:5444/")
 
-env = dict(os.environ, Auth__Issuer=issuer, Auth__Audience="https://api.locus.test")
+env = dict(os.environ, Auth__Issuer=issuer, Auth__Audience="https://api.locus.test",
+           ASPNETCORE_Kestrel__Certificates__Default__Path=str(setup / "api/tls.crt"),
+           ASPNETCORE_Kestrel__Certificates__Default__KeyPath=str(setup / "api/tls.key"))
 def provision(sub, name, success=True):
     r = subprocess.run(["dotnet", str(dll), "provision-player", sub, name],
                        env=env, capture_output=True, text=True, timeout=40)
@@ -112,7 +107,7 @@ def authorize(challenge=True, oidc=True):
             action = urllib.parse.urljoin(url, parser.action or "")
             assert parser.action and action.startswith(issuer + "/")
         assert challenge, "Authorization without mandatory PKCE reached login"
-        browser.open(action, form(dict(username="ci-player", password=(root / "password").read_text())), timeout=15)
+        browser.open(action, form(dict(username=username, password=password)), timeout=15)
         raise AssertionError("Expected authorization callback")
     except urllib.error.HTTPError as e:
         if not challenge:

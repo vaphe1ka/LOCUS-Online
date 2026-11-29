@@ -15,7 +15,7 @@ services:
     ports:
       - "127.0.0.1:5444:8443"
     volumes:
-      - ./locus-realm.json:/opt/keycloak/data/import/locus-realm.json:ro
+      - ${LOCUS_DEV_REALM_FILE:-./locus-realm.json}:/opt/keycloak/data/import/locus-realm.json:ro
       - ${LOCUS_IDENTITY_TLS_DIR:?Set an absolute directory with tls.crt and tls.key}:/tls:ro
       - identity-data:/opt/keycloak/data
 volumes:

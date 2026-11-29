@@ -43,7 +43,99 @@ images(){
 }
 db_compose(){ docker compose -p locus-dev-db -f "$repo/infra/dev/compose.yaml" "$@"; }
 id_compose(){ docker compose -p locus-dev-identity -f "$repo/infra/identity/compose.yaml" "$@"; }
+bootstrap="$root/bootstrap"
+auto_config(){
+    [[ -d "$bootstrap" && ! -L "$bootstrap" &&
+        "$(stat -c '%u:%a' -- "$bootstrap")" = "$(id -u):700" &&
+        -f "$bootstrap/generated" && ! -L "$bootstrap/generated" &&
+        -f "$bootstrap/env.sh" && ! -L "$bootstrap/env.sh" &&
+        "$(stat -c '%u:%a' -- "$bootstrap/env.sh")" = "$(id -u):600" ]] ||
+        die "Incomplete or non-private bootstrap; inspect $bootstrap."
+    # This is our generated, owner-only local shell configuration.
+    source "$bootstrap/env.sh"
+}
+if [[ -e "$bootstrap" || -L "$bootstrap" ]]; then
+    case "${1:-help}" in init|help) ;; *) auto_config ;; esac
+fi
+# Distinct compose projects for the automatic stand; never reuse the
+# previous manually provisioned realm or database by accident.
+if [[ -f "$bootstrap/generated" && "${1:-help}" != init && "${1:-help}" != help ]]; then
+    [[ "$LOCUS_DEV_SUBJECT" =~ ^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$ ]] ||
+        die "Invalid generated subject."
+    project="locus-playtest-${LOCUS_DEV_SUBJECT//-/}"
+    db_compose(){ docker compose -p "$project-db" -f "$repo/infra/dev/compose.yaml" "$@"; }
+    id_compose(){ docker compose -p "$project-identity" -f "$repo/infra/identity/compose.yaml" "$@"; }
+fi
+self="$repo/infra/dev/stand.sh"
+export LOCUS_DEV_ROOT="$root"
 case "${1:-help}" in
+    init)
+        local_docker
+        private_dir "$root"
+        [[ ! -e "$bootstrap" && ! -L "$bootstrap" ]] || die "Bootstrap already exists; do not regenerate it over existing volumes."
+        [[ -z "$(find "$root" -mindepth 1 -maxdepth 1 -print -quit)" ]] ||
+            die "Use an empty private root for automatic setup; do not reuse manual data."
+        python3 "$repo/infra/dev/bootstrap.py" "$root"
+        printf 'Generated private setup: %s\n' "$bootstrap"
+        printf 'Next: bash infra/dev/stand.sh trust-linux; trust only ca.crt on Windows.\n'
+        ;;
+    trust-linux)
+        auto_config
+        # Explicit command only. Trust the generated public CA, never the
+        # signing key or a remotely supplied certificate.
+        [[ -f "$bootstrap/ca.crt" && ! -L "$bootstrap/ca.crt" ]] || die "Missing CA."
+        fingerprint="$(openssl x509 -in "$bootstrap/ca.crt" -noout -fingerprint -sha256 | cut -d= -f2 | tr -d :)"
+        [[ "$fingerprint" =~ ^[A-F0-9]{64}$ ]] || die "Invalid CA fingerprint."
+        printf 'Installing local playtest CA SHA-256: %s\n' "$fingerprint"
+        sudo install -m 0644 "$bootstrap/ca.crt" "/usr/local/share/ca-certificates/locus-playtest-$fingerprint.crt"
+        sudo update-ca-certificates
+        ;;
+    prepare)
+        auto_config
+        db_env
+        local_docker
+        [[ -f "$dll" && -x "$build/locus_worker_fixture" ]] || die "Run stand.sh build first."
+        images
+        [[ "$LOCUS_DEV_SUBJECT" =~ ^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$ &&
+           "$LOCUS_DEV_DEMO_REQUEST" =~ ^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$ ]] ||
+            die "Invalid generated identities."
+        # Single bootstrap writer. Kernel releases this lock on failure.
+        exec 9>"$bootstrap/prepare.lock"
+        flock -n 9 || die "Another preparation is running."
+        bash "$self" services
+        bash "$self" storage
+        bash "$self" migrate
+        for ((n=0;n<120;n++)); do
+            if curl --fail --silent --max-time 3 "$Auth__Issuer/.well-known/openid-configuration" >/dev/null; then break; fi
+            sleep 1
+        done
+        ((n<120)) || die "Keycloak discovery failed; check the service and Linux CA trust."
+        # Only in the generated disposable DB. Match exact immutable
+        # subject, issuer, active account and expected handle. A duplicate
+        # or disabled user fails via the existing strict provision command.
+        player="$(db_compose exec -T postgres psql -X -qAt -v ON_ERROR_STOP=1 -U locus -d locus -c "
+            SELECT p.id FROM player_identities i JOIN players p ON p.id=i.player_id
+            WHERE i.issuer='https://127.0.0.1:5444/realms/locus'
+              AND i.subject='$LOCUS_DEV_SUBJECT' AND p.active AND p.display_name='TestPlayer'")"
+        if [[ -z "$player" ]]; then
+            player="$(bash "$self" provision "$LOCUS_DEV_SUBJECT" TestPlayer)"
+        fi
+        [[ "$player" =~ ^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$ ]] ||
+            die "Unexpected provisioning result."
+        demo="$bootstrap/demo"
+        archive="$demo/online-test.locuspack"
+        if [[ ! -e "$demo" ]]; then
+            private_dir "$demo"
+            "$build/locus_worker_fixture" --playable "$demo"
+        fi
+        [[ -f "$archive" && ! -L "$archive" ]] || die "Incomplete demo generation; inspect $demo."
+        digest="$(sha256sum "$archive" | cut -d ' ' -f 1)"
+        bytes="$(stat -c %s "$archive")"
+        dotnet "$dll" object put "$archive" "$digest" "$bytes"
+        dotnet "$dll" publication-queue enqueue "$player" "$LOCUS_DEV_DEMO_REQUEST" "$digest" "$bytes"
+        printf 'Player UUID: %s\nLogin file: %s\nStart scheduler and API in two terminals.\n' "$player" "$bootstrap/login.txt"
+        ;;
+
     build)
         local_docker
         cmake -S "$repo" -B "$build" -DCMAKE_BUILD_TYPE=Release -DLOCUS_BUILD_APP=OFF -DLOCUS_BUILD_TESTS=ON
@@ -58,6 +150,14 @@ case "${1:-help}" in
         db_env
         local_docker
         db_compose up -d --wait
+        if [[ -f "$bootstrap/generated" ]]; then
+            # Keycloak's unprivileged container user reads group 0 files.
+            # Only the generated identity files (not the API key) are shared.
+            sudo chgrp 0 "$LOCUS_IDENTITY_TLS_DIR" "$LOCUS_IDENTITY_TLS_DIR/tls.key" "$LOCUS_DEV_REALM_FILE"
+            chmod 0750 "$LOCUS_IDENTITY_TLS_DIR"
+            chmod 0640 "$LOCUS_IDENTITY_TLS_DIR/tls.key" "$LOCUS_DEV_REALM_FILE"
+            chmod 0644 "$LOCUS_IDENTITY_TLS_DIR/tls.crt"
+        fi
         id_compose up -d
         printf '%s\n' "Keycloak: https://127.0.0.1:5444/admin/ (wait for discovery to respond)"
         ;;
@@ -127,7 +227,7 @@ case "${1:-help}" in
         if mountpoint -q "$stage"; then sudo umount "$stage"; fi
         ;;
     help)
-        printf '%s\n' "build | services | storage | migrate | provision SUBJECT NAME | demo PLAYER_UUID | api | scheduler | stop-services | unmount --scheduler-stopped"
+        printf '%s\n' "init | trust-linux | build | prepare | api | scheduler | stop-services | unmount --scheduler-stopped" "Manual setup: services | storage | migrate | provision SUBJECT NAME | demo PLAYER_UUID"
         ;;
     *) die "Unknown command; use help." ;;
 esac

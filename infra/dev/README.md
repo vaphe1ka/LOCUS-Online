@@ -7,7 +7,55 @@ or public account registration is provided. The stand is not a security
 boundary between API and scheduler when both run under the same UID; use
 only your own trusted test inputs. Never expose these ports to the Internet.
 
-## 1. Prerequisites and TLS (one-time)
+## Quick start (recommended for a new disposable stand)
+
+After installing the prerequisites below, run from the Linux checkout:
+
+```sh
+bash infra/dev/stand.sh init
+bash infra/dev/stand.sh trust-linux
+bash infra/dev/stand.sh build
+bash infra/dev/stand.sh prepare
+```
+
+`init` creates unique DB/admin/test-user credentials, a 90-day private CA,
+two separate loopback TLS certificates and an imported invite-only realm.
+The CA signing key is discarded after issuance. No committed credentials,
+password grant, certificate bypass or public listener is introduced.
+It refuses nonempty roots. If the default root already contains manual
+setup data, set `LOCUS_DEV_ROOT` to a new absolute private Linux path and
+keep that variable in every terminal. Generated Compose project names
+are scoped to the unique setup subject; the fixed loopback ports still
+allow only one running stand at a time.
+
+`trust-linux` explicitly installs the generated public CA into Linux's
+trust store, printing its SHA-256 fingerprint. On Windows, copy **only**
+`$HOME/.local/share/locus-dev/bootstrap/ca.crt` (or the actual configured
+root) using WSL Explorer, inspect its SHA-256 certificate fingerprint
+against the printed value, and import it into Current User → Trusted
+Root Certification Authorities. For example, after verifying the
+certificate, PowerShell:
+
+```powershell
+Import-Certificate -FilePath C:\\path\\to\\ca.crt -CertStoreLocation Cert:\\CurrentUser\\Root
+```
+
+`prepare` starts the private database/identity, mounts the bounded stage,
+migrates, provisions the generated subject, creates the original demo
+pack and enqueues it using a persistent request UUID. It is safe to rerun
+against the same intact bootstrap and volumes. The credentials and all
+private keys remain under the private bootstrap directory. Read the
+locally generated `bootstrap/login.txt` for the test user's password.
+Do not share or commit that file or `bootstrap/env.sh`. The identity
+container gets only its own TLS material and imported realm. Start the
+API and scheduler as described in step 3, then use `test_online.bat`.
+CI exercises the same generated realm and separate identity/API TLS leaves through real Keycloak browser-code/PKCE, refresh rotation and authenticated HTTPS /me. The first boot still requires a functioning Linux Docker Engine and
+Windows/Linux loopback connectivity. Certificate renewal is not automated;
+these certificates are short-lived test-only material. When retiring a
+stand, remove its CA from both OS trust stores explicitly. Do not delete
+or reset a real database to recover a disposable setup.
+
+## 1. Prerequisites and TLS (one-time, manual alternative)
 
 Use Ubuntu 24.04 (e.g. WSL2 Ubuntu on the Windows PC) with .NET 10 SDK,
 CMake 3.25+, C++ compiler, Python 3, Git, Docker Engine and Compose v2.
@@ -27,7 +75,8 @@ restricted Keycloak-readable certificate/key directory. The API PEM key
 must be readable by the non-root Linux API operator. Do not commit keys,
 export a CA private key to Windows, or turn off TLS verification.
 
-In a private shell configuration outside the checkout (mode 0600), set
+The quick-start commands above generate the TLS and credentials automatically.
+For manual setup instead, in a private shell configuration outside the checkout (mode 0600), set
 these environment variables, supplying actual unique values:
 
 ```sh
@@ -46,7 +95,7 @@ configuration in each Linux terminal. No password is needed by the game
 launcher. Keep unrelated API configuration and Docker contexts out of
 these dedicated shells.
 
-## 2. Build and initialize
+## 2. Build and initialize (manual alternative)
 
 From the Linux checkout:
 
