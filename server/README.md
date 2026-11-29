@@ -31,7 +31,7 @@ dotnet run --project server
 Default URL: http://127.0.0.1:5080. Do not expose externally. The migration
 is explicit, transactionally applied under an advisory lock, and records
 a checksum. Re-running it is safe; an incompatible migration history
-fails. The schema is now version 8. Numbered embedded migrations are append-only;
+fails. The schema is now version 9. Numbered embedded migrations are append-only;
 a valid older prefix is upgraded atomically. Gaps, unknown versions and
 checksum mismatches are rejected. Readiness checks the complete history,
 not just its largest version. Production will require distinct migration
@@ -48,7 +48,7 @@ revisions appear in the catalog; only active users have visible profiles.
 Leaderboards are exact-revision, restricted to explicitly ranked published
 revisions and rank-approved Performance V1 scores, with one best score per
 active player. The provisional ordering is PP, then accuracy, then attempt
-ID. The response is a bounded top-N, not a global player ranking.
+ID. The revision response is a bounded top-N. Global rankings are available separately at `GET /api/v1/rankings/players`.
 
 ## Private player authentication
 
@@ -481,7 +481,7 @@ Schema v4 adds the durable publication queue; v5 adds ingress reservations;
 v6 extends attempts with issuance, rule versions and replay admission state;
 v7 adds verification claims and full score statistics.
 Scheduled private replay verification and atomic score persistence are implemented.
-No score approval workflow, global PP or frontend yet.
+No score approval workflow or frontend yet.
 Private filesystem blob storage is implemented; production S3-compatible
 storage and lifecycle controls remain pending.
 GET /api/v1/maps/downloadable is available with delivery opt-in and active
@@ -523,3 +523,7 @@ withdrawal and missing/corrupted objects. Publication CI uses real workers and t
 retry identity, account isolation, rollback and catalog visibility. CI also exercises the actual imported Keycloak
 realm, browser-form authorization code with PKCE, provisioning rollback,
 ID-token rejection and refresh rotation. The local game has no network dependency.
+
+### Global ranking V1
+
+An indexed PostgreSQL materialized view stores the weighted aggregate of each active player's best positive approved score per stable difficulty, across ranked published revisions. Top 100 contributions decay by 0.95, no bonus; round total PP to six decimal places, ties by player UUID. API reads only the bounded projection and live active identity. After eligibility changes run `dotnet run --project server -- refresh-ranking` (or stand.sh refresh-ranking). Concurrent refresh and its timestamp commit together; failures preserve the previous snapshot. Withdrawn approvals/maps can remain in the last snapshot until refreshed. Do not expose publicly until a moderation/refresh workflow exists.

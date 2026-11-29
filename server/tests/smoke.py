@@ -35,6 +35,8 @@ assert score["grades"]["perfect"] == 3 and score["rankApproved"] is False
 (root / "score.json").write_text(json.dumps(score))
 worker(*job, root / "offset.replay", expected=2)
 
+subprocess.run(["dotnet", str(dll), "refresh-ranking"], check=True, timeout=130)
+
 base = "http://127.0.0.1:5080"
 def request(path, status=200, method="GET"):
     req = urllib.request.Request(base + path, method=method)
@@ -60,7 +62,7 @@ with (root / "server.log").open("w+") as log:
                 time.sleep(0.5)
         else:
             raise RuntimeError("Server did not start")
-        assert request("/health/ready")["schemaVersion"] == 8
+        assert request("/health/ready")["schemaVersion"] == 9
         first = request("/api/v1/maps?limit=1")
         assert len(first["items"]) == 1 and first["next"]
         second = request("/api/v1/maps?limit=1&after=" + first["next"])
@@ -81,6 +83,23 @@ with (root / "server.log").open("w+") as log:
         assert beta["rankedRevisions"] == 1 and [x["pp"] for x in beta["items"]] == [15], beta
         request("/api/v1/players/00000000-0000-0000-0000-000000000003/profile", 404)
         request("/api/v1/players/00000000-0000-0000-0000-000000000099/profile", 404)
+        ranking = request("/api/v1/rankings/players")
+        assert ranking["rankingVersion"] == ranking["performanceVersion"] == 1, ranking
+        assert [(x["displayName"],x["totalPp"],x["rankedDifficulties"]) for x in ranking["items"]] == [
+            ("Alpha",20,1),("Beta",15,1)], ranking
+        assert request("/api/v1/rankings/players?limit=1")["items"] == ranking["items"][:1]
+        request("/api/v1/rankings/players?limit=101",400)
+        def sql(statement):
+            subprocess.run(["psql","-X","-v","ON_ERROR_STOP=1","-h","127.0.0.1",
+                            "-U","locus","-d","locus","-c",statement],check=True,timeout=30)
+        try:
+            sql("UPDATE verified_scores SET rank_approved=false WHERE attempt_id='40000000-0000-0000-0000-000000000002'")
+            subprocess.run(["dotnet",str(dll),"refresh-ranking"],check=True,timeout=130)
+            changed=request("/api/v1/rankings/players")
+            assert [(x["displayName"],x["totalPp"]) for x in changed["items"]]==[("Beta",15),("Alpha",10)], changed
+        finally:
+            sql("UPDATE verified_scores SET rank_approved=true WHERE attempt_id='40000000-0000-0000-0000-000000000002'")
+            subprocess.run(["dotnet",str(dll),"refresh-ranking"],check=True,timeout=130)
         request("/api/v1/me", 401)
         # No write route: framework may challenge via the fallback policy.
         try:

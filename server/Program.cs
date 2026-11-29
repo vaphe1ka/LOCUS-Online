@@ -36,6 +36,18 @@ if (args.Length > 0 && args[0] == "publish-map")
     try { return await MapPublication.RunAsync(args[1..], CancellationToken.None); }
     catch (Exception) { Console.Error.WriteLine("Map publication failed."); return 1; }
 }
+if (args.Length == 1 && args[0] == "refresh-ranking")
+{
+    try
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+        await using var db = Database.Connect(Environment.GetEnvironmentVariable("ConnectionStrings__Locus"));
+        await GlobalRanking.RefreshAsync(db,timeout.Token);
+        Console.WriteLine("Global ranking snapshot refreshed.");
+        return 0;
+    }
+    catch (Exception) { Console.Error.WriteLine("Global ranking refresh failed."); return 1; }
+}
 if (args.Length == 1 && args[0] == "migrate")
 {
     try
@@ -89,6 +101,7 @@ app.Use(async (context, next) =>
         context.Request.Path.StartsWithSegments("/api/v1/map-publications", StringComparison.OrdinalIgnoreCase) ||
         context.Request.Path.StartsWithSegments("/api/v1/attempts", StringComparison.OrdinalIgnoreCase) ||
         context.Request.Path.StartsWithSegments("/api/v1/revisions", StringComparison.OrdinalIgnoreCase) ||
+        context.Request.Path.StartsWithSegments("/api/v1/rankings", StringComparison.OrdinalIgnoreCase) ||
         context.Request.Path.StartsWithSegments("/api/v1/maps/downloadable", StringComparison.OrdinalIgnoreCase))
         context.Response.Headers.CacheControl = "no-store";
     await next(context);

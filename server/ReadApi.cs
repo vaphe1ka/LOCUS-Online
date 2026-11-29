@@ -21,6 +21,7 @@ internal static class ReadApi
 
         var v1 = app.MapGroup("/api/v1");
         v1.MapGet("/maps", Maps).AllowAnonymous();
+        v1.MapGet("/rankings/players", GlobalRanking.ListAsync).AllowAnonymous();
         v1.MapGet("/players/{id:guid}", Player).AllowAnonymous();
         v1.MapGet("/players/{id:guid}/profile", Profile).AllowAnonymous();
         v1.MapGet("/revisions/{id:guid}/leaderboard", Leaderboard).AllowAnonymous();

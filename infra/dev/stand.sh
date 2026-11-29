@@ -178,6 +178,10 @@ case "${1:-help}" in
         db_env
         dotnet "$dll" migrate
         ;;
+    refresh-ranking)
+        db_env
+        dotnet "$dll" refresh-ranking
+        ;;
     provision)
         db_env
         [[ $# == 3 ]] || die "Usage: stand.sh provision SUBJECT DISPLAY_NAME"
@@ -232,7 +236,7 @@ case "${1:-help}" in
         if mountpoint -q "$stage"; then sudo umount "$stage"; fi
         ;;
     help)
-        printf '%s\n' "init | trust-linux | build | prepare | api | scheduler | stop-services | unmount --scheduler-stopped" "Manual setup: services | storage | migrate | provision SUBJECT NAME | demo PLAYER_UUID"
+        printf '%s\n' "init | trust-linux | build | prepare | api | scheduler | stop-services | unmount --scheduler-stopped" "Manual setup: services | storage | migrate | refresh-ranking | provision SUBJECT NAME | demo PLAYER_UUID"
         ;;
     *) die "Unknown command; use help." ;;
 esac

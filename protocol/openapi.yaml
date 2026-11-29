@@ -321,6 +321,37 @@ paths:
         '400': {description: Invalid limit or cursor}
         '401': {description: Missing or invalid access token}
         '403': {description: Player authorization denied}
+  /api/v1/rankings/players:
+    get:
+      operationId: globalPlayerRanking
+      description: Ranking V1 snapshot, best positive approved Performance V1 score per stable difficulty, weighted top 100 (0.95 decay, no bonus), rounded to six decimals. Descending total PP then player UUID. Inactive players excluded on read.
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Bounded global ranking snapshot
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [rankingVersion, performanceVersion, refreshedAt, items]
+                properties:
+                  rankingVersion: {const: 1}
+                  performanceVersion: {const: 1}
+                  refreshedAt: {type: string, format: date-time}
+                  items:
+                    type: array
+                    maxItems: 100
+                    items:
+                      type: object
+                      required: [playerId, displayName, totalPp, rankedDifficulties]
+                      properties:
+                        playerId: {type: string, format: uuid}
+                        displayName: {type: string}
+                        totalPp: {type: number, minimum: 0}
+                        rankedDifficulties: {type: integer, minimum: 1, format: int64}
+        '400': {description: Invalid limit}
+        '503': {description: Snapshot unavailable}
   /api/v1/players/{id}:
     get:
       operationId: player

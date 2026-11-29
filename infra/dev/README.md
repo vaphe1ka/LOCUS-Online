@@ -162,7 +162,7 @@ curl --fail https://127.0.0.1:5445/health/ready
 curl --fail https://127.0.0.1:5445/api/v1/maps
 ```
 
-Expect schemaVersion 8 and a catalog containing LOCUS Test Pulse. Do not
+Expect schemaVersion 9 and a catalog containing LOCUS Test Pulse. Do not
 use `curl -k`. On Windows, the same HTTPS readiness URL must be trusted
 and reachable before launching the game.
 
@@ -229,3 +229,5 @@ the documented explicit reconciliation procedures in [server README](../../serve
 No script clears a dirty workspace, deletes volumes, changes OS trust or
 automatically grants Docker access. This is a private integration harness;
 actual Windows/WSL networking and hardware acceptance remain to be tested.
+
+After an operator changes rank eligibility, run `bash infra/dev/stand.sh refresh-ranking`. This rebuilds the global ranking snapshot, not score approval. No public ranking writes or automatic approval yet.
