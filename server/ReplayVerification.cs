@@ -138,7 +138,7 @@ internal static class ReplayVerification
         return new(job.Id, state);
     }
 
-    private static async Task<Result?> RunOneAsync(string stage, string input, CancellationToken ct)
+    internal static async Task<Result?> RunOneAsync(string stage, string input, CancellationToken ct)
     {
         var workspace = WorkerScheduler.Workspace.Open(stage, input);
         await using var scheduler = await WorkerScheduler.OpenAsync(ct);

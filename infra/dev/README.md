@@ -1,0 +1,173 @@
+# First private online playtest (Windows client + Linux backend)
+
+The current Windows game can already be played offline. This guide starts
+an **isolated, invite-only development stand** for native sign-in, catalog,
+download, gameplay, replay upload and verified results. No production server
+or public account registration is provided. The stand is not a security
+boundary between API and scheduler when both run under the same UID; use
+only your own trusted test inputs. Never expose these ports to the Internet.
+
+## 1. Prerequisites and TLS (one-time)
+
+Use Ubuntu 24.04 (e.g. WSL2 Ubuntu on the Windows PC) with .NET 10 SDK,
+CMake 3.25+, C++ compiler, Python 3, Git, Docker Engine and Compose v2.
+The worker requires **rootful Docker Engine running in the same Linux
+environment/mount namespace**, with access for your non-root developer
+user. Docker Desktop's remote daemon/context, rootless Docker and
+Windows-mounted storage are not supported by this harness. Verify that
+Windows loopback forwarding to Linux ports 5444/5445 works. If not, use
+an explicitly configured trusted local tunnel; do not bind to a public
+interface or bypass certificate validation.
+
+Clone LOCUS on the native Linux filesystem. Create a private development
+certificate with IP SAN 127.0.0.1 (e.g. using your local development CA).
+Trust that CA in both Linux and Windows (browser and WinHTTP), not the
+private key. Follow [identity TLS setup](../identity/README.md) for the
+restricted Keycloak-readable certificate/key directory. The API PEM key
+must be readable by the non-root Linux API operator. Do not commit keys,
+export a CA private key to Windows, or turn off TLS verification.
+
+In a private shell configuration outside the checkout (mode 0600), set
+these environment variables, supplying actual unique values:
+
+```sh
+export LOCUS_DEV_ROOT="$HOME/.local/share/locus-dev"
+export LOCUS_DEV_DB_PASSWORD='REPLACE_WITH_RANDOM_HEX'
+export LOCUS_IDENTITY_ADMIN='local-admin'
+export LOCUS_IDENTITY_PASSWORD='REPLACE_WITH_UNIQUE_PASSWORD'
+export LOCUS_IDENTITY_TLS_DIR='/absolute/private/identity-tls'
+export LOCUS_DEV_API_CERT='/absolute/private/api/tls.crt'
+export LOCUS_DEV_API_KEY='/absolute/private/api/tls.key'
+```
+
+Generate the DB password once with `openssl rand -hex 24`. Retain it for the
+named database volume; do not regenerate on each launch. Load the same
+configuration in each Linux terminal. No password is needed by the game
+launcher. Keep unrelated API configuration and Docker contexts out of
+these dedicated shells.
+
+## 2. Build and initialize
+
+From the Linux checkout:
+
+```sh
+bash infra/dev/stand.sh build
+bash infra/dev/stand.sh services
+bash infra/dev/stand.sh storage
+bash infra/dev/stand.sh migrate
+```
+
+The services use loopback-only ports 5432 (PostgreSQL) and 5444 (Keycloak).
+The separate workspace stage uses a 384 MiB/1024-inode tmpfs; sudo is
+required only for mounting/unmounting. Object data and database data are
+persistent. Do not reuse real accounts or storage. Use a capacity-limited
+Linux filesystem for the object and input directories.
+
+Open https://127.0.0.1:5444/admin/ in the browser, log into the local
+admin console, select the **locus** realm, create a test user and assign
+a non-temporary password. Copy the immutable subject UUID from the user
+details. Then:
+
+```sh
+bash infra/dev/stand.sh provision SUBJECT_UUID TestPlayer
+# Copy the returned LOCUS player UUID (not the Keycloak subject).
+bash infra/dev/stand.sh demo PLAYER_UUID
+```
+
+This creates and queues **LOCUS Test Pulse / First online play**, a
+16-second original 120 BPM PCM click track with cardinal, diagonal and
+repeated notes. No external music or copyright-sensitive assets are
+needed. The fixture goes through the real worker publication path.
+Run the demo command once per test account. Its printed pack path may
+also be imported into the offline game for direct comparison. The Windows
+CI build also publishes a separate `locus-online-test-map` artifact
+containing the same generated map, so offline testing requires no Linux stand.
+
+## 3. Start the two independent processes
+
+In separate Linux terminals with the same environment:
+
+```sh
+bash infra/dev/stand.sh scheduler
+```
+
+```sh
+bash infra/dev/stand.sh api
+```
+
+The scheduler processes one replay and one publication per cycle, sleeps
+when idle, stops on infrastructure failure and never steals running
+claims. It prints completed job JSON. Wait for publication state
+`succeeded`. The API binds HTTPS loopback only; publication HTTP ingress
+is intentionally disabled, delivery and attempts are enabled. Check:
+
+```sh
+curl --fail https://127.0.0.1:5445/health/ready
+curl --fail https://127.0.0.1:5445/api/v1/maps
+```
+
+Expect schemaVersion 8 and a catalog containing LOCUS Test Pulse. Do not
+use `curl -k`. On Windows, the same HTTPS readiness URL must be trusted
+and reachable before launching the game.
+
+## 4. Windows client
+
+Update the Windows checkout and run the existing launcher in a new
+Command Prompt:
+
+```bat
+git pull --ff-only
+test_online.bat
+```
+
+Alternatively download/extract the latest successful Windows CI artifact
+and launch the portable executable from PowerShell with:
+
+```powershell
+$env:LOCUS_ONLINE_ISSUER = 'https://127.0.0.1:5444/realms/locus'
+$env:LOCUS_ONLINE_API = 'https://127.0.0.1:5445'
+.\locus.exe
+```
+
+Without the two variables the client runs offline. No token or credential
+is passed on the command line.
+
+### Manual acceptance checklist (not yet completed on physical Windows)
+
+- Sign in from HOME using the test user's browser login, not the admin.
+- Open ONLINE MAPS; select Test Pulse, download and play NM. Complete the
+  chart; Results should progress from saving/pending to accepted and
+  SERVER VERIFIED, with PP and NOT RANK APPROVED.
+- Return to catalog, test 75% HT and 125% DT, and verify server-issued RD.
+- Disconnect the client network after issuing an attempt (or temporarily
+  stop only the API), finish a run, verify the pending replay survives a
+  normal client restart, then reconnect. It should send the same attempt.
+- Test sign-out/sign-in, queue retry, and confirmed local discard on a
+  deliberately disposable failed record.
+- Check that online scores do not appear in offline history and that
+  local PLAY/editor/import remain usable.
+
+The current test service has conservative quotas (32 retained attempts
+per player, four active); use a fresh disposable account when exhausted.
+No automated reset or deletion of server records is supplied. Ranking
+approval, historical online profile, leaderboard UI and public hosting
+are not part of this playtest.
+
+## 5. Stop and resume
+
+Stop the foreground API and scheduler with Ctrl+C; the scheduler finishes
+its current bounded job before exiting. Do not force-kill it unless
+necessary. Stop the database/identity containers without deleting volumes:
+
+```sh
+bash infra/dev/stand.sh stop-services
+bash infra/dev/stand.sh unmount --scheduler-stopped
+```
+
+Next session: services, storage, scheduler and api. Rebuild after updating
+source and migrate before starting the API/scheduler. Do not re-provision
+or publish the sample on every start. If a worker or upload crashed, use
+the documented explicit reconciliation procedures in [server README](../../server/README.md).
+No script clears a dirty workspace, deletes volumes, changes OS trust or
+automatically grants Docker access. This is a private integration harness;
+actual Windows/WSL networking and hardware acceptance remain to be tested.

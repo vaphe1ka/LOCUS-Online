@@ -129,4 +129,5 @@ backup.rename(path)
 result = run()
 assert result["id"] == waiting["id"] and result["state"] == "succeeded"
 assert run()["state"] == "idle"
+assert invoke("queues", "cycle", stage, inputs)["state"] == "idle"
 print("Durable publication queue passed.")

@@ -166,7 +166,7 @@ internal static class PublicationQueue
         return await OneAsync(command, ct) ?? throw new InvalidOperationException("Missing running job.");
     }
 
-    private static async Task<Job?> RunOneAsync(NpgsqlDataSource db, string stagePath,
+    internal static async Task<Job?> RunOneAsync(NpgsqlDataSource db, string stagePath,
         string inputPath, CancellationToken ct)
     {
         var workspace = WorkerScheduler.Workspace.Open(stagePath, inputPath);

@@ -7,6 +7,8 @@ There are no public account creation, token issuance or competitive score approv
 Authenticated map upload, server attempts and replay admission are available only with explicit private opt-in.
 The optional JWT bearer resource-server boundary authenticates already provisioned players.
 
+For the complete native-client playtest, use the [private online test stand](../infra/dev/README.md). The long-running `queues run STAGE INPUT` command alternates the existing replay and publication paths, waits two seconds when idle, and stops on infrastructure failure. Ctrl+C stops after the current bounded job; `queues cycle STAGE INPUT` executes one cycle. No automatic running-claim recovery or HTTP worker execution is introduced.
+
 ## Local start
 
 Install .NET 10 SDK, Docker and CMake (for the worker). Start a disposable
@@ -302,8 +304,7 @@ publicly.
 
 A crash or unavailable DB during upload finalization may leave a durable
 uploading reservation. Stop all API writers, reconcile pending files
-and committed objects, then release the reservation for an exact retry if
-its original deadline and three-run budget permit (otherwise mark it failed):
+and committed objects, then explicitly mark the publication upload failed:
 
 ```sh
 dotnet run --project server -- publication-queue abort-upload JOB_UUID --api-stopped

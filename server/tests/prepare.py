@@ -68,4 +68,10 @@ with wave.open(str(short), "wb") as w:
     w.setnchannels(1); w.setsampwidth(2); w.setframerate(48000)
     w.writeframes(bytes(48000 * 2))
 run(pack("invalid-timing.locuspack", short), 2)
+if len(sys.argv) == 5:
+    playable = Path(sys.argv[4]).resolve()
+    value = run(playable)
+    assert value["kind"] == "preparedPackage"
+    assert value["audio"]["audio"]["durationMs"] == 16000
+    assert len(value["files"]) == 3
 print("Complete package preparation passed.")

@@ -396,3 +396,8 @@ public hosting. Public competition still requires W6 acceptance.
 This plan concerns a website and online backend for the existing desktop
 game, not a browser port of the gameplay engine. Browser gameplay,
 multiplayer, friends, chat and live spectator are separate future projects.
+
+
+## Private native playtest gate
+
+The [private playtest harness](../infra/dev/README.md) combines existing HTTPS identity, PostgreSQL, object storage and isolated worker components with a separate queue supervisor and generated PCM test map. The supervisor alternates the existing job paths with per-job budgets, fails closed on infrastructure errors and does not recover running claims automatically. The Windows launcher sets only loopback origins. Physical Windows/WSL acceptance, decoder parity and public deployment remain unverified; same-UID private development is not a security boundary. No public hosting is enabled.
