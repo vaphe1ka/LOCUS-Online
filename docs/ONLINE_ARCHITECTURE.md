@@ -306,6 +306,14 @@ permissions, reports, takedowns, appeals and repeat-infringer handling
 before accepting public uploads; see the [hosting policy](../README.md#community-chart-packs-with-music--future-hosting-policy).
 No legal workflow is currently operational.
 
+For native publication, the shared Windows HTTPS transport supports a
+file-backed binary PUT up to the 320 MiB archive limit. It opens a regular
+non-reparse file with read-only sharing, checks its exact size and SHA-256
+before transmission, rewinds the same handle, and sends 64 KiB chunks
+through the existing authenticated TLS request path. Replay buffer limits
+are unchanged. This is a transport primitive, not yet an editor publish
+action, publication receipt parser or durable upload queue.
+
 ## 7. Implementation gates (ordered)
 
 | Gate | Deliverable | Acceptance |
