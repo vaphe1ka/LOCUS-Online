@@ -551,6 +551,18 @@ def verification_tests(env, valid, path, random_path, revision):
         board_path=f"/api/v1/revisions/{revision}/leaderboard"
         assert request(board_path)["items"] == []
         command("ranking","score",second["id"],"approve",expected=1)
+        before_rank=request("/api/v1/rankings/players")
+        sql("""CREATE FUNCTION ci_fail_rank_stamp() RETURNS trigger LANGUAGE plpgsql AS $fail$
+        BEGIN RAISE EXCEPTION 'injected rank refresh failure'; END; $fail$;
+        CREATE TRIGGER ci_fail_rank_stamp BEFORE UPDATE ON global_ranking_snapshot
+        FOR EACH ROW EXECUTE FUNCTION ci_fail_rank_stamp()""")
+        try:
+            command("ranking","score",first["id"],"approve",expected=1)
+            assert not request(path+"/score",valid)["rankApproved"]
+            assert request(board_path)["items"]==[]
+            assert request("/api/v1/rankings/players")==before_rank
+        finally:
+            sql("DROP TRIGGER ci_fail_rank_stamp ON global_ranking_snapshot; DROP FUNCTION ci_fail_rank_stamp()")
         command("ranking","score",first["id"],"approve")
         assert request(path+"/score",valid)["rankApproved"]
         assert request(board_path)["items"][0]["attemptId"]==first["id"]

@@ -397,7 +397,7 @@ already-issued attempt against the old published revision.
 The score (grades, combo, accuracy, stars, PP, timing statistics,
 histogram and versions) and attempt state verified commit in one
 PostgreSQL transaction. A rejected replay has no score row. The
-rank_approved flag remains false, including on ranked maps.
+rank_approved flag remains false by default, including on ranked maps; see private rank moderation below.
 GET /api/v1/attempts/{requestId}/score returns the verified result
 only to its owner; unknown/unverified attempts return 404.
 GET /api/v1/attempts/history lists the authenticated owner's verified
@@ -419,7 +419,7 @@ dotnet run --project server -- replay-queue recover ATTEMPT_UUID /private/empty-
 
 Recovery requeues or marks failed after three claims. The score insert
 and verified state are atomic; a lost commit response cannot produce
-a second score. No automatic ranked approval, cheat detection, or
+a second score. No automatic ranked approval by default, cheat detection, or
 distributed scheduling yet.
 
 ## Immutable revision delivery (private opt-in)
