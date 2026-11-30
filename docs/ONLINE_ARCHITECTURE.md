@@ -197,6 +197,10 @@ are grouped in the account replay delivery implementation
 (`account_replay_delivery.cpp`). They retain the same mutex, worker, refresh
 priority and cancellation policy; logout resets visible delivery state but
 never discards an unsaved trace.
+Catalog, map downloads, publication and public/private read operations now
+share a single admission predicate and content dispatcher (`account_content.cpp`).
+The account worker retains refresh priority and runs exactly one operation per
+iteration, releasing its mutex during network work and rejecting stale replies.
 Windows Credential Manager now stores only the refresh credential and
 expected server player ID under a target scoped to issuer, API origin and
 client ID, with local-machine (non-roaming) persistence per Windows user.
