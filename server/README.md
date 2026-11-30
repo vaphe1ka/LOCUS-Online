@@ -46,7 +46,7 @@ An empty catalog is expected until the operator publishes a validated package.
 See [HTTP contract](../protocol/openapi.yaml). Only current published
 revisions appear in the catalog; only active users have visible profiles.
 Leaderboards are exact-revision, restricted to explicitly ranked published
-revisions and rank-approved Performance V1 scores, with one best score per
+revisions and rank-approved Performance V2 scores, with one best score per
 active player. The provisional ordering is PP, then accuracy, then attempt
 ID. The revision response is a bounded top-N. Global rankings are available separately at `GET /api/v1/rankings/players`.
 
