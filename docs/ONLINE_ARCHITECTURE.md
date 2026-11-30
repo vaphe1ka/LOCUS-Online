@@ -204,7 +204,11 @@ iteration, releasing its mutex during network work and rejecting stale replies.
 The two-stage attempt/lease state machine is isolated in `account_launch.cpp`.
 It owns preparation, immutable issuance, retry, lease expiry and deferred
 resource disposal; the session loop only schedules one stage and retains
-credential ownership.
+credential ownership. The ONLINE screen and live results each consume one
+coherent account snapshot per update. Shared immutable page payloads are not
+copied, and gameplay does not poll account presentation state every frame.
+Result presentation validates the replay save, submission and verified score
+against the same player and request identity.
 Windows Credential Manager now stores only the refresh credential and
 expected server player ID under a target scoped to issuer, API origin and
 client ID, with local-machine (non-roaming) persistence per Windows user.
