@@ -192,6 +192,11 @@ credential and the same server player; ambiguous refresh failures require
 a new sign-in rather than retrying the possibly consumed token. Revocation
 is best effort and unconfirmed remote revocation is exposed separately.
 Process shutdown cancels and joins the worker without remote logout.
+Replay persistence, the owner-scoped submission queue and live score polling
+are grouped in the account replay delivery implementation
+(`account_replay_delivery.cpp`). They retain the same mutex, worker, refresh
+priority and cancellation policy; logout resets visible delivery state but
+never discards an unsaved trace.
 Windows Credential Manager now stores only the refresh credential and
 expected server player ID under a target scoped to issuer, API origin and
 client ID, with local-machine (non-roaming) persistence per Windows user.
@@ -204,8 +209,8 @@ attempting remote revocation. BeginRestore is asynchronous and validates
 the restored player through /me. Windows desktop startup wires restoration
 and a separate Home online account control when LOCUS_ONLINE_ISSUER and
 LOCUS_ONLINE_API are explicitly configured. No configuration means no
-online worker or requests. Both native and fallback menus use the same
-credential-free action model; the local profile remains independent.
+online worker or requests. The native menu uses a credential-free action model; the local profile
+remains independent.
 Normal process exit retains the last committed refresh credential unless
 an explicit logout is pending; shutdown then still attempts local deletion.
 
