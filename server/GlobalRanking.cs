@@ -57,6 +57,6 @@ internal static class GlobalRanking
         do {
             if(!rows.IsDBNull(1))items.Add(new(rows.GetGuid(1),rows.GetString(2),rows.GetDouble(3),rows.GetInt64(4)));
         } while(await rows.ReadAsync(ct));
-        return Results.Ok(new { rankingVersion=1,performanceVersion=1,refreshedAt,items });
+        return Results.Ok(new { rankingVersion=1,performanceVersion=WorkerContract.PerformanceVersion,refreshedAt,items });
     }
 }

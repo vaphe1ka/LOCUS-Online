@@ -19,7 +19,8 @@ internal static class Database
         Load(6, "006_server_attempts.sql"),
         Load(7, "007_verified_replays.sql"),
         Load(8, "008_replay_upload_retries.sql"),
-        Load(9, "009_global_ranking.sql")
+        Load(9, "009_global_ranking.sql"),
+        Load(10, "010_performance_v2.sql")
     ];
     internal static int SchemaVersion => Migrations[^1].Version;
 

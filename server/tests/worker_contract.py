@@ -49,7 +49,7 @@ with tempfile.TemporaryDirectory() as tmp:
     for key, value in [
         ("rankApproved", True), ("gameplaySha256", "a"*64), ("difficultyId", "b"*32),
         ("ratePercent", 101), ("modFlags", 1), ("modSeed", 1),
-        ("judgementVersion", 2), ("difficultyVersion", 5), ("performanceVersion", 2),
+        ("judgementVersion", 2), ("difficultyVersion", 4), ("performanceVersion", 1),
         ("pp", -1), ("pp", "1"), ("stars", 100001), ("keyPresses", 2),
         ("accuracyPercent", 99), ("maxCombo", 4), ("timedHits", 2),
         ("meanErrorMs", 181), ("unstableRate", 1801), ("histogram", [0]*36),

@@ -101,7 +101,7 @@ internal static class ReadApi
                 FROM active_player p JOIN attempts a ON a.player_id=p.id
                 JOIN verified_scores v ON v.attempt_id=a.id
                 JOIN revisions r ON r.id=a.revision_id
-                WHERE v.rank_approved AND v.performance_version=1
+                WHERE v.rank_approved AND v.performance_version=2 AND v.difficulty_version=5
                     AND r.publication='published' AND r.ranked
                 ORDER BY a.revision_id, v.pp DESC, v.accuracy_percent DESC, a.id
             ), top_scores AS (
@@ -132,7 +132,7 @@ internal static class ReadApi
                     rows.GetString(8),rows.GetDouble(9),rows.GetDouble(10),rows.GetInt32(11),
                     rows.GetInt32(12),rows.GetInt32(13)));
         } while (await rows.ReadAsync(ct));
-        return Results.Ok(new { id, displayName=name, createdAt, performanceVersion=1, rankedRevisions, items });
+        return Results.Ok(new { id, displayName=name, createdAt, performanceVersion=WorkerContract.PerformanceVersion, rankedRevisions, items });
     }
 
     private sealed record ScoreEntry(Guid AttemptId, Guid PlayerId, string DisplayName,
@@ -159,7 +159,7 @@ internal static class ReadApi
                 FROM verified_scores v JOIN attempts a ON a.id=v.attempt_id
                 JOIN players p ON p.id=a.player_id
                 WHERE a.revision_id=@id AND v.rank_approved AND p.active
-                  AND v.performance_version=1
+                  AND v.performance_version=2 AND v.difficulty_version=5
                 ORDER BY a.player_id, v.pp DESC, v.accuracy_percent DESC, a.id
             ) best ORDER BY pp DESC, accuracy_percent DESC, attempt_id LIMIT @limit
             """, connection, tx);
@@ -172,6 +172,6 @@ internal static class ReadApi
                 rows.GetDouble(4), rows.GetInt32(5), rows.GetInt32(6), rows.GetInt32(7)));
         await rows.DisposeAsync();
         await tx.CommitAsync(ct);
-        return Results.Ok(new { revisionId = id, performanceVersion = 1, items });
+        return Results.Ok(new { revisionId = id, performanceVersion = WorkerContract.PerformanceVersion, items });
     }
 }

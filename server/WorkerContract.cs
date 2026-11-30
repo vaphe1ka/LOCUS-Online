@@ -11,8 +11,8 @@ internal static class WorkerContract
 {
     internal const int ProtocolVersion = 1;
     internal const int JudgementVersion = 1;
-    internal const int DifficultyVersion = 4;
-    internal const int PerformanceVersion = 1;
+    internal const int DifficultyVersion = 5;
+    internal const int PerformanceVersion = 2;
     private const int MaxKeys = 2_000_000;
     private const long MaxPackageBytes = 320L * 1024 * 1024;
     private const long MaxAssetBytes = 256L * 1024 * 1024;
