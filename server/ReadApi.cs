@@ -181,7 +181,7 @@ internal static class ReadApi
                 JOIN revisions r ON r.id=a.revision_id
                 JOIN revisions active ON active.difficulty_id=r.difficulty_id AND active.is_current
                     AND active.competition_id=r.competition_id AND active.publication='published' AND active.ranked
-                WHERE v.rank_approved AND v.performance_version=3 AND v.difficulty_version=6
+                WHERE v.rank_approved AND v.performance_version=@performanceVersion AND v.difficulty_version=@difficultyVersion
                     AND r.publication='published' AND r.ranked
                 ORDER BY r.competition_id, v.pp DESC, v.accuracy_percent DESC, a.id
             ), top_scores AS (
@@ -199,6 +199,8 @@ internal static class ReadApi
             ORDER BY t.pp DESC,t.accuracy_percent DESC,t.attempt_id
             """);
         command.Parameters.AddWithValue("id", id);
+        command.Parameters.AddWithValue("performanceVersion", WorkerContract.PerformanceVersion);
+        command.Parameters.AddWithValue("difficultyVersion", WorkerContract.DifficultyVersion);
         await using var rows = await command.ExecuteReaderAsync(ct);
         if (!await rows.ReadAsync(ct)) return Results.NotFound();
         var name = rows.GetString(1);
@@ -241,11 +243,13 @@ internal static class ReadApi
                 JOIN revisions scored ON scored.id=a.revision_id
                 WHERE scored.competition_id=@competition AND scored.publication='published' AND scored.ranked
                   AND v.rank_approved AND p.active
-                  AND v.performance_version=3 AND v.difficulty_version=6
+                  AND v.performance_version=@performanceVersion AND v.difficulty_version=@difficultyVersion
                 ORDER BY a.player_id, v.pp DESC, v.accuracy_percent DESC, a.id
             ) best ORDER BY pp DESC, accuracy_percent DESC, attempt_id LIMIT @limit
             """, connection, tx);
         command.Parameters.AddWithValue("competition", competition);
+        command.Parameters.AddWithValue("performanceVersion", WorkerContract.PerformanceVersion);
+        command.Parameters.AddWithValue("difficultyVersion", WorkerContract.DifficultyVersion);
         command.Parameters.AddWithValue("limit", count);
         await using var rows = await command.ExecuteReaderAsync(ct);
         var items = new List<ScoreEntry>(count);

@@ -6,7 +6,7 @@
 
 | Existing contract | Reuse | Gap before online use |
 | --- | --- | --- |
-| `locus_core` / `LOCUS_BUILD_APP=OFF` | Portable chart parser, exact timestamps, judge, mods, replay codec, Difficulty V6 | Portable score verification entry point implemented; authoritative package validation and server attempt issuance and scheduled score verification implemented |
+| `locus_core` / `LOCUS_BUILD_APP=OFF` | Portable chart parser, exact timestamps, judge, mods, replay codec, Difficulty V7 | Portable score verification entry point implemented; authoritative package validation and server attempt issuance and scheduled score verification implemented |
 | Song Set ID + difficulty ID | Stable local identity through rename/copy/import | Server-owned published IDs, ownership and revision mapping |
 | `ChartGameplayRevision` | Detect changed gameplay within local history | Local fingerprint is unchanged; SHA-256 publication content descriptor binds effective chart and exact audio bytes, not ownership |
 | Results v3 + LOCREP04 | Immutable summaries and separate replay data | Portable local result model, persistent local player ID and random 128-bit attempt ID implemented; authenticated server identity is separate; private attempt and submission API and native integration implemented |
@@ -130,8 +130,8 @@ Important gaps in the current scoring trace:
   attempts never become ranked submissions.
 
 Keep all verified attempts and original replay blobs independent of derived
-PP. Difficulty V6 measures physical execution; READ stays diagnostic and
-has zero ranking weight. [Performance V3](PERFORMANCE.md) is now a provisional pure calculation from
+PP. Difficulty V7 measures physical execution; READ stays diagnostic and
+has zero ranking weight. [Performance V4](PERFORMANCE.md) is now a provisional pure calculation from
 validated difficulty, actual grades and explicit mods. Local Results shows
 PP and an owner-scoped best-score projection exist. The desktop scans committed summaries in a background worker and displays a compact Home profile; a dedicated, paginated local profile displays the same best-score projection. Calibrate the constants before competition. Store calculator versions and support
 deterministic recalculation without overwriting source attempts.
@@ -529,12 +529,12 @@ metadata-only updates share the same approved score board. Unranked maps
 still have no ranked leaderboard; verified but unapproved scores remain in
 private history. The presenter renders rank, player, PP, accuracy, combo and mods, with manual refresh/cancel. Global ranking and profile links are implemented below; public replay retrieval remains unavailable.
 
-Public `/api/v1/players/{id}/profile` returns active player identity and join date, count of active ranked competitions with a Performance V3 approved score,
+Public `/api/v1/players/{id}/profile` returns active player identity and join date, count of active ranked competitions with a Performance V4 approved score,
 and top ten best results (one per competition, PP/accuracy/attempt ID order,
 with exact package revision on the score). The existing identity route is unchanged. The query reads only approved ranked scores in a single statement snapshot; no private attempts, replay paths, credentials or aggregate PP are exposed. Native ONLINE PROFILE opens the current player's public profile, and selecting a player from a leaderboard opens theirs with a return-to-board action. The account worker binds the bounded public response to the selected UUID and discards late results on cancellation/logout. Global PP aggregation is supplied separately by Ranking V1 below.
 
 Global Ranking V1 uses a rebuildable indexed PostgreSQL materialized view
-(schema 19) with one best positive rank-approved Performance V3 score per
+(schema 21) with one best positive rank-approved Performance V4 score per
 stable difficulty in its active ranked competition only. The top 100 weighted contributions decay by 0.95; total rounded to six decimals, ties ordered by UUID. Bounded read endpoint returns snapshot and refresh timestamp. Explicit operator command refreshes concurrently, atomically commits timestamp and preserves the previous snapshot on failure. Active players checked live. Supported private moderation commands now refresh atomically; out-of-band edits require explicit refresh. Public deployment is not supported. Native ONLINE / RANKING displays the top 50 with total PP, ranked difficulty count and snapshot UTC timestamp. Clicking a player opens the public profile; return restores the ranking snapshot. Reads use the existing account worker and public HTTPS endpoint without bearer; leaving cancels pending work.
 
 Private rank moderation now has operator CLI commands for rank/unrank and approve/revoke. Only deliverable current-rule revisions and real server-issued verified scores with active owners qualify. Mutations serialize on a ranking advisory lock and refresh the global snapshot in the same transaction, so failure rolls back both. The explicitly opted-in trusted local scheduler can approve newly verified eligible scores at persistence time; default verification still stores unapproved results. No public write routes, audit trail, anomaly detection or incremental refresh yet. Full concurrent view refresh on each approval is intentionally limited to the private test scale.

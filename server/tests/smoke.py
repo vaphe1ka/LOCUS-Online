@@ -62,7 +62,7 @@ with (root / "server.log").open("w+") as log:
                 time.sleep(0.5)
         else:
             raise RuntimeError("Server did not start")
-        assert request("/health/ready")["schemaVersion"] == 20
+        assert request("/health/ready")["schemaVersion"] == 21
         first = request("/api/v1/maps?limit=1")
         assert len(first["items"]) == 1 and first["next"]
         second = request("/api/v1/maps?limit=1&after=" + first["next"])
@@ -76,7 +76,7 @@ with (root / "server.log").open("w+") as log:
         request("/api/v1/revisions/30000000-0000-0000-0000-000000000002/leaderboard", 404)
         request("/api/v1/revisions/30000000-0000-0000-0000-000000000003/leaderboard", 404)
         profile = request("/api/v1/players/00000000-0000-0000-0000-000000000001/profile")
-        assert profile["rankedRevisions"] == 1 and profile["performanceVersion"] == 3, profile
+        assert profile["rankedRevisions"] == 1 and profile["performanceVersion"] == 4, profile
         assert [x["pp"] for x in profile["items"]] == [20], profile
         assert profile["items"][0]["attemptId"] == board["items"][0]["attemptId"]
         beta = request("/api/v1/players/00000000-0000-0000-0000-000000000002/profile")
@@ -84,7 +84,7 @@ with (root / "server.log").open("w+") as log:
         request("/api/v1/players/00000000-0000-0000-0000-000000000003/profile", 404)
         request("/api/v1/players/00000000-0000-0000-0000-000000000099/profile", 404)
         ranking = request("/api/v1/rankings/players")
-        assert ranking["rankingVersion"] == 1 and ranking["performanceVersion"] == 3, ranking
+        assert ranking["rankingVersion"] == 1 and ranking["performanceVersion"] == 4, ranking
         assert [(x["displayName"],x["totalPp"],x["rankedDifficulties"]) for x in ranking["items"]] == [
             ("Alpha",20,1),("Beta",15,1)], ranking
         assert request("/api/v1/rankings/players?limit=1")["items"] == ranking["items"][:1]

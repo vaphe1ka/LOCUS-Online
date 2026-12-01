@@ -319,7 +319,7 @@ def delivery_tests(valid):
         assert descriptor["revisionId"] == rev and descriptor["archiveBytes"] == len(data)
         assert descriptor["archiveSha256"] == hashlib.sha256(data).hexdigest()
         assert descriptor["authoringDifficultyId"] == "a"*32
-        assert descriptor["audioDurationMs"] == 3000 and descriptor["difficultyVersion"] == 6
+        assert descriptor["audioDurationMs"] == 3000 and descriptor["difficultyVersion"] == 7
         assert len(descriptor["gameplaySha256"]) == 64
         assert archive(path, token("beta")) == data
         if previous:
@@ -394,7 +394,7 @@ def attempt_tests(valid, publication):
     assert attempt["state"] == "issued" and attempt["revisionId"] == revision
     assert attempt["audioDurationMs"] == 3000 and len(attempt["gameplaySha256"]) == 64
     assert attempt["modSeed"] == 0 and attempt["judgementVersion"] == 1
-    assert attempt["difficultyVersion"] == 6 and attempt["performanceVersion"] == 3
+    assert attempt["difficultyVersion"] == 7 and attempt["performanceVersion"] == 4
     assert attempt["replaySha256"] is None and attempt["replayBytes"] is None
     assert "ownerId" not in attempt and "playerId" not in attempt
     assert issue(path, expected=200) == attempt
@@ -640,7 +640,7 @@ def verification_tests(env, valid, path, random_path, revision):
         assert score["maxCombo"] == 3 and score["timedHits"] == 3
         assert score["histogram"] == golden["histogram"]
         assert not score["rankApproved"] and score["pp"] >= 0
-        assert score["difficultyVersion"] == 6 and score["performanceVersion"] == 3
+        assert score["difficultyVersion"] == 7 and score["performanceVersion"] == 4
         assert scalar(f"SELECT verification_runs FROM attempts WHERE id='{first["id"]}'") == "2"
         board_path=f"/api/v1/revisions/{revision}/leaderboard"
         assert request(board_path)["items"] == []
