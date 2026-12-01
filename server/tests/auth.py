@@ -505,10 +505,29 @@ def attempt_tests(valid, publication):
         text=True, timeout=15).strip()
     assert result == "0"
     # Four active attempts per player, excluding expired/failed attempts.
-    issue(route())
-    issue(route())
+    unused = route()
+    issue(unused)
+    another = route()
+    issue(another)
     issue(route(), expected=429)
-    print("Server attempt and replay admission passed.")
+    def abandon(target, bearer=valid, expected=200, body=b"{}"):
+        return request(target+"/abandon",bearer,expected,"PUT",body,{"Content-Type":"application/json"})
+    abandon(unused,None,401)
+    abandon(unused,beta_token,404)
+    abandon(unused,valid,400,b'{"state":"abandoned"}')
+    abandon(path,valid,409) # an accepted replay may never be cancelled
+    abandoned=abandon(unused)
+    assert abandoned["state"]=="abandoned" and abandoned["replaySha256"] is None
+    assert abandon(unused)==abandoned and issue(unused,expected=200)==abandoned
+    replay(unused,data,expected=409)
+    # Repeated abandoned attempts release the active and retained slots,
+    # while exact UUID tombstones still prevent issuance.
+    for _ in range(35):
+        temporary=route()
+        issue(temporary)
+        assert abandon(temporary)["state"]=="abandoned"
+    issue(route())
+    print("Server attempt, abandonment and replay admission passed.")
     return path, random_path, revision
 
 def verification_tests(env, valid, path, random_path, revision):
@@ -900,6 +919,7 @@ def publication_updates(env, valid):
     assert request(library,bearer)["items"][0]["visibility"]=="published"
     assert not request(library+"/"+target["setId"],bearer)["difficulties"][0]["ranked"]
     assert request(f"/api/v1/revisions/{revision}/package",valid)["revisionId"]==revision
+    assert request(unused,bearer)["state"]=="revoked"
     request(unused+"/replay",bearer,409,"PUT",replay,headers)
     assert run()["failureCode"]=="base_conflict"
     assert request(stale_update,bearer)["state"]=="rejected"

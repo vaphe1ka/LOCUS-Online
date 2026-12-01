@@ -290,6 +290,35 @@ paths:
         '401': {description: Missing or invalid access token}
         '403': {description: Player authorization denied}
         '404': {description: Unknown attempt for this player}
+  /api/v1/attempts/{requestId}/abandon:
+    parameters:
+      - $ref: '#/components/parameters/AttemptRequestId'
+    put:
+      operationId: abandonAttempt
+      security:
+        - PlayerBearer: []
+      description: Idempotently abandons an unused owner-scoped attempt. A reserved replay cannot be cancelled. The request identity remains terminal.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, additionalProperties: false}
+      responses:
+        '200':
+          description: Abandoned attempt
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Attempt'}
+        '400': {description: Invalid identity or nonempty JSON object}
+        '401': {description: Missing or invalid access token}
+        '403': {description: Player authorization denied}
+        '404': {description: Unknown attempt for this player}
+        '409': {description: Replay already reserved or attempt consumed}
+        '408': {description: Request deadline exceeded}
+        '411': {description: Exact Content-Length required}
+        '413': {description: JSON exceeds 1024 bytes}
+        '415': {description: Unsupported content type or encoding}
+        '503': {description: Request size boundary unavailable}
   /api/v1/attempts/{requestId}/replay:
     parameters:
       - $ref: '#/components/parameters/AttemptRequestId'
@@ -708,7 +737,7 @@ components:
         performanceVersion: {type: integer}
         issuedAt: {type: string, format: date-time}
         expiresAt: {type: string, format: date-time}
-        state: {type: string, enum: [issued, expired, uploading, retryable, queued, running, verified, rejected, failed]}
+        state: {type: string, enum: [issued, expired, revoked, abandoned, uploading, retryable, queued, running, verified, rejected, failed]}
         replaySha256: {type: [string, 'null'], pattern: '^[0-9a-f]{64}$'}
         replayBytes: {type: [integer, 'null'], minimum: 1, maximum: 18000036}
     PublicationJob:

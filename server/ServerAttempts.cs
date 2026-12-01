@@ -12,6 +12,8 @@ internal static class ServerAttempts
     private const int MaxOwnerActive = 4;
     private const int MaxOwnerRetained = 32;
     private const int MaxRetained = 1024;
+    private const int MaxOwnerDailyIssued = 128;
+    private const int MaxDailyIssued = 4096;
     private const int MaxReplayPending = 32;
     private const int MaxOwnerReplayPending = 2;
     private const long MaxReplayRetainedBytes = 2L * 1024 * 1024 * 1024;
@@ -32,9 +34,14 @@ internal static class ServerAttempts
         SELECT a.id,a.idempotency_key,a.revision_id,r.gameplay_sha256,r.audio_duration_ms,
                a.rate_percent,a.mod_flags,a.mod_seed,a.judgement_version,a.difficulty_version,
                a.performance_version,a.issued_at,a.expires_at,
-               CASE WHEN a.state IN ('issued','retryable') AND a.expires_at<=now() THEN 'expired' ELSE a.state END,
+               CASE WHEN a.state IN ('issued','retryable') AND a.expires_at<=now() THEN 'expired'
+                    WHEN a.state IN ('issued','retryable') AND
+                        (r.publication<>'published' OR s.visibility<>'published'
+                            OR a.visibility_version<>s.visibility_version) THEN 'revoked'
+                    ELSE a.state END,
                a.replay_sha256,a.replay_bytes
         FROM attempts a JOIN revisions r ON r.id=a.revision_id
+        JOIN difficulties d ON d.id=r.difficulty_id JOIN song_sets s ON s.id=d.set_id
         WHERE a.player_id=@owner AND a.idempotency_key=@request AND a.issued_at IS NOT NULL
         """;
 
@@ -107,15 +114,28 @@ internal static class ServerAttempts
         }
 
         await using (var quota = Command(connection, tx, """
+            WITH retained AS (
+                SELECT a.player_id, a.state, a.expires_at,
+                    r.publication='published' AND s.visibility='published'
+                        AND a.visibility_version=s.visibility_version AS visible
+                FROM attempts a JOIN revisions r ON r.id=a.revision_id
+                JOIN difficulties d ON d.id=r.difficulty_id JOIN song_sets s ON s.id=d.set_id
+                WHERE a.issued_at IS NOT NULL AND (a.replay_sha256 IS NOT NULL OR
+                    (a.state='issued' AND a.expires_at>now() AND r.publication='published'
+                        AND s.visibility='published' AND a.visibility_version=s.visibility_version))
+            )
             SELECT count(*), count(*) FILTER (WHERE player_id=@owner),
                 count(*) FILTER (WHERE player_id=@owner AND
-                    ((state IN ('issued','retryable') AND expires_at>now()) OR state IN ('uploading','queued','running')))
-            FROM attempts WHERE issued_at IS NOT NULL
+                    ((state IN ('issued','retryable') AND expires_at>now() AND visible) OR state IN ('uploading','queued','running'))),
+                (SELECT count(*) FROM attempts WHERE issued_at>now()-interval '24 hours'),
+                (SELECT count(*) FROM attempts WHERE issued_at>now()-interval '24 hours' AND player_id=@owner)
+            FROM retained
             """, ("owner", owner)))
         await using (var row = await quota.ExecuteReaderAsync(ct))
         {
             if (!await row.ReadAsync(ct) || row.GetInt64(0) >= MaxRetained ||
-                row.GetInt64(1) >= MaxOwnerRetained || row.GetInt64(2) >= MaxOwnerActive)
+                row.GetInt64(1) >= MaxOwnerRetained || row.GetInt64(2) >= MaxOwnerActive ||
+                row.GetInt64(3) >= MaxDailyIssued || row.GetInt64(4) >= MaxOwnerDailyIssued)
                 throw new Capacity();
         }
 
@@ -136,6 +156,31 @@ internal static class ServerAttempts
         return new(attempt, true);
     }
 
+    // Serialize with issuance and replay reservation. Only a genuinely
+    // unused attempt can be abandoned; never cancel a reserved replay.
+    internal static async Task<Attempt> AbandonAsync(NpgsqlDataSource db, Guid owner, Guid request,
+        CancellationToken ct)
+    {
+        await using var connection = await db.OpenConnectionAsync(ct);
+        await using var tx = await connection.BeginTransactionAsync(ct);
+        await IngressAdmission.LockAsync(connection, tx, owner, ct);
+        var attempt = await FindAsync(connection, tx, owner, request, true, ct) ?? throw new Missing();
+        if (attempt.ReplaySha256 is not null ||
+            attempt.State is not ("issued" or "expired" or "revoked" or "abandoned")) throw new Conflict();
+        if (attempt.State != "abandoned")
+        {
+            await using var update = Command(connection, tx, """
+                UPDATE attempts SET state='abandoned'
+                WHERE id=@id AND state='issued' AND replay_sha256 IS NULL
+                """, ("id", attempt.Id));
+            if (await update.ExecuteNonQueryAsync(ct) != 1) throw new Conflict();
+            attempt = await FindAsync(connection, tx, owner, request, false, ct)
+                ?? throw new InvalidOperationException("Missing abandoned attempt.");
+        }
+        await tx.CommitAsync(ct);
+        return attempt;
+    }
+
     internal static async Task<Reservation> ReserveReplayAsync(NpgsqlDataSource db, Guid owner,
         Guid request, BlobReference blob, CancellationToken ct)
     {
@@ -148,6 +193,7 @@ internal static class ServerAttempts
         // The first reservation freezes identity even if its body never
         // arrives. Retrying may only send the same bytes. A concurrent PUT
         // observes uploading; it cannot obtain a second writer.
+        if (attempt.State is "abandoned" or "revoked" or "expired") throw new Conflict();
         var retry = attempt.State == "retryable";
         if (attempt.ReplaySha256 is not null)
         {

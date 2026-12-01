@@ -37,7 +37,7 @@ try:
 finally:
     assert first.wait(timeout=130) == 0
 migrate()
-assert psql("SELECT string_agg(version::text, ',' ORDER BY version) FROM schema_migrations") == "1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16"
+assert psql("SELECT string_agg(version::text, ',' ORDER BY version) FROM schema_migrations") == "1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17"
 
 # Reconstruct exactly the previously shipped schema, including its checksum.
 psql("CREATE DATABASE locus_upgrade")
@@ -55,7 +55,7 @@ VALUES ('aaaaaaaa-0000-0000-0000-000000000001','Existing','existing');
 migrate("locus_upgrade")
 migrate("locus_upgrade")
 assert psql("SELECT display_name FROM players", "locus_upgrade") == "Existing"
-assert psql("SELECT count(*) FROM schema_migrations", "locus_upgrade") == "16"
+assert psql("SELECT count(*) FROM schema_migrations", "locus_upgrade") == "17"
 
 # Reject altered checksums, missing prefixes, unknown versions.
 for damage, restore in [
@@ -63,8 +63,8 @@ for damage, restore in [
      f"UPDATE schema_migrations SET checksum='{checksum('001_initial.sql')}' WHERE version=1"),
     ("DELETE FROM schema_migrations WHERE version=1",
      f"INSERT INTO schema_migrations(version,checksum) VALUES (1,'{checksum('001_initial.sql')}')"),
-    ("INSERT INTO schema_migrations(version,checksum) VALUES (17,'unknown')",
-     "DELETE FROM schema_migrations WHERE version=17"),
+    ("INSERT INTO schema_migrations(version,checksum) VALUES (18,'unknown')",
+     "DELETE FROM schema_migrations WHERE version=18"),
 ]:
     psql(damage, "locus_upgrade")
     migrate("locus_upgrade", expected=False)

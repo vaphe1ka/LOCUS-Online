@@ -13,6 +13,7 @@ internal static class AttemptApi
         IBlobStore store = FileBlobStore.Open(Environment.GetEnvironmentVariable("LOCUS_OBJECT_ROOT"));
         app.MapPut(Route, IssueAsync).RequireAuthorization(PlayerAuth.Policy);
         app.MapGet(Route, StatusAsync).RequireAuthorization(PlayerAuth.Policy);
+        app.MapPut(Route + "/abandon", AbandonAsync).RequireAuthorization(PlayerAuth.Policy);
         app.MapGet(Route + "/score", ScoreAsync).RequireAuthorization(PlayerAuth.Policy);
         app.MapGet("/api/v1/attempts/history", HistoryAsync).RequireAuthorization(PlayerAuth.Policy);
         app.MapPut(Route + "/replay", (Guid requestId, HttpContext http, CurrentPlayer player, NpgsqlDataSource db) =>
@@ -79,6 +80,30 @@ internal static class AttemptApi
         catch (ServerAttempts.Missing) { return Results.NotFound(); }
         catch (ServerAttempts.Conflict) { return Results.Conflict(); }
         catch (ServerAttempts.Capacity) { return Results.StatusCode(429); }
+        catch (UnauthorizedAccessException) { return Results.Forbid(); }
+    }
+
+    private static async Task<IResult> AbandonAsync(Guid requestId, HttpContext http,
+        CurrentPlayer player, NpgsqlDataSource db)
+    {
+        if (requestId == Guid.Empty) return Results.BadRequest();
+        var error = BinaryIngress.SetBodyLimit(http, 1024, "application/json", out _);
+        if (error != 0) return Results.StatusCode(error);
+        using var budget = CancellationTokenSource.CreateLinkedTokenSource(http.RequestAborted);
+        budget.CancelAfter(TimeSpan.FromSeconds(15));
+        try
+        {
+            using var doc = await JsonDocument.ParseAsync(http.Request.Body,
+                new JsonDocumentOptions { MaxDepth = 2 }, budget.Token);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object ||
+                doc.RootElement.EnumerateObject().Any()) return Results.BadRequest();
+            return Results.Ok(await ServerAttempts.AbandonAsync(db, Owner(player), requestId, budget.Token));
+        }
+        catch (JsonException) { return Results.BadRequest(); }
+        catch (BadHttpRequestException e) { return Results.StatusCode(e.StatusCode); }
+        catch (OperationCanceledException) { return Results.StatusCode(408); }
+        catch (ServerAttempts.Missing) { return Results.NotFound(); }
+        catch (ServerAttempts.Conflict) { return Results.Conflict(); }
         catch (UnauthorizedAccessException) { return Results.Forbid(); }
     }
 
