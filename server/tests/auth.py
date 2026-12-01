@@ -72,6 +72,11 @@ def sql(statement):
     subprocess.run(["psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-h", "127.0.0.1",
                     "-U", "locus", "-d", "locus", "-c", statement], check=True, timeout=15)
 
+def scalar(statement):
+    return subprocess.check_output(
+        ["psql", "-X", "-qAt", "-v", "ON_ERROR_STOP=1", "-h", "127.0.0.1",
+         "-U", "locus", "-d", "locus", "-c", statement], text=True, timeout=30).strip()
+
 def request(path="/api/v1/me", bearer=None, expected=200, method="GET", data=None, headers=None):
     req = urllib.request.Request(base + path, method=method, data=data, headers=headers or {})
     if bearer is not None:
@@ -236,10 +241,6 @@ def publication_tests(env, valid):
 
 def delivery_tests(valid):
     work = Path(sys.argv[3]).resolve()
-    def scalar(statement):
-        return subprocess.check_output(
-            ["psql", "-X", "-qAt", "-v", "ON_ERROR_STOP=1", "-h", "127.0.0.1",
-             "-U", "locus", "-d", "locus", "-c", statement], text=True, timeout=30).strip()
     owner = "00000000-0000-0000-0000-000000000011"
     ids = scalar(f"""SELECT r.id FROM revisions r JOIN difficulties d ON d.id=r.difficulty_id
         JOIN song_sets s ON s.id=d.set_id WHERE s.owner_id='{owner}' ORDER BY r.is_current""").splitlines()
