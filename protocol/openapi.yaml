@@ -111,7 +111,7 @@ paths:
                         maxItems: 254
                         items:
                           type: object
-                          required: [difficultyId, authoringId, revisionId, title, gameplaySha256, ranked]
+                          required: [difficultyId, authoringId, revisionId, title, gameplaySha256, ranked, competitionId]
                           properties:
                             difficultyId: {type: string, format: uuid}
                             authoringId: {type: string, pattern: '^[0-9a-f]{32}$'}
@@ -119,6 +119,7 @@ paths:
                             title: {type: string}
                             gameplaySha256: {type: string, pattern: '^[0-9a-f]{64}$'}
                             ranked: {type: boolean}
+                            competitionId: {type: string, format: uuid}
         '401': {description: Missing or invalid access token}
         '403': {description: Player authorization denied}
         '404': {description: Unknown, foreign, or no current package-backed set}
@@ -401,7 +402,7 @@ paths:
   /api/v1/rankings/players:
     get:
       operationId: globalPlayerRanking
-      description: Ranking V1 snapshot, best positive approved Performance V1 score per stable difficulty, weighted top 100 (0.95 decay, no bonus), rounded to six decimals. Descending total PP then player UUID. Inactive players excluded on read.
+      description: Ranking V1 snapshot, best positive approved Performance V2 score per active ranked competition, weighted top 100 (0.95 decay, no bonus), rounded to six decimals. Descending total PP then player UUID. Inactive players excluded on read.
       parameters:
         - $ref: '#/components/parameters/Limit'
       responses:
@@ -450,7 +451,7 @@ paths:
   /api/v1/players/{id}/profile:
     get:
       operationId: playerProfile
-      description: Public active player, count of published ranked revisions with an approved Performance V1 score, and top 10 best results (one per revision, PP then accuracy then attempt ID). No private history or aggregate PP.
+      description: Public active player, count of active ranked competitions with an approved Performance V2 score, and top 10 best results (one per competition, PP then accuracy then attempt ID). No private history or aggregate PP.
       parameters:
         - $ref: '#/components/parameters/Id'
       responses:

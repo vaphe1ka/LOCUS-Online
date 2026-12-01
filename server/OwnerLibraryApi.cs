@@ -16,7 +16,7 @@ internal static class OwnerLibraryApi
     private sealed record SetEntry(Guid SetId, string AuthoringId, Guid PublicationId,
         string Title, string Artist);
     private sealed record DifficultyEntry(Guid DifficultyId, string AuthoringId,
-        Guid RevisionId, string Title, string GameplaySha256, bool Ranked);
+        Guid RevisionId, string Title, string GameplaySha256, bool Ranked, Guid CompetitionId);
 
     private static Guid Owner(CurrentPlayer player) =>
         player.Value?.Id ?? throw new InvalidOperationException("Missing authorized player.");
@@ -70,7 +70,7 @@ internal static class OwnerLibraryApi
         // chart list can be taken from a different concurrent publication.
         await using var command = db.CreateCommand("""
             SELECT s.id,s.authoring_id,p.id,p.title,p.artist,
-                   d.id,d.authoring_id,r.id,r.title,r.gameplay_sha256,r.ranked
+                   d.id,d.authoring_id,r.id,r.title,r.gameplay_sha256,r.ranked,r.competition_id
             FROM song_sets s JOIN difficulties d ON d.set_id=s.id
             JOIN revisions r ON r.difficulty_id=d.id
             JOIN map_publications p ON p.id=r.package_publication_id AND p.set_id=s.id
@@ -90,7 +90,7 @@ internal static class OwnerLibraryApi
             if (rows.GetGuid(2) != set.PublicationId || difficulties.Count == 254)
                 throw new InvalidOperationException("Inconsistent current publication.");
             difficulties.Add(new(rows.GetGuid(5), rows.GetString(6), rows.GetGuid(7),
-                rows.GetString(8), rows.GetString(9), rows.GetBoolean(10)));
+                rows.GetString(8), rows.GetString(9), rows.GetBoolean(10), rows.GetGuid(11)));
         } while (await rows.ReadAsync(ct));
         return Results.Ok(new { set.SetId, set.AuthoringId, set.PublicationId,
             set.Title, set.Artist, difficulties });

@@ -62,11 +62,14 @@ internal static class RankPolicy
             // Rank only a real, deliverable, current-version package revision.
             // Historical revisions can remain ranked; unrank never deletes data.
             await using var update=Command(connection,tx,$"""
-                UPDATE revisions r SET ranked=@enable WHERE r.id=@id
-                  AND (NOT @enable OR (r.publication='published' AND r.difficulty_version=@difficulty
-                    AND EXISTS(SELECT 1 FROM map_publications p WHERE p.id=r.package_publication_id
-                        AND ({MapDelivery.Deliverable}))))
-                RETURNING r.id
+                UPDATE revisions member SET ranked=@enable
+                WHERE member.competition_id=(
+                    SELECT r.competition_id FROM revisions r WHERE r.id=@id
+                      AND (NOT @enable OR (r.publication='published' AND r.difficulty_version=@difficulty
+                        AND EXISTS(SELECT 1 FROM map_publications p WHERE p.id=r.package_publication_id
+                            AND ({MapDelivery.Deliverable}))))
+                ) AND (NOT @enable OR member.publication='published')
+                RETURNING member.id
                 """,("id",id),("enable",enable),("difficulty",WorkerContract.DifficultyVersion));
             changed=await update.ExecuteScalarAsync(ct) is Guid;
         }

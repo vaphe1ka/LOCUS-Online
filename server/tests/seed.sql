@@ -10,12 +10,13 @@ INSERT INTO difficulties(id,set_id,authoring_id) VALUES
  ('20000000-0000-0000-0000-000000000002','10000000-0000-0000-0000-000000000001',repeat('b',32)),
  ('20000000-0000-0000-0000-000000000003','10000000-0000-0000-0000-000000000001',repeat('c',32));
 INSERT INTO revisions(id,difficulty_id,title,gameplay_sha256,manifest_sha256,chart_sha256,audio_sha256,
-    package_key,audio_duration_ms,difficulty_version,stars,key_presses,publication,ranked,is_current,published_at)
+    package_key,audio_duration_ms,difficulty_version,stars,key_presses,publication,ranked,is_current,published_at,competition_id)
  SELECT ('30000000-0000-0000-0000-00000000000'||n)::uuid,
         ('20000000-0000-0000-0000-00000000000'||n)::uuid,
         'Chart '||n,repeat('a',64),repeat('b',64),repeat('c',64),repeat('d',64),
         'fixture',3000,5,2.0,3,CASE WHEN n=3 THEN 'draft' ELSE 'published' END,
-        n=1,n<>3,CASE WHEN n=3 THEN NULL ELSE now() END
+        n=1,n<>3,CASE WHEN n=3 THEN NULL ELSE now() END,
+        ('30000000-0000-0000-0000-00000000000'||n)::uuid
  FROM generate_series(1,3) n;
 INSERT INTO attempts(id,player_id,revision_id,idempotency_key,rate_percent,mod_flags,mod_seed,judgement_version,replay_key,replay_sha256,state)
  SELECT ('40000000-0000-0000-0000-00000000000'||n)::uuid,

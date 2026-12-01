@@ -31,7 +31,7 @@ dotnet run --project server
 Default URL: http://127.0.0.1:5080. Do not expose externally. The migration
 is explicit, transactionally applied under an advisory lock, and records
 a checksum. Re-running it is safe; an incompatible migration history
-fails. The schema is now version 12. Numbered embedded migrations are append-only;
+fails. The schema is now version 13. Numbered embedded migrations are append-only;
 a valid older prefix is upgraded atomically. Gaps, unknown versions and
 checksum mismatches are rejected. Readiness checks the complete history,
 not just its largest version. Production will require distinct migration
@@ -45,9 +45,9 @@ curl 'http://127.0.0.1:5080/api/v1/maps?limit=20'
 An empty catalog is expected until the operator publishes a validated package.
 See [HTTP contract](../protocol/openapi.yaml). Only current published
 revisions appear in the catalog; only active users have visible profiles.
-Leaderboards are exact-revision, restricted to explicitly ranked published
-revisions and rank-approved Performance V2 scores, with one best score per
-active player. The provisional ordering is PP, then accuracy, then attempt
+Leaderboards resolve a published ranked package revision to its competition,
+with one best approved Performance V2 score per active player across equivalent
+package revisions. Attempts/replays still refer to exact immutable packages. The provisional ordering is PP, then accuracy, then attempt
 ID. The revision response is a bounded top-N. Global rankings are available separately at `GET /api/v1/rankings/players`.
 
 ## Private player authentication
@@ -109,6 +109,16 @@ Successful job receipt and new map pointers commit atomically. Historical
 archive bytes cannot be used for an implicit rollback. Schema 12 requires
 the updated native client; pre-upgrade HTTP jobs cannot make new blind
 updates. Finish/reconcile old uploads before updating both processes.
+
+Schema 13 introduces competition identity: each pre-migration revision
+starts a separate competition (no retroactive score merge); new package
+updates reuse the previous active competition only for the same stable
+difficulty, authoritative gameplay/audio digests, rule version and decoded
+duration. Metadata-only updates retain rank status and approved scores.
+Changed/removed difficulties immediately cease contributing to global PP,
+while historical package/score links remain immutable. Ranking a package
+member changes the whole competition's rank status. Global PP rebuilds
+atomically when a ranked active competition is replaced or removed.
 
 ## Operator worker commands
 
@@ -549,7 +559,7 @@ ID-token rejection and refresh rotation. The local game has no network dependenc
 
 ### Global ranking V1
 
-An indexed PostgreSQL materialized view stores the weighted aggregate of each active player's best positive approved score per stable difficulty, across ranked published revisions. Top 100 contributions decay by 0.95, no bonus; round total PP to six decimal places, ties by player UUID. API reads only the bounded projection and live active identity. After eligibility changes run `dotnet run --project server -- refresh-ranking` (or stand.sh refresh-ranking). Concurrent refresh and its timestamp commit together; failures preserve the previous snapshot. Withdrawn approvals/maps can remain in the last snapshot until refreshed. Do not expose publicly until a moderation/refresh workflow exists.
+An indexed PostgreSQL materialized view stores the weighted aggregate of each active player's best positive approved score per stable difficulty, across active ranked competitions only. Top 100 contributions decay by 0.95, no bonus; round total PP to six decimal places, ties by player UUID. API reads only the bounded projection and live active identity. After eligibility changes run `dotnet run --project server -- refresh-ranking` (or stand.sh refresh-ranking). Concurrent refresh and its timestamp commit together; failures preserve the previous snapshot. Withdrawn approvals/maps can remain in the last snapshot until refreshed. Do not expose publicly until a moderation/refresh workflow exists.
 
 ### Private rank moderation
 

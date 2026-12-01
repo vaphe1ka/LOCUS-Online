@@ -37,7 +37,7 @@ try:
 finally:
     assert first.wait(timeout=130) == 0
 migrate()
-assert psql("SELECT string_agg(version::text, ',' ORDER BY version) FROM schema_migrations") == "1,2,3,4,5,6,7,8,9,10,11,12"
+assert psql("SELECT string_agg(version::text, ',' ORDER BY version) FROM schema_migrations") == "1,2,3,4,5,6,7,8,9,10,11,12,13"
 
 # Reconstruct exactly the previously shipped schema, including its checksum.
 psql("CREATE DATABASE locus_upgrade")
@@ -55,7 +55,7 @@ VALUES ('aaaaaaaa-0000-0000-0000-000000000001','Existing','existing');
 migrate("locus_upgrade")
 migrate("locus_upgrade")
 assert psql("SELECT display_name FROM players", "locus_upgrade") == "Existing"
-assert psql("SELECT count(*) FROM schema_migrations", "locus_upgrade") == "12"
+assert psql("SELECT count(*) FROM schema_migrations", "locus_upgrade") == "13"
 
 # Reject altered checksums, missing prefixes, unknown versions.
 for damage, restore in [
@@ -63,8 +63,8 @@ for damage, restore in [
      f"UPDATE schema_migrations SET checksum='{checksum('001_initial.sql')}' WHERE version=1"),
     ("DELETE FROM schema_migrations WHERE version=1",
      f"INSERT INTO schema_migrations(version,checksum) VALUES (1,'{checksum('001_initial.sql')}')"),
-    ("INSERT INTO schema_migrations(version,checksum) VALUES (13,'unknown')",
-     "DELETE FROM schema_migrations WHERE version=13"),
+    ("INSERT INTO schema_migrations(version,checksum) VALUES (14,'unknown')",
+     "DELETE FROM schema_migrations WHERE version=14"),
 ]:
     psql(damage, "locus_upgrade")
     migrate("locus_upgrade", expected=False)
@@ -92,25 +92,27 @@ print("Migration and identity constraints passed.")
 # The fixture includes repeats, an inactive player, unapproved and old V1 scores.
 seed=(repo / "server" / "tests" / "seed.sql").read_text(encoding="utf-8")
 assert psql("BEGIN;\n"+seed+"""
+UPDATE revisions SET ranked=true WHERE id='30000000-0000-0000-0000-000000000002';
 INSERT INTO revisions(id,difficulty_id,title,gameplay_sha256,manifest_sha256,chart_sha256,audio_sha256,
-    package_key,audio_duration_ms,difficulty_version,stars,key_presses,publication,ranked,is_current,published_at)
+    package_key,audio_duration_ms,difficulty_version,stars,key_presses,publication,ranked,is_current,published_at,competition_id)
 SELECT ('30000000-0000-0000-0000-00000000000'||n)::uuid,
-    ('20000000-0000-0000-0000-00000000000'||(n-3))::uuid,
-    'Historical',repeat('a',64),repeat('b',64),repeat('c',64),repeat('d',64),
-    'fixture',3000,5,2.0,3,'published',true,false,now()
-FROM generate_series(4,5) n;
+    ('20000000-0000-0000-0000-00000000000'||CASE WHEN n=6 THEN 1 ELSE n-3 END)::uuid,
+    'Historical',repeat(CASE WHEN n=6 THEN 'f' ELSE 'a' END,64),repeat('b',64),repeat('c',64),repeat('d',64),
+    'fixture',3000,5,2.0,3,'published',true,false,now(),
+    ('30000000-0000-0000-0000-00000000000'||CASE WHEN n=6 THEN n ELSE n-3 END)::uuid
+FROM generate_series(4,6) n;
 INSERT INTO attempts(id,player_id,revision_id,idempotency_key,rate_percent,mod_flags,mod_seed,judgement_version,replay_key,replay_sha256,state)
 SELECT ('40000000-0000-0000-0000-00000000000'||n)::uuid,
     '00000000-0000-0000-0000-000000000001',
     ('30000000-0000-0000-0000-00000000000'||(n-3))::uuid,
     ('50000000-0000-0000-0000-00000000000'||n)::uuid,100,0,0,1,'fixture',repeat('e',64),'legacy'
-FROM generate_series(7,8) n;
+FROM generate_series(7,9) n;
 INSERT INTO verified_scores(attempt_id,perfect,good,bad,miss,max_combo,accuracy_percent,difficulty_version,performance_version,pp,rank_approved)
 SELECT ('40000000-0000-0000-0000-00000000000'||n)::uuid,3,0,0,0,3,100,5,2,
-    CASE WHEN n=7 THEN 30 ELSE 10 END,true FROM generate_series(7,8) n;
+    CASE WHEN n=7 THEN 30 WHEN n=9 THEN 999 ELSE 10 END,true FROM generate_series(7,9) n;
 REFRESH MATERIALIZED VIEW global_ranking_v1;
 SELECT string_agg(p.display_name||':'||g.total_pp::text||':'||g.ranked_difficulties::text,',' ORDER BY g.total_pp DESC)
 FROM global_ranking_v1 g JOIN players p ON p.id=g.player_id;
 ROLLBACK;
 """,db) == "Alpha:39.500000:2,Beta:15.000000:1"
-print("Global ranking weights and revision deduplication passed.")
+print("Global ranking weights, shared competition and obsolete score exclusion passed.")

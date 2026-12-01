@@ -8,7 +8,8 @@ namespace Locus.Server;
 internal static class MapPublication
 {
     internal sealed class BaseConflict : Exception { }
-    internal sealed record PublishedDifficulty(Guid DifficultyId, Guid RevisionId, string AuthoringId);
+    internal sealed record PublishedDifficulty(Guid DifficultyId, Guid RevisionId, string AuthoringId, Guid CompetitionId);
+    private sealed record CurrentCompetition(Guid Id, string Gameplay, string Audio, int Version, long Duration, bool Ranked);
     internal sealed record Receipt(Guid PublicationId, Guid SetId, IReadOnlyList<PublishedDifficulty> Difficulties);
 
     internal static async Task<Receipt> PublishAsync(NpgsqlDataSource db, Guid ownerId,
@@ -18,6 +19,9 @@ internal static class MapPublication
         var audio = package.Preparation.Audio.Audio ?? throw new InvalidOperationException("Missing decoded audio.");
         await using var connection = await db.OpenConnectionAsync(ct);
         await using var tx = await connection.BeginTransactionAsync(ct);
+        // Same lock order as rank moderation/replay approval. Changing the
+        // active competition invalidates global PP atomically.
+        await GlobalRanking.LockAsync(connection, tx, ct);
 
         NpgsqlCommand Command(string sql, params (string Name, object Value)[] args)
         {
@@ -113,6 +117,21 @@ internal static class MapPublication
                     """, ("id", publicationId), ("name", file.Name),
                     ("hash", file.Blob.Sha256), ("bytes", file.Blob.Bytes));
 
+            // Read the previous active competition in one bounded query,
+            // before replacing the current package pointers.
+            var prior = new Dictionary<string, CurrentCompetition>(StringComparer.Ordinal);
+            await using (var current = Command("""
+                SELECT d.authoring_id,r.competition_id,r.gameplay_sha256,r.audio_sha256,
+                    r.difficulty_version,r.audio_duration_ms,r.ranked
+                FROM revisions r JOIN difficulties d ON d.id=r.difficulty_id
+                WHERE d.set_id=@set AND r.is_current
+                """, ("set", setId)))
+            await using (var rows = await current.ExecuteReaderAsync(ct))
+                while (await rows.ReadAsync(ct))
+                    prior.Add(rows.GetString(0), new(rows.GetGuid(1), rows.GetString(2),
+                        rows.GetString(3), rows.GetInt32(4), rows.GetInt64(5), rows.GetBoolean(6)));
+            var removedRanked = prior.Values.Where(c => c.Ranked).Select(c => c.Id).ToHashSet();
+
             // A package is a complete set snapshot. Removed difficulties
             // lose their current pointer too; old revisions remain intact.
             await Execute("""
@@ -129,31 +148,48 @@ internal static class MapPublication
                     ON CONFLICT (set_id,authoring_id) DO UPDATE SET authoring_id=EXCLUDED.authoring_id
                     RETURNING id
                     """, ("id", Guid.NewGuid()), ("set", setId), ("authoring", chart.DifficultyId));
+                var revisionId = Guid.NewGuid();
+                var competitionId = revisionId;
+                var ranked = false;
+                if (prior.TryGetValue(chart.DifficultyId, out var previousChart) &&
+                    previousChart.Gameplay == chart.GameplaySha256 &&
+                    previousChart.Audio == inspection.Audio.Sha256 &&
+                    previousChart.Version == inspection.DifficultyVersion &&
+                    previousChart.Duration == audio.DurationMs)
+                {
+                    competitionId = previousChart.Id;
+                    ranked = previousChart.Ranked;
+                    removedRanked.Remove(competitionId);
+                }
                 await Execute("""
                     INSERT INTO revisions(id,difficulty_id,title,gameplay_sha256,manifest_sha256,chart_sha256,
                         audio_sha256,package_key,audio_duration_ms,difficulty_version,stars,key_presses,
-                        publication,ranked,is_current,published_at,package_publication_id)
+                        publication,ranked,is_current,published_at,package_publication_id,competition_id)
                     VALUES (@id,@difficulty,@title,@gameplay,@manifest,@chart,@audio,@key,@duration,
-                        @version,@stars,@presses,'published',false,true,now(),@package)
-                    """, ("id", Guid.NewGuid()), ("difficulty", difficultyId), ("title", chart.Title),
+                        @version,@stars,@presses,'published',@ranked,true,now(),@package,@competition)
+                    """, ("id", revisionId), ("difficulty", difficultyId), ("title", chart.Title),
                     ("gameplay", chart.GameplaySha256), ("manifest", inspection.Manifest.Sha256),
                     ("chart", chart.Content.Sha256), ("audio", inspection.Audio.Sha256),
                     ("key", package.Archive.Key), ("duration", audio.DurationMs),
                     ("version", inspection.DifficultyVersion), ("stars", chart.Stars),
-                    ("presses", chart.KeyPresses), ("package", publicationId));
+                    ("presses", chart.KeyPresses), ("package", publicationId),
+                    ("ranked", ranked), ("competition", competitionId));
             }
+            // Metadata-only replacements keep the same contributions. A
+            // removed/changed ranked competition must disappear at commit.
+            if (removedRanked.Count > 0) await GlobalRanking.RefreshLockedAsync(connection, tx, ct);
         }
 
         // The trusted operator may retrieve historical immutable identities.
         // Authenticated retries return their original job receipt instead.
         var result = new List<PublishedDifficulty>();
         await using (var command = Command("""
-            SELECT d.id,r.id,d.authoring_id FROM revisions r JOIN difficulties d ON d.id=r.difficulty_id
+            SELECT d.id,r.id,d.authoring_id,r.competition_id FROM revisions r JOIN difficulties d ON d.id=r.difficulty_id
             WHERE r.package_publication_id=@package ORDER BY d.authoring_id
             """, ("package", publicationId)))
         await using (var rows = await command.ExecuteReaderAsync(ct))
             while (await rows.ReadAsync(ct))
-                result.Add(new(rows.GetGuid(0), rows.GetGuid(1), rows.GetString(2)));
+                result.Add(new(rows.GetGuid(0), rows.GetGuid(1), rows.GetString(2), rows.GetGuid(3)));
         if (result.Count != inspection.Difficulties.Count)
             throw new InvalidOperationException("Incomplete publication.");
         if (job is not null)

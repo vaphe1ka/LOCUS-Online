@@ -18,6 +18,8 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import zipfile
+import io
 
 dll = Path(sys.argv[1]).resolve()
 root = Path(sys.argv[2]).resolve()
@@ -612,7 +614,9 @@ def verification_tests(env, valid, path, random_path, revision):
         assert request(path+"/score",valid)["rankApproved"]
         assert request(board_path)["items"][0]["attemptId"]==first["id"]
         assert request(f"/api/v1/players/{alpha}/profile")["rankedRevisions"]>=1
-        assert any(x["playerId"]==alpha for x in request("/api/v1/rankings/players")["items"])
+        # Approval of a visible but obsolete competition is historical only.
+        assert request("/api/v1/rankings/players")["items"]==before_rank["items"]
+        assert all(x["attemptId"]!=first["id"] for x in request(f"/api/v1/players/{alpha}/profile")["items"])
         command("ranking","revision",revision,"unrank")
         request(board_path,expected=404)
         command("ranking","score",first["id"],"approve",expected=1)
@@ -727,6 +731,33 @@ def publication_updates(env, valid):
     entry = request(library, bearer)["items"][0]
     assert entry["setId"] != alpha_entry["setId"]
     assert entry["publicationId"] == original["publicationId"]
+    chart = request(library+"/"+entry["setId"], bearer)["difficulties"][0]
+    old_revision, competition = chart["revisionId"], chart["competitionId"]
+    before_ranking = request("/api/v1/rankings/players")["items"]
+    def command(*args):
+        result = subprocess.run(["dotnet", str(dll), *map(str,args)],env=env,
+                                capture_output=True,text=True,timeout=500)
+        assert result.returncode==0,(args,result.stdout,result.stderr)
+        return json.loads(result.stdout)
+    def issue(revision):
+        route="/api/v1/attempts/"+str(uuid.uuid4())
+        receipt=request(route,bearer,201,"PUT",json.dumps(dict(revisionId=revision,ratePercent=100,modFlags=0)).encode(),
+                        {"Content-Type":"application/json"})
+        return route,receipt
+    def verify(route, receipt):
+        data=(work/"valid.replay").read_bytes()
+        request(route+"/replay",bearer,202,"PUT",data,{"Content-Type":"application/octet-stream",
+            "X-Content-SHA256":hashlib.sha256(data).hexdigest()})
+        assert command("replay-queue","run-one",work/"stage",work/"queue-input")=={
+            "attemptId":receipt["id"],"state":"verified"}
+        command("ranking","score",receipt["id"],"approve")
+    command("ranking","revision",old_revision,"rank")
+    attempt,receipt=issue(old_revision)
+    verify(attempt,receipt)
+    old_board=request(f"/api/v1/revisions/{old_revision}/leaderboard")["items"]
+    assert old_board[0]["attemptId"]==receipt["id"]
+    ranked=request("/api/v1/rankings/players")["items"]
+    assert ranked!=before_ranking
     fresh, stale = path(), path()
     put(fresh, changed, entry)
     put(stale, good, entry)
@@ -742,7 +773,44 @@ def publication_updates(env, valid):
     assert put(fresh, changed, entry, 200) == request(fresh, bearer)
     assert request(library, bearer)["items"] == [updated]
     assert request(library, valid)["items"] == [alpha_entry]
-    print("Owner-checked publication preconditions and exact request receipts passed.")
+    metadata_chart=request(library+"/"+entry["setId"],bearer)["difficulties"][0]
+    metadata_revision=metadata_chart["revisionId"]
+    assert metadata_revision!=old_revision and metadata_chart["competitionId"]==competition
+    assert metadata_chart["ranked"] and metadata_chart["difficultyId"]==chart["difficultyId"]
+    assert request(f"/api/v1/revisions/{metadata_revision}/leaderboard")["items"]==old_board
+    assert request("/api/v1/rankings/players")["items"]==ranked
+    # Rank moderation applies to all package members of the competition.
+    command("ranking","revision",metadata_revision,"unrank")
+    request(f"/api/v1/revisions/{old_revision}/leaderboard",expected=404)
+    command("ranking","revision",metadata_revision,"rank")
+    assert request(f"/api/v1/revisions/{old_revision}/leaderboard")["items"]==old_board
+    # An already issued attempt remains bound to its old immutable package.
+    historical, historical_receipt=issue(metadata_revision)
+    class Utf8ZipInfo(zipfile.ZipInfo):
+        def _encodeFilenameFlags(self):
+            return self.filename.encode("utf-8"), self.flag_bits | 0x800
+    with zipfile.ZipFile(io.BytesIO(changed)) as archive:
+        data={name:archive.read(name) for name in archive.namelist()}
+    chart_name=next(name for name in data if name.endswith(".json") and name!="set.locus.json")
+    changed_chart=json.loads(data[chart_name])
+    changed_chart["turns"][0]["timeMs"]+=125
+    data[chart_name]=json.dumps(changed_chart).encode()
+    output=io.BytesIO()
+    with zipfile.ZipFile(output,"w",compression=zipfile.ZIP_STORED) as archive:
+        for name,content in data.items():
+            archive.writestr(Utf8ZipInfo(name),content)
+    next_job=path()
+    put(next_job,output.getvalue(),updated)
+    assert run()["state"]=="succeeded"
+    gameplay_chart=request(library+"/"+entry["setId"],bearer)["difficulties"][0]
+    assert gameplay_chart["difficultyId"]==chart["difficultyId"]
+    assert gameplay_chart["competitionId"]!=competition and not gameplay_chart["ranked"]
+    request(f"/api/v1/revisions/{gameplay_chart['revisionId']}/leaderboard",expected=404)
+    assert request("/api/v1/rankings/players")["items"]==before_ranking
+    verify(historical,historical_receipt)
+    assert request("/api/v1/rankings/players")["items"]==before_ranking
+    assert request(historical+"/score",bearer)["rankApproved"]
+    print("Owner-checked preconditions, immutable replay and competition lifecycle passed.")
 
 @contextmanager
 def running(env):

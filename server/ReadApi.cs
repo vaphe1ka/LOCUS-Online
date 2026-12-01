@@ -89,21 +89,23 @@ internal static class ReadApi
 
     private static async Task<IResult> Profile(Guid id, NpgsqlDataSource db, CancellationToken ct)
     {
-        // Match revision leaderboard eligibility. One best score per immutable
-        // published ranked revision; do not expose unapproved/private history.
+        // One best score per active ranked competition; retain the exact
+        // historical package revision on each returned score.
         // One statement snapshot covers identity, count and top results.
         await using var command = db.CreateCommand("""
             WITH active_player AS (
                 SELECT id, display_name, created_at FROM players WHERE id=@id AND active
             ), best AS MATERIALIZED (
-                SELECT DISTINCT ON (a.revision_id) a.id AS attempt_id, a.revision_id,
+                SELECT DISTINCT ON (r.competition_id) a.id AS attempt_id, a.revision_id,
                     v.pp, v.accuracy_percent, v.max_combo, a.rate_percent, a.mod_flags
                 FROM active_player p JOIN attempts a ON a.player_id=p.id
                 JOIN verified_scores v ON v.attempt_id=a.id
                 JOIN revisions r ON r.id=a.revision_id
+                JOIN revisions active ON active.difficulty_id=r.difficulty_id AND active.is_current
+                    AND active.competition_id=r.competition_id AND active.publication='published' AND active.ranked
                 WHERE v.rank_approved AND v.performance_version=2 AND v.difficulty_version=5
                     AND r.publication='published' AND r.ranked
-                ORDER BY a.revision_id, v.pp DESC, v.accuracy_percent DESC, a.id
+                ORDER BY r.competition_id, v.pp DESC, v.accuracy_percent DESC, a.id
             ), top_scores AS (
                 SELECT * FROM best ORDER BY pp DESC, accuracy_percent DESC, attempt_id LIMIT 10
             )
@@ -147,10 +149,10 @@ internal static class ReadApi
         await using var connection = await db.OpenConnectionAsync(ct);
         await using var tx = await connection.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, ct);
         await using var visible = new NpgsqlCommand(
-            "SELECT EXISTS(SELECT 1 FROM revisions WHERE id=@id AND publication='published' AND ranked)",
+            "SELECT competition_id FROM revisions WHERE id=@id AND publication='published' AND ranked",
             connection, tx);
         visible.Parameters.AddWithValue("id", id);
-        if (await visible.ExecuteScalarAsync(ct) is not true) return Results.NotFound();
+        if (await visible.ExecuteScalarAsync(ct) is not Guid competition) return Results.NotFound();
         await using var command = new NpgsqlCommand("""
             SELECT attempt_id, player_id, display_name, pp, accuracy_percent, max_combo, rate_percent, mod_flags
             FROM (
@@ -158,12 +160,14 @@ internal static class ReadApi
                     v.pp, v.accuracy_percent, v.max_combo, a.rate_percent, a.mod_flags
                 FROM verified_scores v JOIN attempts a ON a.id=v.attempt_id
                 JOIN players p ON p.id=a.player_id
-                WHERE a.revision_id=@id AND v.rank_approved AND p.active
+                JOIN revisions scored ON scored.id=a.revision_id
+                WHERE scored.competition_id=@competition AND scored.publication='published' AND scored.ranked
+                  AND v.rank_approved AND p.active
                   AND v.performance_version=2 AND v.difficulty_version=5
                 ORDER BY a.player_id, v.pp DESC, v.accuracy_percent DESC, a.id
             ) best ORDER BY pp DESC, accuracy_percent DESC, attempt_id LIMIT @limit
             """, connection, tx);
-        command.Parameters.AddWithValue("id", id);
+        command.Parameters.AddWithValue("competition", competition);
         command.Parameters.AddWithValue("limit", count);
         await using var rows = await command.ExecuteReaderAsync(ct);
         var items = new List<ScoreEntry>(count);
