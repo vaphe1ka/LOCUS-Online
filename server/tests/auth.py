@@ -302,6 +302,46 @@ def delivery_tests(valid):
     assert detail["mapper"]=="Mapper" and detail["tags"]==["tech","stream"]
     assert request(catalog+"?q=mapper",valid)["items"]
     assert request(catalog+"?q=stream",valid)["items"]
+    thumb="/api/v1/maps/sets/"+detail_id+"/thumbnail/"+detail["publicationId"]
+    assert len(detail["thumbnailSha256"])==64
+    def thumbnail(path,expected=200,bearer=valid):
+        headers={} if bearer is None else {"Authorization":"Bearer "+bearer}
+        req=urllib.request.Request(base+path,headers=headers)
+        try:
+            response=urllib.request.urlopen(req,timeout=15)
+        except urllib.error.HTTPError as error:
+            response=error
+        with response:
+            assert response.code==expected,(response.code,expected)
+            assert response.headers["Cache-Control"]=="no-store"
+            if expected==200:
+                assert response.headers["Content-Type"]=="application/octet-stream"
+                pixels=response.read()
+                assert len(pixels)==192*108*3
+                assert hashlib.sha256(pixels).hexdigest()==detail["thumbnailSha256"]
+                return pixels
+    thumbnail(thumb)
+    thumbnail(thumb,401,None)
+    thumbnail("/api/v1/maps/sets/"+str(uuid.uuid4())+"/thumbnail/"+detail["publicationId"],404)
+    thumbnail("/api/v1/maps/sets/"+detail_id+"/thumbnail/"+str(uuid.uuid4()),404)
+    thumb_blob=work/"objects"/detail["thumbnailSha256"][:2]/detail["thumbnailSha256"]
+    original=thumb_blob.read_bytes()
+    try:
+        thumb_blob.chmod(0o600)
+        thumb_blob.write_bytes(bytes([original[0]^1])+original[1:])
+        thumb_blob.chmod(0o400)
+        thumbnail(thumb,503)
+    finally:
+        thumb_blob.chmod(0o600)
+        thumb_blob.write_bytes(original)
+        thumb_blob.chmod(0o400)
+    sql(f"UPDATE song_sets SET visibility='held' WHERE id='{detail_id}'")
+    try:
+        thumbnail(thumb,404)
+        request("/api/v1/maps/sets/"+detail_id,valid,404)
+    finally:
+        sql(f"UPDATE song_sets SET visibility='published' WHERE id='{detail_id}'")
+    assert thumbnail(thumb)==original
     sql(f"UPDATE revisions SET is_current=false,ranked=false,publication='withdrawn' WHERE id='{new}'")
     try:
         assert new not in [item["revisionId"] for item in request(catalog, valid)["items"]]

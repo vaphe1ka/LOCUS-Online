@@ -43,9 +43,62 @@ internal static class MapDelivery
         var slots = new DownloadSlots();
         app.MapGet("/api/v1/maps/downloadable", ReadApi.DownloadableMaps).RequireAuthorization(PlayerAuth.Policy);
         app.MapGet("/api/v1/maps/sets/{id:guid}",ReadApi.SetDetail).RequireAuthorization(PlayerAuth.Policy);
+        app.MapGet("/api/v1/maps/sets/{id:guid}/thumbnail/{publicationId:guid}",
+            (Guid id,Guid publicationId,HttpContext http,CurrentPlayer player,NpgsqlDataSource db)=>
+                ThumbnailAsync(id,publicationId,http,player,db,store,slots)).RequireAuthorization(PlayerAuth.Policy);
         app.MapGet(Route, DescribeAsync).RequireAuthorization(PlayerAuth.Policy);
         app.MapGet(Route + "/archive", (Guid id, HttpContext http, CurrentPlayer player, NpgsqlDataSource db) =>
             DownloadAsync(id, http, player, db, store, slots)).RequireAuthorization(PlayerAuth.Policy);
+    }
+
+    private static async Task<string?> ThumbnailHashAsync(NpgsqlDataSource db,Guid id,Guid publicationId,
+        Guid owner,CancellationToken ct)
+    {
+        await using var command=db.CreateCommand($"""
+            SELECT p.thumbnail_sha256 FROM map_publications p
+            JOIN song_sets s ON s.id=p.set_id
+            JOIN difficulties d ON d.set_id=s.id
+            JOIN revisions r ON r.difficulty_id=d.id AND r.package_publication_id=p.id
+            WHERE s.id=@set AND p.id=@publication AND s.visibility='published'
+                AND r.is_current AND r.publication='published' AND ({Deliverable})
+                AND EXISTS (SELECT 1 FROM players WHERE id=@owner AND active)
+            LIMIT 1
+            """);
+        command.Parameters.AddWithValue("set",id);
+        command.Parameters.AddWithValue("publication",publicationId);
+        command.Parameters.AddWithValue("owner",owner);
+        return await command.ExecuteScalarAsync(ct) as string;
+    }
+
+    private static async Task<IResult> ThumbnailAsync(Guid id,Guid publicationId,HttpContext http,
+        CurrentPlayer player,NpgsqlDataSource db,IBlobStore store,DownloadSlots slots)
+    {
+        if(id==Guid.Empty||publicationId==Guid.Empty||http.Request.Headers.ContainsKey("Range"))
+            return Results.BadRequest();
+        var owner=player.Value?.Id??throw new InvalidOperationException("Missing authorized player.");
+        if(!slots.TryEnter(owner))return Results.StatusCode(429);
+        try
+        {
+            using var budget=CancellationTokenSource.CreateLinkedTokenSource(http.RequestAborted);
+            budget.CancelAfter(TimeSpan.FromSeconds(10));
+            var ct=budget.Token;
+            var hash=await ThumbnailHashAsync(db,id,publicationId,owner,ct);
+            if(hash is null)return Results.NotFound();
+            await using var stream=await store.OpenVerifiedAsync(new(WorkerMedia.ThumbnailBytes,hash),ct);
+            var pixels=new byte[WorkerMedia.ThumbnailBytes];
+            await stream.ReadExactlyAsync(pixels,ct);
+            if(await ThumbnailHashAsync(db,id,publicationId,owner,ct)!=hash)return Results.NotFound();
+            http.Response.Headers["X-Content-Type-Options"]="nosniff";
+            http.Response.Headers["X-Content-SHA256"]=hash;
+            // Deliberately not a browser-decodable media format. A fixed
+            // raster never invokes a client-side untrusted image decoder.
+            return Results.Bytes(pixels,"application/octet-stream");
+        }
+        catch(Exception e) when(e is IOException or UnauthorizedAccessException or OperationCanceledException)
+        {
+            return Results.StatusCode(e is OperationCanceledException?408:503);
+        }
+        finally {slots.Exit(owner);}
     }
 
     private static async Task<Descriptor?> FindAsync(NpgsqlDataSource db, Guid id, CancellationToken ct)

@@ -124,7 +124,7 @@ internal static class ReadApi
     {
         if(id==Guid.Empty)return Results.BadRequest();
         await using var command=db.CreateCommand($"""
-            SELECT {MapColumns},s.tags,p.id,p.archive_bytes
+            SELECT {MapColumns},s.tags,p.id,p.archive_bytes,p.thumbnail_sha256
             {MapJoins} {DeliveryJoin}
             WHERE {PublicMap} AND s.id=@set AND ({MapDelivery.Deliverable})
             ORDER BY r.stars,r.id LIMIT 255
@@ -136,6 +136,7 @@ internal static class ReadApi
         var tags=rows.GetFieldValue<string[]>(14);
         var publicationId=rows.GetGuid(15);
         var archiveBytes=rows.GetInt64(16);
+        var thumbnailSha256=rows.IsDBNull(17)?null:rows.GetString(17);
         var difficulties=new List<MapEntry>{first};
         while(await rows.ReadAsync(ct))
         {
@@ -144,7 +145,7 @@ internal static class ReadApi
             difficulties.Add(ReadMap(rows));
         }
         return Results.Ok(new {setId=id,publicationId,first.Title,first.Artist,first.Mapper,
-            first.OwnerId,first.OwnerName,tags,archiveBytes,difficulties=difficulties.Select(d=>new {
+            first.OwnerId,first.OwnerName,tags,archiveBytes,thumbnailSha256,difficulties=difficulties.Select(d=>new {
             d.RevisionId,d.DifficultyId,d.Difficulty,d.Stars,d.DifficultyVersion,
             d.KeyPresses,d.AudioDurationMs,d.Ranked})});
     }
