@@ -22,7 +22,8 @@ internal static class PublicationApi
 
     private static object View(PublicationQueue.Job job) => new
     {
-        job.Id, job.RequestId, job.ArchiveSha256, job.ArchiveBytes, job.State, job.Runs, job.PublicationId, job.UploadRuns
+        job.Id, job.RequestId, job.ArchiveSha256, job.ArchiveBytes, job.State, job.Runs, job.PublicationId, job.UploadRuns,
+        job.HasPrecondition, job.ExpectedSetId, job.ExpectedBasePublicationId, job.FailureCode
     };
 
     private static string Location(Guid request) => "/api/v1/map-publications/" + request.ToString("D");
@@ -38,17 +39,35 @@ internal static class PublicationApi
         return job is null ? Results.NotFound() : Results.Ok(View(job));
     }
 
+    private static bool ReadTarget(HttpRequest request, out PublicationQueue.Target? target)
+    {
+        target = null;
+        if (!request.Query.TryGetValue("base", out var bases) || bases.Count != 1) return false;
+        if (bases[0] == "none")
+        {
+            if (request.Query.Count != 1) return false;
+            target = new(null, null);
+            return true;
+        }
+        if (request.Query.Count != 2 || !request.Query.TryGetValue("set", out var sets) || sets.Count != 1 ||
+            !Guid.TryParseExact(bases[0], "D", out var basis) || basis == Guid.Empty ||
+            !Guid.TryParseExact(sets[0], "D", out var set) || set == Guid.Empty) return false;
+        target = new(set, basis);
+        return true;
+    }
+
     private static async Task<IResult> UploadAsync(Guid requestId, HttpContext http, CurrentPlayer player,
         NpgsqlDataSource db, IBlobStore store)
     {
-        if (requestId == Guid.Empty) return Results.BadRequest();
+        if (requestId == Guid.Empty || !ReadTarget(http.Request, out var target) || target is null)
+            return Results.BadRequest();
         var error = BinaryIngress.ReadReference(http, BlobReference.MaxBytes, out var expected);
         if (error != 0 || expected is null) return Results.StatusCode(error == 0 ? 503 : error);
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(http.RequestAborted);
         budget.CancelAfter(TimeSpan.FromMinutes(3));
         var token = budget.Token;
         PublicationQueue.Admission admission;
-        try { admission = await PublicationQueue.ReserveUploadAsync(db, Owner(player), requestId, expected, token); }
+        try { admission = await PublicationQueue.ReserveUploadAsync(db, Owner(player), requestId, expected, target, token); }
         catch (PublicationQueue.RequestConflict) { return Results.Conflict(); }
         catch (PublicationQueue.CapacityExceeded) { return Results.StatusCode(429); }
         catch (UnauthorizedAccessException) { return Results.Forbid(); }

@@ -445,7 +445,13 @@ network I/O on the UI thread. Portable publication outbox storage now exists wit
 origin/owner, version-1 JSON request/base identity, exact digest/size checks,
 atomic staging and retirement, an exclusive per-owner disk lock and a persistent
 pause marker. The editor uses this store; local state survives logout and restart.
-The base identity is persisted but server enforcement remains W7.3 work.
+Schema 12 requires explicit create (base=none) or update (server set and
+expected base publication UUID). The job freezes that identity before upload;
+commit serializes on owner/authoring set identity, checks current pointers,
+rejects wrong-owner/stale base with base_conflict, and atomically commits the
+success receipt with publication pointers. Exact UUID retries return their
+original receipt. Legacy HTTP reservations cannot make blind updates.
+Competition identity separation remains W7.3 work.
 
 ## 7. Foundation status and active roadmap
 

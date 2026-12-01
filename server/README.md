@@ -31,7 +31,7 @@ dotnet run --project server
 Default URL: http://127.0.0.1:5080. Do not expose externally. The migration
 is explicit, transactionally applied under an advisory lock, and records
 a checksum. Re-running it is safe; an incompatible migration history
-fails. The schema is now version 11. Numbered embedded migrations are append-only;
+fails. The schema is now version 12. Numbered embedded migrations are append-only;
 a valid older prefix is upgraded atomically. Gaps, unknown versions and
 checksum mismatches are rejected. Readiness checks the complete history,
 not just its largest version. Production will require distinct migration
@@ -101,6 +101,14 @@ historical packages are excluded. Both reads require an active player and
 are no-store. The native SET panel displays the current set/publication
 identity from the exact owner lookup; persistent publication outbox and
 optimistic publication updates remain W7.2/W7.3 work.
+
+Publication preconditions are frozen in the job and checked under the set
+row lock at commit. A stale base or wrong owner is rejected with
+`failureCode: base_conflict`; an exact retry gets the original receipt.
+Successful job receipt and new map pointers commit atomically. Historical
+archive bytes cannot be used for an implicit rollback. Schema 12 requires
+the updated native client; pre-upgrade HTTP jobs cannot make new blind
+updates. Finish/reconcile old uploads before updating both processes.
 
 ## Operator worker commands
 
@@ -284,7 +292,8 @@ export LOCUS_OBJECT_ROOT=/private/objects
 dotnet run --project server
 ```
 
-PUT /api/v1/map-publications/{requestId} accepts only an exact
+PUT /api/v1/map-publications/{requestId}?base=none (create) or
+`?base=PUBLICATION_UUID&set=SET_UUID` (update) accepts only an exact
 Content-Length (1..320 MiB), application/octet-stream, and the
 X-Content-SHA256 lowercase hex header. No content encoding or chunked
 transfer. The bearer token identifies the active server account; no

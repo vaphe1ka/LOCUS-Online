@@ -85,7 +85,7 @@ def request(path="/api/v1/me", bearer=None, expected=200, method="GET", data=Non
         if expected == 401:
             assert response.headers.get("WWW-Authenticate", "").startswith("Bearer")
         if expected in (201, 202):
-            assert response.headers["Location"] == path.removesuffix("/replay")
+            assert response.headers["Location"] == urllib.parse.urlsplit(path).path.removesuffix("/replay")
         return json.load(response) if expected in (200, 201, 202) else None
 
 def publication_tests(env, valid):
@@ -101,7 +101,7 @@ def publication_tests(env, valid):
         headers = {"Content-Type": "application/octet-stream",
                    "X-Content-SHA256": digest or hashlib.sha256(data).hexdigest()}
         headers.update(extra or {})
-        return request(path, bearer, expected, "PUT", data, headers)
+        return request(path + "?base=none", bearer, expected, "PUT", data, headers)
     def run_job():
         p = subprocess.run(["dotnet", str(dll), "publication-queue", "run-one", str(stage), str(inputs)],
                            env=env, capture_output=True, text=True, timeout=500)
@@ -136,7 +136,7 @@ def publication_tests(env, valid):
     # must be denied without disturbing the first reservation.
     stream = http.client.HTTPConnection("127.0.0.1", 5080, timeout=20)
     try:
-        stream.putrequest("PUT", path)
+        stream.putrequest("PUT", path + "?base=none")
         stream.putheader("Authorization", "Bearer " + token(player_id=beta))
         stream.putheader("Content-Type", "application/octet-stream")
         stream.putheader("Content-Length", str(len(good)))
@@ -474,7 +474,7 @@ def attempt_tests(valid, publication):
             time.sleep(.05)
         else:
             raise AssertionError("Second account replay reservation was not visible")
-        request(map_path, beta_token, 429, "PUT", b"map",
+        request(map_path + "?base=none", beta_token, 429, "PUT", b"map",
                 {"Content-Type": "application/octet-stream",
                  "X-Content-SHA256": hashlib.sha256(b"map").hexdigest()})
         request(map_path, beta_token, 404)
@@ -695,6 +695,55 @@ def verification_tests(env, valid, path, random_path, revision):
     assert request(history + "?after=" + all_scores[0]["attemptId"], beta_token) == {"items": [], "next": None}
     print("Transactional replay verification and private score history passed.")
 
+def publication_updates(env, valid):
+    work = Path(sys.argv[3]).resolve()
+    good = (work / "prepared.locuspack").read_bytes()
+    changed = (work / "publication-v2.locuspack").read_bytes()
+    bearer = token("beta")
+    library = "/api/v1/me/sets"
+    alpha_entry = request(library, valid)["items"][0]
+    def path():
+        return "/api/v1/map-publications/" + str(uuid.uuid4())
+    def put(route, data, target=None, expected=202):
+        query = "?base=none" if target is None else "?base=" + target["publicationId"] + "&set=" + target["setId"]
+        return request(route+query, bearer, expected, "PUT", data, {
+            "Content-Type": "application/octet-stream", "X-Content-SHA256": hashlib.sha256(data).hexdigest()})
+    def run():
+        result = subprocess.run(["dotnet", str(dll), "publication-queue", "run-one",
+                                 str(work/"stage"), str(work/"queue-input")],
+                                env=env, capture_output=True, text=True, timeout=500)
+        assert result.returncode == 0, (result.stdout, result.stderr)
+        return json.loads(result.stdout)
+    wrong = path()
+    put(wrong, good, alpha_entry)
+    assert run()["failureCode"] == "base_conflict"
+    assert request(wrong, bearer)["state"] == "rejected"
+    assert request(library, bearer)["items"] == []
+    first = path()
+    queued = put(first, good)
+    assert queued["hasPrecondition"] and queued["expectedSetId"] is None
+    assert run()["state"] == "succeeded"
+    original = request(first, bearer)
+    entry = request(library, bearer)["items"][0]
+    assert entry["setId"] != alpha_entry["setId"]
+    assert entry["publicationId"] == original["publicationId"]
+    fresh, stale = path(), path()
+    put(fresh, changed, entry)
+    put(stale, good, entry)
+    # UUID binds the base as well as digest; it cannot be rewritten.
+    put(fresh, changed, expected=409)
+    done = run()
+    assert done["state"] == "succeeded" and done["publicationId"] != entry["publicationId"]
+    assert run()["failureCode"] == "base_conflict"
+    assert request(stale, bearer)["state"] == "rejected"
+    updated = request(library, bearer)["items"][0]
+    assert updated["publicationId"] == done["publicationId"] and updated["setId"] == entry["setId"]
+    assert put(first, good, expected=200) == original
+    assert put(fresh, changed, entry, 200) == request(fresh, bearer)
+    assert request(library, bearer)["items"] == [updated]
+    assert request(library, valid)["items"] == [alpha_entry]
+    print("Owner-checked publication preconditions and exact request receipts passed.")
+
 @contextmanager
 def running(env):
     with (root / "api.log").open("w+") as log:
@@ -765,6 +814,7 @@ try:
         publication = publication_tests(env, valid)
         path, random_path, revision = attempt_tests(valid, publication)
         verification_tests(env, valid, path, random_path, revision)
+        publication_updates(env, valid)
         sql(f"DELETE FROM player_identities WHERE issuer='{issuer}' AND subject='alpha'")
         request(bearer=valid, expected=403)
         request("/api/v1/maps")

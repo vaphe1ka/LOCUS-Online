@@ -18,15 +18,22 @@ internal static class PublicationQueue
     internal sealed class RequestConflict : Exception { }
     internal sealed class CapacityExceeded : Exception { }
     internal sealed record Admission(Job Job, bool Created);
+    // Null Target is reserved for the trusted operator path. A non-null
+    // Target with null IDs explicitly means create, not blind update.
+    internal sealed record Target(Guid? SetId, Guid? BasePublicationId);
 
     internal sealed record Job(Guid Id, Guid OwnerId, Guid RequestId,
-        string ArchiveSha256, long ArchiveBytes, string State, int Runs, Guid? PublicationId, int UploadRuns);
+        string ArchiveSha256, long ArchiveBytes, string State, int Runs, Guid? PublicationId, int UploadRuns,
+        bool HasPrecondition, Guid? ExpectedSetId, Guid? ExpectedBasePublicationId, string? FailureCode);
 
-    private const string Columns = "id,owner_id,request_id,archive_sha256,archive_bytes,state,runs,publication_id,upload_runs";
+    private const string Columns = "id,owner_id,request_id,archive_sha256,archive_bytes,state,runs,publication_id,upload_runs," +
+        "has_precondition,expected_set_id,expected_base_publication_id,failure_code";
 
     private static Job Read(NpgsqlDataReader row) => new(row.GetGuid(0), row.GetGuid(1),
         row.GetGuid(2), row.GetString(3), row.GetInt64(4), row.GetString(5), row.GetInt32(6),
-        row.IsDBNull(7) ? null : row.GetGuid(7), row.GetInt32(8));
+        row.IsDBNull(7) ? null : row.GetGuid(7), row.GetInt32(8), row.GetBoolean(9),
+        row.IsDBNull(10) ? null : row.GetGuid(10), row.IsDBNull(11) ? null : row.GetGuid(11),
+        row.IsDBNull(12) ? null : row.GetString(12));
 
     private static NpgsqlCommand Command(NpgsqlConnection connection, NpgsqlTransaction? tx,
         string sql, params (string Name, object Value)[] values)
@@ -46,16 +53,19 @@ internal static class PublicationQueue
     // Only a trusted owner and content reference enter this boundary.
     internal static async Task<Job> EnqueueAsync(NpgsqlDataSource db, Guid owner, Guid request,
         BlobReference blob, CancellationToken ct) =>
-        (await AdmitAsync(db, owner, request, blob, false, ct)).Job;
+        (await AdmitAsync(db, owner, request, blob, false, null, ct)).Job;
 
     internal static Task<Admission> ReserveUploadAsync(NpgsqlDataSource db, Guid owner, Guid request,
-        BlobReference expected, CancellationToken ct) => AdmitAsync(db, owner, request, expected, true, ct);
+        BlobReference expected, Target target, CancellationToken ct) => AdmitAsync(db, owner, request, expected, true, target, ct);
 
     private static async Task<Admission> AdmitAsync(NpgsqlDataSource db, Guid owner, Guid request,
-        BlobReference blob, bool uploading, CancellationToken ct)
+        BlobReference blob, bool uploading, Target? target, CancellationToken ct)
     {
         if (owner == Guid.Empty || request == Guid.Empty ||
-            blob != BlobReference.FromDigest(new(blob.Bytes, blob.Sha256)))
+            blob != BlobReference.FromDigest(new(blob.Bytes, blob.Sha256)) ||
+            uploading != (target is not null) ||
+            (target is not null && (target.SetId.HasValue != target.BasePublicationId.HasValue ||
+                target.SetId == Guid.Empty || target.BasePublicationId == Guid.Empty)))
             throw new ArgumentException("Invalid publication request.");
         await using var connection = await db.OpenConnectionAsync(ct);
         await using var tx = await connection.BeginTransactionAsync(ct);
@@ -69,7 +79,9 @@ internal static class PublicationQueue
             existing = await OneAsync(previous, ct);
         if (existing is not null)
         {
-            if (existing.ArchiveSha256 != blob.Sha256 || existing.ArchiveBytes != blob.Bytes)
+            if (existing.ArchiveSha256 != blob.Sha256 || existing.ArchiveBytes != blob.Bytes ||
+                existing.HasPrecondition != (target is not null) ||
+                existing.ExpectedSetId != target?.SetId || existing.ExpectedBasePublicationId != target?.BasePublicationId)
                 throw new RequestConflict();
             if (existing.State != "retryable" || !uploading)
             {
@@ -123,12 +135,18 @@ internal static class PublicationQueue
         }
         Job job;
         await using (var insert = Command(connection, tx, """
-            INSERT INTO publication_jobs(id,owner_id,request_id,archive_sha256,archive_bytes,state,http_ingress,upload_runs)
-            VALUES (@id,@owner,@request,@hash,@bytes,@state,@http,@uploadRuns) RETURNING
+            INSERT INTO publication_jobs(id,owner_id,request_id,archive_sha256,archive_bytes,state,http_ingress,upload_runs,
+                has_precondition,expected_set_id,expected_base_publication_id)
+            VALUES (@id,@owner,@request,@hash,@bytes,@state,@http,@uploadRuns,@checked,@set,@base) RETURNING
             """ + " " + Columns, ("id", Guid.NewGuid()), ("owner", owner), ("request", request),
             ("hash", blob.Sha256), ("bytes", blob.Bytes),
-            ("state", uploading ? "uploading" : "queued"), ("http", uploading), ("uploadRuns", uploading ? 1 : 0)))
+            ("state", uploading ? "uploading" : "queued"), ("http", uploading), ("uploadRuns", uploading ? 1 : 0),
+            ("checked", target is not null)))
+        {
+            insert.Parameters.Add("set", NpgsqlTypes.NpgsqlDbType.Uuid).Value = (object?)target?.SetId ?? DBNull.Value;
+            insert.Parameters.Add("base", NpgsqlTypes.NpgsqlDbType.Uuid).Value = (object?)target?.BasePublicationId ?? DBNull.Value;
             job = await OneAsync(insert, ct) ?? throw new InvalidOperationException("Missing admitted job.");
+        }
         await tx.CommitAsync(ct);
         return new(job, true);
     }
@@ -172,14 +190,14 @@ internal static class PublicationQueue
         return job;
     }
 
-    private static async Task<Job> FinishAsync(NpgsqlConnection connection, Guid id,
-        Guid? publication, CancellationToken ct)
+    private static async Task<Job> RejectAsync(NpgsqlConnection connection, Guid id,
+        string? failureCode, CancellationToken ct)
     {
         await using var command = Command(connection, null, """
-            UPDATE publication_jobs SET state=@state,publication_id=@publication,finished_at=now()
+            UPDATE publication_jobs SET state='rejected',failure_code=@failure,finished_at=now()
             WHERE id=@id AND state='running' RETURNING
-            """ + " " + Columns, ("id", id), ("state", publication.HasValue ? "succeeded" : "rejected"));
-        command.Parameters.Add("publication", NpgsqlTypes.NpgsqlDbType.Uuid).Value = (object?)publication ?? DBNull.Value;
+            """ + " " + Columns, ("id", id));
+        command.Parameters.Add("failure", NpgsqlTypes.NpgsqlDbType.Text).Value = (object?)failureCode ?? DBNull.Value;
         return await OneAsync(command, ct) ?? throw new InvalidOperationException("Missing running job.");
     }
 
@@ -197,22 +215,32 @@ internal static class PublicationQueue
         {
             active.Parameters.AddWithValue("owner", job.OwnerId);
             if (await active.ExecuteScalarAsync(ct) is not Guid)
-                return await FinishAsync(scheduler, job.Id, null, ct);
+                return await RejectAsync(scheduler, job.Id, null, ct);
         }
+        // A pre-upgrade HTTP reservation never gains blind-update rights.
+        if (job.UploadRuns > 0 && !job.HasPrecondition)
+            return await RejectAsync(scheduler, job.Id, "base_conflict", ct);
         var archive = Path.Combine(workspace.Input, "input.locuspack");
         await workspace.CopyVerifiedAsync(new(job.ArchiveBytes, job.ArchiveSha256), archive, ct);
 
         var package = await PackageStorage.StoreAsync(archive, workspace.Stage, ct);
         Guid? publication = null;
+        string? failure = null;
         if (package is not null)
         {
-            try { publication = (await MapPublication.PublishAsync(db, job.OwnerId, package, ct)).PublicationId; }
+            try { publication = (await MapPublication.PublishAsync(db, job.OwnerId, package, ct, job)).PublicationId; }
+            catch (MapPublication.BaseConflict) { failure = "base_conflict"; }
             catch (UnauthorizedAccessException) { /* account disabled while preparing */ }
         }
-        // The isolated calls returned, including confirmed container cleanup.
+        // Success and its exact request receipt committed in the same DB
+        // transaction. The scheduler still owns its exclusive workspace
+        // through cleanup; a crash with leftovers fails closed on next open.
         workspace.CleanStage();
         File.Delete(archive);
-        return await FinishAsync(scheduler, job.Id, publication, ct);
+        if (!publication.HasValue) return await RejectAsync(scheduler, job.Id, failure, ct);
+        var completed = await FindAsync(db, job.OwnerId, job.RequestId, ct);
+        return completed is { State: "succeeded" } && completed.PublicationId == publication
+            ? completed : throw new InvalidOperationException("Missing committed publication receipt.");
     }
 
     private static async Task<Job> RecoverAsync(Guid id, string stagePath, string inputPath, CancellationToken ct)

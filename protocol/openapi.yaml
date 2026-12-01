@@ -133,8 +133,17 @@ paths:
       operationId: uploadMapPublication
       security:
         - PlayerBearer: []
-      description: Opt-in private endpoint. Raw archive only; no parsing in HTTP. Identical digest and length return existing status, except retryable jobs can obtain another bounded upload reservation (up to three). Terminal failed jobs require a new request UUID.
+      description: Opt-in private endpoint. Raw archive only; no parsing in HTTP. Exact request UUID binds digest, length and the explicit create/update precondition. Retryable jobs can obtain another bounded upload reservation (up to three). A stale or wrong-owner base is rejected at commit with failureCode base_conflict.
       parameters:
+        - name: base
+          in: query
+          required: true
+          description: Literal none for a new set, otherwise the expected current publication UUID
+          schema: {type: string}
+        - name: set
+          in: query
+          description: Required server set UUID for an update; forbidden for create
+          schema: {type: string, format: uuid}
         - name: X-Content-SHA256
           in: header
           required: true
@@ -166,7 +175,7 @@ paths:
         '401': {description: Missing or invalid access token}
         '403': {description: Player authorization denied}
         '408': {description: Upload deadline exceeded}
-        '409': {description: Request UUID already bound to different bytes}
+        '409': {description: Request UUID already bound to different bytes or base identity}
         '411': {description: Exact Content-Length required}
         '413': {description: Archive exceeds 320 MiB}
         '415': {description: Unsupported content type or content encoding}
@@ -663,7 +672,7 @@ components:
         replayBytes: {type: [integer, 'null'], minimum: 1, maximum: 18000036}
     PublicationJob:
       type: object
-      required: [id, requestId, archiveSha256, archiveBytes, state, runs, publicationId, uploadRuns]
+      required: [id, requestId, archiveSha256, archiveBytes, state, runs, publicationId, uploadRuns, hasPrecondition, expectedSetId, expectedBasePublicationId, failureCode]
       properties:
         id: {type: string, format: uuid}
         requestId: {type: string, format: uuid}
@@ -673,6 +682,10 @@ components:
         runs: {type: integer, minimum: 0, maximum: 3}
         publicationId: {type: [string, 'null'], format: uuid}
         uploadRuns: {type: integer, minimum: 1, maximum: 3}
+        hasPrecondition: {type: boolean}
+        expectedSetId: {type: [string, 'null'], format: uuid}
+        expectedBasePublicationId: {type: [string, 'null'], format: uuid}
+        failureCode: {enum: [base_conflict, null]}
     Map:
       type: object
       required: [revisionId, difficultyId, setId, title, artist, difficulty, stars, difficultyVersion, keyPresses, audioDurationMs, ranked]

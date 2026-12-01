@@ -7,11 +7,12 @@ namespace Locus.Server;
 // an upload. No transaction or DB connection is held during worker jobs.
 internal static class MapPublication
 {
+    internal sealed class BaseConflict : Exception { }
     internal sealed record PublishedDifficulty(Guid DifficultyId, Guid RevisionId, string AuthoringId);
     internal sealed record Receipt(Guid PublicationId, Guid SetId, IReadOnlyList<PublishedDifficulty> Difficulties);
 
     internal static async Task<Receipt> PublishAsync(NpgsqlDataSource db, Guid ownerId,
-        PackageStorage.StoredPackage package, CancellationToken ct)
+        PackageStorage.StoredPackage package, CancellationToken ct, PublicationQueue.Job? job = null)
     {
         var inspection = package.Preparation.Inspection;
         var audio = package.Preparation.Audio.Audio ?? throw new InvalidOperationException("Missing decoded audio.");
@@ -54,6 +55,32 @@ internal static class MapPublication
             """, ("id", Guid.NewGuid()), ("owner", ownerId), ("authoring", inspection.SetId),
             ("title", inspection.Title), ("artist", inspection.Artist));
 
+        if (job is { UploadRuns: > 0 })
+        {
+            if (!job.HasPrecondition) throw new BaseConflict();
+            if (job.ExpectedSetId is Guid expectedSet && job.ExpectedBasePublicationId is Guid basis)
+            {
+                if (setId != expectedSet) throw new BaseConflict();
+                await using var current = Command("""
+                    SELECT EXISTS (
+                        SELECT 1 FROM difficulties d JOIN revisions r ON r.difficulty_id=d.id
+                        WHERE d.set_id=@set AND r.is_current AND r.package_publication_id=@base
+                    ) AND NOT EXISTS (
+                        SELECT 1 FROM difficulties d JOIN revisions r ON r.difficulty_id=d.id
+                        WHERE d.set_id=@set AND r.is_current AND r.package_publication_id IS DISTINCT FROM @base
+                    )
+                    """, ("set", setId), ("base", basis));
+                if (await current.ExecuteScalarAsync(ct) is not true) throw new BaseConflict();
+            }
+            else
+            {
+                // A create must never implicitly replace or restore a set.
+                await using var exists = Command("SELECT EXISTS(SELECT 1 FROM map_publications WHERE set_id=@set)",
+                    ("set", setId));
+                if (await exists.ExecuteScalarAsync(ct) is true) throw new BaseConflict();
+            }
+        }
+
         Guid publicationId;
         await using (var previous = Command("""
             SELECT id FROM map_publications
@@ -62,6 +89,11 @@ internal static class MapPublication
         {
             publicationId = await previous.ExecuteScalarAsync(ct) is Guid existing ? existing : Guid.Empty;
         }
+
+        // A new HTTP request for historical bytes is not an implicit
+        // rollback. Exact request retries are answered by the durable job.
+        if (job is { HasPrecondition: true } && publicationId != Guid.Empty &&
+            publicationId != job.ExpectedBasePublicationId) throw new BaseConflict();
 
         if (publicationId == Guid.Empty)
         {
@@ -112,8 +144,8 @@ internal static class MapPublication
             }
         }
 
-        // Retries return the original immutable identities, even when a
-        // newer package has since become current. They cannot roll it back.
+        // The trusted operator may retrieve historical immutable identities.
+        // Authenticated retries return their original job receipt instead.
         var result = new List<PublishedDifficulty>();
         await using (var command = Command("""
             SELECT d.id,r.id,d.authoring_id FROM revisions r JOIN difficulties d ON d.id=r.difficulty_id
@@ -124,6 +156,20 @@ internal static class MapPublication
                 result.Add(new(rows.GetGuid(0), rows.GetGuid(1), rows.GetString(2)));
         if (result.Count != inspection.Difficulties.Count)
             throw new InvalidOperationException("Incomplete publication.");
+        if (job is not null)
+        {
+            // Bind success to the exact running request in the same commit
+            // as its new pointers. A crash cannot leave a committed update
+            // with a stale expected base awaiting a second application.
+            await using var finish = Command("""
+                UPDATE publication_jobs SET state='succeeded',publication_id=@publication,finished_at=now()
+                WHERE id=@job AND owner_id=@owner AND state='running'
+                    AND archive_sha256=@hash AND archive_bytes=@bytes
+                """, ("publication", publicationId), ("job", job.Id), ("owner", ownerId),
+                ("hash", package.Archive.Sha256), ("bytes", package.Archive.Bytes));
+            if (await finish.ExecuteNonQueryAsync(ct) != 1)
+                throw new InvalidOperationException("Publication claim lost.");
+        }
         await tx.CommitAsync(ct);
         return new(publicationId, setId, result.AsReadOnly());
     }
