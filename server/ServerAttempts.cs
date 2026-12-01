@@ -74,7 +74,7 @@ internal static class ServerAttempts
         return await FindAsync(connection, null, owner, request, false, ct);
     }
 
-    internal static async Task<Reservation> IssueAsync(NpgsqlDataSource db, Guid owner, Guid request,
+    internal static async Task<Reservation?> IssueAsync(NpgsqlDataSource db, Guid owner, Guid request,
         Guid revision, int rate, uint flags, CancellationToken ct, bool abandon = false)
     {
         if (owner == Guid.Empty || request == Guid.Empty || revision == Guid.Empty ||
@@ -99,17 +99,58 @@ internal static class ServerAttempts
             ("owner", owner), ("request", request)))
             if (await legacy.ExecuteScalarAsync(ct) is true) throw new Conflict();
 
+        // A tombstone is scoped to the owner, not to the existence or
+        // visibility of its opaque revision UUID. Never expose a hidden map.
+        bool tombstone = false;
+        await using (var frozen = Command(connection, tx, """
+            SELECT revision_id,rate_percent,mod_flags FROM attempt_tombstones
+            WHERE player_id=@owner AND request_id=@request
+            """, ("owner", owner), ("request", request)))
+        await using (var row = await frozen.ExecuteReaderAsync(ct))
+            if (await row.ReadAsync(ct))
+            {
+                if (!abandon || row.GetGuid(0)!=revision || row.GetInt32(1)!=rate ||
+                    row.GetInt32(2)!=(int)flags) throw new Conflict();
+                tombstone=true;
+            }
+        if (tombstone)
+        {
+            await tx.CommitAsync(ct);
+            return null;
+        }
+        // Recent reservations bound abuse, even for terminal tombstones.
+        await using (var recent = Command(connection, tx, """
+            SELECT count(*),count(*) FILTER (WHERE player_id=@owner) FROM (
+                SELECT player_id FROM attempts WHERE issued_at>now()-interval '24 hours'
+                UNION ALL
+                SELECT player_id FROM attempt_tombstones WHERE created_at>now()-interval '24 hours'
+            ) recent
+            """, ("owner", owner)))
+        await using (var row = await recent.ExecuteReaderAsync(ct))
+            if (!await row.ReadAsync(ct) || row.GetInt64(0)>=MaxDailyIssued ||
+                row.GetInt64(1)>=MaxOwnerDailyIssued) throw new Capacity();
+        if (abandon)
+        {
+            await using var insert = Command(connection, tx, """
+                INSERT INTO attempt_tombstones(player_id,request_id,revision_id,rate_percent,mod_flags)
+                VALUES (@owner,@request,@revision,@rate,@flags)
+                """, ("owner",owner),("request",request),("revision",revision),
+                ("rate",rate),("flags",(int)flags));
+            await insert.ExecuteNonQueryAsync(ct);
+            await tx.CommitAsync(ct);
+            return null;
+        }
+
         long visibilityVersion;
         await using (var map = Command(connection, tx, """
             SELECT s.visibility_version FROM revisions r
             JOIN map_publications p ON p.id=r.package_publication_id
             JOIN difficulties d ON d.id=r.difficulty_id AND d.set_id=p.set_id
-            JOIN song_sets s ON s.id=d.set_id
-            WHERE r.id=@revision AND (@abandon OR
-                (r.is_current AND r.publication='published' AND s.visibility='published'))
+            JOIN song_sets s ON s.id=d.set_id AND s.visibility='published'
+            WHERE r.id=@revision AND r.is_current AND r.publication='published'
                 AND r.difficulty_version=@version
             FOR SHARE OF r,s
-            """, ("revision", revision), ("version", WorkerContract.DifficultyVersion), ("abandon", abandon)))
+            """, ("revision", revision), ("version", WorkerContract.DifficultyVersion)))
         {
             if (await map.ExecuteScalarAsync(ct) is not long epoch) throw new Missing();
             visibilityVersion=epoch;
@@ -128,16 +169,13 @@ internal static class ServerAttempts
             )
             SELECT count(*), count(*) FILTER (WHERE player_id=@owner),
                 count(*) FILTER (WHERE player_id=@owner AND
-                    ((state IN ('issued','retryable') AND expires_at>now() AND visible) OR state IN ('uploading','queued','running'))),
-                (SELECT count(*) FROM attempts WHERE issued_at>now()-interval '24 hours'),
-                (SELECT count(*) FROM attempts WHERE issued_at>now()-interval '24 hours' AND player_id=@owner)
+                    ((state IN ('issued','retryable') AND expires_at>now() AND visible) OR state IN ('uploading','queued','running')))
             FROM retained
             """, ("owner", owner)))
         await using (var row = await quota.ExecuteReaderAsync(ct))
         {
-            if (!await row.ReadAsync(ct) || (!abandon && (row.GetInt64(0) >= MaxRetained ||
-                row.GetInt64(1) >= MaxOwnerRetained || row.GetInt64(2) >= MaxOwnerActive)) ||
-                row.GetInt64(3) >= MaxDailyIssued || row.GetInt64(4) >= MaxOwnerDailyIssued)
+            if (!await row.ReadAsync(ct) || row.GetInt64(0)>=MaxRetained ||
+                row.GetInt64(1)>=MaxOwnerRetained || row.GetInt64(2)>=MaxOwnerActive)
                 throw new Capacity();
         }
 
@@ -146,12 +184,11 @@ internal static class ServerAttempts
             INSERT INTO attempts(id,player_id,revision_id,idempotency_key,rate_percent,mod_flags,mod_seed,
                 judgement_version,difficulty_version,performance_version,state,issued_at,expires_at,received_at,visibility_version)
             VALUES (@id,@owner,@revision,@request,@rate,@flags,@seed,@judgement,@difficulty,@performance,
-                @state,now(),now()+interval '72 hours',NULL,@visibility)
+                'issued',now(),now()+interval '72 hours',NULL,@visibility)
             """, ("id", Guid.NewGuid()), ("owner", owner), ("revision", revision), ("request", request),
             ("rate", rate), ("flags", (int)flags), ("seed", (long)seed),
             ("judgement", WorkerContract.JudgementVersion), ("difficulty", WorkerContract.DifficultyVersion),
-            ("performance", WorkerContract.PerformanceVersion),("visibility",visibilityVersion),
-            ("state", abandon ? "abandoned" : "issued")))
+            ("performance", WorkerContract.PerformanceVersion),("visibility",visibilityVersion)))
             await insert.ExecuteNonQueryAsync(ct);
         var attempt = await FindAsync(connection, tx, owner, request, false, ct)
             ?? throw new InvalidOperationException("Missing issued attempt.");

@@ -27,7 +27,8 @@ internal static class Database
         Load(14, "014_publication_archive_reuse.sql"),
         Load(15, "015_set_visibility.sql"),
         Load(16, "016_difficulty_removal.sql"),
-        Load(17, "017_attempt_abandonment.sql")
+        Load(17, "017_attempt_abandonment.sql"),
+        Load(18, "018_attempt_tombstones.sql")
     ];
     internal static int SchemaVersion => Migrations[^1].Version;
 

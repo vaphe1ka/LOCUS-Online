@@ -81,6 +81,7 @@ internal static class AttemptApi
         try
         {
             var issued = await ServerAttempts.IssueAsync(db, Owner(player), requestId, revision, rate, flags, token, abandon);
+            if (issued is null) return Results.NoContent();
             return issued.Created && !abandon ? Results.Created(Location(requestId), issued.Attempt) : Results.Ok(issued.Attempt);
         }
         catch (ServerAttempts.Missing) { return Results.NotFound(); }

@@ -297,7 +297,7 @@ paths:
       operationId: abandonAttempt
       security:
         - PlayerBearer: []
-      description: Idempotently abandons an unused owner-scoped attempt with its exact issuance settings. If the issuance PUT has not arrived, atomically creates a terminal tombstone. A reserved replay cannot be cancelled.
+      description: Idempotently abandons an unused owner-scoped attempt with its exact issuance settings. If the issuance PUT has not arrived, atomically creates an opaque terminal tombstone without looking up the revision. Later issuance conflicts. A reserved replay cannot be cancelled.
       requestBody:
         required: true
         content:
@@ -319,7 +319,7 @@ paths:
         '400': {description: Invalid identity, JSON or settings}
         '401': {description: Missing or invalid access token}
         '403': {description: Player authorization denied}
-        '404': {description: Unknown or unsupported revision for a new tombstone}
+        '204': {description: Request UUID frozen before issuance; no revision or receipt disclosed}
         '409': {description: Replay already reserved, attempt consumed or conflicting settings}
         '408': {description: Request deadline exceeded}
         '411': {description: Exact Content-Length required}

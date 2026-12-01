@@ -515,14 +515,22 @@ def attempt_tests(valid, publication):
             body=json.dumps(dict(revisionId=revision,ratePercent=100,modFlags=0)).encode()
         return request(target+"/abandon",bearer,expected,"PUT",body,{"Content-Type":"application/json"})
     abandon(unused,None,401)
-    assert abandon(unused,beta_token)["state"]=="abandoned"
+    abandon(unused,beta_token,204)
+    request(unused,beta_token,404)
     assert request(unused,valid)["state"]=="issued"
     abandon(unused,valid,400,b'{"state":"abandoned"}')
     abandon(unused,valid,409,json.dumps(dict(revisionId=revision,ratePercent=125,modFlags=0)).encode())
     early=route()
-    tombstone=abandon(early)
-    assert tombstone["state"]=="abandoned" and issue(early,expected=200)==tombstone
-    assert abandon(early)==tombstone
+    abandon(early,expected=204)
+    abandon(early,expected=204)
+    issue(early,expected=409)
+    request(early,valid,404)
+    # Opaque preemptive cancellation reveals nothing about a hidden or
+    # nonexistent revision; a mismatched retry cannot reuse the UUID.
+    opaque=route()
+    absent=json.dumps(dict(revisionId=str(uuid.uuid4()),ratePercent=100,modFlags=0)).encode()
+    abandon(opaque,expected=204,body=absent)
+    abandon(opaque,expected=409)
     abandon(path,valid,409) # an accepted replay may never be cancelled
     abandoned=abandon(unused)
     assert abandoned["state"]=="abandoned" and abandoned["replaySha256"] is None
