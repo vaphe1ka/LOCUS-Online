@@ -851,6 +851,60 @@ def publication_updates(env, valid):
     assert put(first,good,expected=200)==original
     assert put(revert,good,multi_entry,200)==request(revert,bearer)
     print("Owner-checked preconditions, immutable replay, competition and full snapshot lifecycle passed.")
+    # W7.4: withdraw the whole set, including all historical direct-ID delivery.
+    target=request(library,bearer)["items"][0]
+    revision=current[0]["revisionId"]
+    command("ranking","revision",revision,"rank")
+    scored_path,scored_attempt=issue(revision)
+    verify(scored_path,scored_attempt)
+    assert request("/api/v1/rankings/players")["items"]!=before_ranking
+    queued_path,queued_attempt=issue(revision)
+    replay=(work/"valid.replay").read_bytes()
+    headers={"Content-Type":"application/octet-stream","X-Content-SHA256":hashlib.sha256(replay).hexdigest()}
+    request(queued_path+"/replay",bearer,202,"PUT",replay,headers)
+    unused,_=issue(revision)
+    stale_update=path()
+    put(stale_update,changed,target)
+    route=library+"/"+target["setId"]+"/visibility"
+    def visibility(state,epoch,bearer=bearer,expected=200,publication=target["publicationId"]):
+        body=json.dumps(dict(publicationId=publication,visibilityVersion=epoch,visibility=state)).encode()
+        return request(route,bearer,expected,"PUT",body,{"Content-Type":"application/json"})
+    visibility("withdrawn",0,valid,404)
+    visibility("withdrawn",0,None,401)
+    visibility("withdrawn",0,expected=409,publication=str(uuid.uuid4()))
+    visibility("held",0,expected=400)
+    hidden=visibility("withdrawn",0)
+    assert hidden["visibilityVersion"]==1 and visibility("withdrawn",0)==hidden
+    assert request(library,bearer)["items"][0]["visibility"]=="withdrawn"
+    assert request(library+"/"+target["setId"],bearer)["difficulties"][0]["revisionId"]==revision
+    assert not any(d["setId"]==target["setId"] for d in request(catalog,bearer)["items"])
+    assert request("/api/v1/rankings/players")["items"]==before_ranking
+    for rid in (revision,old_revision,metadata_revision):
+        request(f"/api/v1/revisions/{rid}/package",valid,404)
+        request(f"/api/v1/revisions/{rid}/package/archive",valid,404)
+        request(f"/api/v1/revisions/{rid}/leaderboard",expected=404)
+    request("/api/v1/attempts/"+str(uuid.uuid4()),valid,404,"PUT",
+        json.dumps(dict(revisionId=revision,ratePercent=100,modFlags=0)).encode(),{"Content-Type":"application/json"})
+    request(unused+"/replay",bearer,409,"PUT",replay,headers)
+    visibility("published",0,expected=409)
+    # A hold cannot be released by the owner (moderator workflow is W10).
+    sql(f"UPDATE song_sets SET visibility='held' WHERE id='{target['setId']}'")
+    visibility("published",1,expected=409)
+    sql(f"UPDATE song_sets SET visibility='withdrawn' WHERE id='{target['setId']}'")
+    restored=visibility("published",1)
+    assert restored["visibilityVersion"]==2
+    assert request(library,bearer)["items"][0]["visibility"]=="published"
+    assert not request(library+"/"+target["setId"],bearer)["difficulties"][0]["ranked"]
+    assert request(f"/api/v1/revisions/{revision}/package",valid)["revisionId"]==revision
+    request(unused+"/replay",bearer,409,"PUT",replay,headers)
+    assert run()["failureCode"]=="base_conflict"
+    assert request(stale_update,bearer)["state"]=="rejected"
+    assert command("replay-queue","run-one",work/"stage",work/"queue-input")=={
+        "attemptId":queued_attempt["id"],"state":"rejected"}
+    assert request(scored_path+"/score",bearer)["rankApproved"]
+    assert request("/api/v1/rankings/players")["items"]==before_ranking
+    assert scalar(f"SELECT count(*) FROM set_visibility_audit WHERE set_id='{target['setId']}'")=="2"
+    print("Set withdrawal, hold protection, restore and stale attempt/publication invalidation passed.")
 
 @contextmanager
 def running(env):

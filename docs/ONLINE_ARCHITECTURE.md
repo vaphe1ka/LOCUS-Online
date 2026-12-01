@@ -463,6 +463,15 @@ global PP in the same transaction.
 Schema 14 allows explicit current-base updates with historical archive bytes
 as new publications, preserving immutable historical revisions. Only an
 unchanged current package or an exact request retry reuses its receipt.
+Schema 15 owner set withdrawal/restore is a versioned, base-checked
+transaction under the same advisory lock as publication and ranking.
+Every previously public package revision becomes withdrawn, with current
+membership recorded; restore reopens only those rows, unranked. Existing
+attempts and admitted publication updates freeze the set visibility epoch
+and cannot commit after withdrawal/restoration. Audit records actor, base,
+state transition and reason. Held sets cannot be restored by owners.
+The native SET panel confirms online withdrawal/restoration separately
+from local trash operations. Individual difficulty withdrawal remains open.
 
 ## 7. Foundation status and active roadmap
 

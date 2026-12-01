@@ -31,7 +31,7 @@ dotnet run --project server
 Default URL: http://127.0.0.1:5080. Do not expose externally. The migration
 is explicit, transactionally applied under an advisory lock, and records
 a checksum. Re-running it is safe; an incompatible migration history
-fails. The schema is now version 14. Numbered embedded migrations are append-only;
+fails. The schema is now version 15. Numbered embedded migrations are append-only;
 a valid older prefix is upgraded atomically. Gaps, unknown versions and
 checksum mismatches are rejected. Readiness checks the complete history,
 not just its largest version. Production will require distinct migration
@@ -121,6 +121,16 @@ Changed/removed difficulties immediately cease contributing to global PP,
 while historical package/score links remain immutable. Ranking a package
 member changes the whole competition's rank status. Global PP rebuilds
 atomically when a ranked active competition is replaced or removed.
+
+Schema 15 adds owner set withdrawal/restoration through
+`PUT /api/v1/me/sets/{id}/visibility`, using the expected current publication
+and visibility version. Withdrawal atomically hides every previously public
+revision of the set, preserves historical data and current membership, clears
+ranked status and refreshes global PP. Restore reopens only those revisions
+withdrawn by the set operation, unranked. Old attempts and admitted publication
+updates cannot survive a visibility generation change. A held set is never
+restorable by its owner. Owner mutations are audited; the moderator workflow
+and individual difficulty withdrawal remain separate tasks.
 
 ## Operator worker commands
 

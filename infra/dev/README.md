@@ -171,7 +171,7 @@ bash infra/dev/stand.sh status
 curl --fail https://127.0.0.1:5445/api/v1/maps
 ```
 
-Expect schemaVersion 14 and a catalog containing LOCUS Test Pulse. Do not
+Expect schemaVersion 15 and a catalog containing LOCUS Test Pulse. Do not
 use `curl -k`. On Windows, the same HTTPS readiness URL must be trusted
 and reachable before launching the game.
 
@@ -265,3 +265,11 @@ broader Windows/WSL and hardware acceptance remains to be tested.
 Supported rank moderation commands refresh the snapshot atomically. After any out-of-band eligibility edits, run `bash infra/dev/stand.sh refresh-ranking`. This rebuilds the global ranking snapshot, not score approval. No public ranking writes; private auto-approval is off by default.
 
 For a trusted local ranked test, use `bash infra/dev/stand.sh ranking revision REVISION_UUID rank` and restart the scheduler with `LOCUS_DEV_AUTO_RANK=1 bash infra/dev/stand.sh scheduler`. Existing verified results can be explicitly approved with `bash infra/dev/stand.sh ranking score ATTEMPT_UUID approve`. To revoke use `revoke`, to remove a map from ranked use `unrank`. Changes refresh global PP atomically. Auto-approval is off by default and must never be used as public anti-cheat.
+
+For W7.4, use SET / WITHDRAW ONLINE (confirm) as A. Verify B cannot
+find or download any version, issue attempts or submit a new replay for
+the withdrawn set; a previously downloaded copy remains playable offline.
+Then use RESTORE ONLINE as A. The same published package is available,
+but is unranked; previously approved scores remain historical. Check the
+owner list while withdrawn and repeat with a queued upload or replay.
+Individual difficulty removal is a full saved snapshot update for now.

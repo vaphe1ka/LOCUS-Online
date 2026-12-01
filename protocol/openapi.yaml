@@ -59,7 +59,7 @@ paths:
       operationId: listOwnSets
       security:
         - PlayerBearer: []
-      description: Current package-backed published sets owned by the active player, ordered by immutable authoring ID. Synthetic rows and historical packages excluded. Unknown or foreign cursor yields an empty page.
+      description: Current package-backed sets (including withdrawn/held) owned by the active player, ordered by immutable authoring ID. Synthetic rows and historical packages excluded. Unknown or foreign cursor yields an empty page.
       parameters:
         - $ref: '#/components/parameters/Limit'
         - name: after
@@ -123,6 +123,44 @@ paths:
         '401': {description: Missing or invalid access token}
         '403': {description: Player authorization denied}
         '404': {description: Unknown, foreign, or no current package-backed set}
+  /api/v1/me/sets/{id}/visibility:
+    put:
+      operationId: changeOwnSetVisibility
+      security:
+        - PlayerBearer: []
+      description: Opt-in owner mutation; atomically withdraws all published revisions or restores previously withdrawn revisions unranked. Exact immediate retry is safe. Held sets cannot be restored by owners.
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [publicationId, visibilityVersion, visibility]
+              properties:
+                publicationId: {type: string, format: uuid}
+                visibilityVersion: {type: integer, format: int64, minimum: 0}
+                visibility: {type: string, enum: [published, withdrawn]}
+      responses:
+        '200':
+          description: Committed visibility and version; no-store
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [setId, publicationId, visibility, visibilityVersion]
+                properties:
+                  setId: {type: string, format: uuid}
+                  publicationId: {type: string, format: uuid}
+                  visibility: {type: string, enum: [published, withdrawn]}
+                  visibilityVersion: {type: integer, format: int64, minimum: 0}
+        '400': {description: Invalid body}
+        '401': {description: Missing or invalid access token}
+        '403': {description: Player authorization denied}
+        '404': {description: Unknown or foreign set}
+        '409': {description: Stale publication, version or held set}
   /api/v1/map-publications/{requestId}:
     parameters:
       - name: requestId
@@ -577,13 +615,15 @@ components:
   schemas:
     OwnSet:
       type: object
-      required: [setId, authoringId, publicationId, title, artist]
+      required: [setId, authoringId, publicationId, title, artist, visibility, visibilityVersion]
       properties:
         setId: {type: string, format: uuid}
         authoringId: {type: string}
         publicationId: {type: string, format: uuid}
         title: {type: string}
         artist: {type: string}
+        visibility: {type: string, enum: [published, withdrawn, held]}
+        visibilityVersion: {type: integer, format: int64, minimum: 0}
     RevisionPackage:
       type: object
       required: [revisionId, difficultyId, setId, publicationId, authoringDifficultyId, gameplaySha256, manifestSha256, chartSha256, audioSha256, archiveSha256, archiveBytes, audioDurationMs, difficultyVersion]
