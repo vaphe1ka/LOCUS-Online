@@ -299,6 +299,9 @@ def delivery_tests(valid):
     assert request(catalog+"?q="+urllib.parse.quote("%_"),valid)["items"]==[]
     assert {x["revisionId"] for x in request(catalog+"?setId="+detail_id,valid)["items"]}=={x["revisionId"] for x in detail["difficulties"]}
     assert request(catalog+"?q="+urllib.parse.quote(detail["title"]),valid)["items"]
+    assert detail["mapper"]=="Mapper" and detail["tags"]==["tech","stream"]
+    assert request(catalog+"?q=mapper",valid)["items"]
+    assert request(catalog+"?q=stream",valid)["items"]
     sql(f"UPDATE revisions SET is_current=false,ranked=false,publication='withdrawn' WHERE id='{new}'")
     try:
         assert new not in [item["revisionId"] for item in request(catalog, valid)["items"]]
@@ -958,6 +961,80 @@ def publication_updates(env, valid):
     assert scalar(f"SELECT count(*) FROM set_visibility_audit WHERE set_id='{target['setId']}'")=="2"
     print("Set withdrawal, hold protection, restore and stale attempt/publication invalidation passed.")
 
+def large_catalog_tests(valid):
+    # Synthetic inventory only: no 10k media archives or worker jobs.
+    # Run after lifecycle tests so these isolated rows cannot affect ranking.
+    catalog="/api/v1/maps/downloadable"
+    current=request(catalog,valid)["items"][0]["difficultyVersion"]
+    prefix="ci-catalog-"
+    sql(f"""
+        INSERT INTO song_sets(id,owner_id,authoring_id,title,artist,mapper,tags,visibility)
+        SELECT md5('catalog-set'||n)::uuid,'{alpha}','{prefix}'||n,
+            CASE WHEN n=1 THEN 'Café catalog fixture' ELSE 'Catalog fixture '||n END,
+            'Catalog artist',CASE WHEN n%50=0 THEN 'Маппер' ELSE 'Other mapper' END,
+            CASE WHEN n%50=0 THEN ARRAY['ФИЛЬТР-10K','test'] ELSE ARRAY['other'] END,
+            CASE WHEN n%200=0 THEN 'held' ELSE 'published' END
+        FROM generate_series(1,10000) n;
+        INSERT INTO difficulties(id,set_id,authoring_id)
+        SELECT md5('catalog-diff'||n)::uuid,md5('catalog-set'||n)::uuid,md5('catalog-chart'||n)
+        FROM generate_series(1,10000) n;
+        INSERT INTO map_publications(id,set_id,archive_sha256,archive_bytes,title,artist,mapper,tags,
+            audio_sample_frames,audio_sample_rate,audio_channels,difficulty_version)
+        SELECT md5('catalog-package'||n)::uuid,s.id,repeat('a',64),100,s.title,s.artist,s.mapper,s.tags,
+            144000,48000,1,{current}
+        FROM generate_series(1,10000) n JOIN song_sets s ON s.id=md5('catalog-set'||n)::uuid;
+        INSERT INTO revisions(id,difficulty_id,title,gameplay_sha256,manifest_sha256,chart_sha256,audio_sha256,
+            package_key,audio_duration_ms,difficulty_version,stars,key_presses,publication,ranked,is_current,
+            published_at,package_publication_id,competition_id)
+        SELECT md5('catalog-revision'||n)::uuid,md5('catalog-diff'||n)::uuid,'Difficulty',
+            repeat('b',64),repeat('c',64),repeat('d',64),repeat('e',64),'sha256/'||repeat('a',64),
+            3000,{current},(n/50)%10+1,100,'published',n%100=0,true,now(),
+            md5('catalog-package'||n)::uuid,md5('catalog-revision'||n)::uuid
+        FROM generate_series(1,10000) n;
+        ANALYZE song_sets; ANALYZE difficulties; ANALYZE revisions; ANALYZE map_publications;
+    """)
+    try:
+        # 200 matching tags, 50 hidden, deterministic ties by UUID.
+        query={"q":"фильтр-10k","sort":"stars-desc","limit":17}
+        found=[]
+        started=time.monotonic()
+        while True:
+            page=request(catalog+"?"+urllib.parse.urlencode(query),valid)
+            assert len(page["items"])<=17
+            found.extend(page["items"])
+            if page["next"] is None: break
+            assert page["next"]==found[-1]["revisionId"] and len(found)<=150
+            query["after"]=page["next"]
+        assert len(found)==150 and len({x["revisionId"] for x in found})==150
+        keys=[(x["stars"],x["revisionId"]) for x in found]
+        assert keys==sorted(keys,reverse=True)
+        assert all(x["mapper"]=="Маппер" for x in found)
+        elapsed=time.monotonic()-started
+        print(f"10k catalog fixture: {len(found)} rows over 9 pages in {elapsed:.3f}s (HTTP total)")
+        filtered=request(catalog+"?"+urllib.parse.urlencode(
+            {"q":"маппер","status":"ranked","minStars":2,"maxStars":8,"sort":"stars-asc","limit":100}),valid)["items"]
+        expected=[x for x in found if x["ranked"] and 2<=x["stars"]<=8]
+        assert filtered==sorted(expected,key=lambda x:(x["stars"],x["revisionId"]))
+        nfc=request(catalog+"?"+urllib.parse.urlencode({"q":"CAFÉ catalog fixture"}),valid)["items"]
+        assert len(nfc)==1 and nfc[0]["title"].startswith("Café")
+        hidden=scalar("SELECT md5('catalog-set'||200)::uuid")
+        request("/api/v1/maps/sets/"+hidden,valid,404)
+        hidden_revision=scalar("SELECT md5('catalog-revision'||200)::uuid")
+        request("/api/v1/revisions/"+hidden_revision+"/package",valid,404)
+        assert request(catalog+"?"+urllib.parse.urlencode({"q":"фильтр-10k","after":hidden_revision}),valid)["items"]==[]
+        plan=scalar("""EXPLAIN (ANALYZE,BUFFERS,FORMAT JSON)
+            SELECT id FROM song_sets WHERE visibility='published' AND search_text LIKE '%фильтр-10k%'""")
+        print("Catalog selective search plan: "+json.dumps(json.loads(plan),ensure_ascii=False))
+        assert "song_sets_search_trgm" in plan
+    finally:
+        sql(f"""
+            DELETE FROM revisions WHERE difficulty_id IN
+                (SELECT d.id FROM difficulties d JOIN song_sets s ON s.id=d.set_id WHERE s.authoring_id LIKE '{prefix}%');
+            DELETE FROM map_publications WHERE set_id IN (SELECT id FROM song_sets WHERE authoring_id LIKE '{prefix}%');
+            DELETE FROM difficulties WHERE set_id IN (SELECT id FROM song_sets WHERE authoring_id LIKE '{prefix}%');
+            DELETE FROM song_sets WHERE authoring_id LIKE '{prefix}%';
+        """)
+
 @contextmanager
 def running(env):
     with (root / "api.log").open("w+") as log:
@@ -1029,6 +1106,7 @@ try:
         path, random_path, revision = attempt_tests(valid, publication)
         verification_tests(env, valid, path, random_path, revision)
         publication_updates(env, valid)
+        large_catalog_tests(token())
         sql(f"DELETE FROM player_identities WHERE issuer='{issuer}' AND subject='alpha'")
         request(bearer=valid, expected=403)
         request("/api/v1/maps")

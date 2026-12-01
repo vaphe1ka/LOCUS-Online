@@ -142,13 +142,13 @@ internal static class ServerAttempts
         }
 
         long visibilityVersion;
-        await using (var map = Command(connection, tx, """
+        await using (var map = Command(connection, tx, $"""
             SELECT s.visibility_version FROM revisions r
             JOIN map_publications p ON p.id=r.package_publication_id
             JOIN difficulties d ON d.id=r.difficulty_id AND d.set_id=p.set_id
             JOIN song_sets s ON s.id=d.set_id AND s.visibility='published'
             WHERE r.id=@revision AND r.is_current AND r.publication='published'
-                AND r.difficulty_version=@version
+                AND r.difficulty_version=@version AND ({MapDelivery.Deliverable})
             FOR SHARE OF r,s
             """, ("revision", revision), ("version", WorkerContract.DifficultyVersion)))
         {

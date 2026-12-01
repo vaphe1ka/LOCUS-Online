@@ -181,6 +181,8 @@ internal static class ReadApi
                 JOIN revisions r ON r.id=a.revision_id
                 JOIN revisions active ON active.difficulty_id=r.difficulty_id AND active.is_current
                     AND active.competition_id=r.competition_id AND active.publication='published' AND active.ranked
+                JOIN difficulties d ON d.id=active.difficulty_id
+                JOIN song_sets visible ON visible.id=d.set_id AND visible.visibility='published'
                 WHERE v.rank_approved AND v.performance_version=@performanceVersion AND v.difficulty_version=@difficultyVersion
                     AND r.publication='published' AND r.ranked
                 ORDER BY r.competition_id, v.pp DESC, v.accuracy_percent DESC, a.id
@@ -229,7 +231,11 @@ internal static class ReadApi
         await using var connection = await db.OpenConnectionAsync(ct);
         await using var tx = await connection.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, ct);
         await using var visible = new NpgsqlCommand(
-            "SELECT competition_id FROM revisions WHERE id=@id AND publication='published' AND ranked",
+            """
+            SELECT r.competition_id FROM revisions r JOIN difficulties d ON d.id=r.difficulty_id
+            JOIN song_sets s ON s.id=d.set_id
+            WHERE r.id=@id AND r.publication='published' AND r.ranked AND s.visibility='published'
+            """,
             connection, tx);
         visible.Parameters.AddWithValue("id", id);
         if (await visible.ExecuteScalarAsync(ct) is not Guid competition) return Results.NotFound();

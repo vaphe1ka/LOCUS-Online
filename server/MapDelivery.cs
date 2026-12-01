@@ -56,7 +56,8 @@ internal static class MapDelivery
                    p.archive_bytes,r.audio_duration_ms,r.difficulty_version
             FROM revisions r JOIN difficulties d ON d.id=r.difficulty_id
             JOIN map_publications p ON p.id=r.package_publication_id AND p.set_id=d.set_id
-            WHERE r.id=@id AND r.publication='published'
+            JOIN song_sets s ON s.id=d.set_id
+            WHERE r.id=@id AND r.publication='published' AND s.visibility='published'
               AND ({Deliverable})
             """);
         command.Parameters.AddWithValue("id", id);
