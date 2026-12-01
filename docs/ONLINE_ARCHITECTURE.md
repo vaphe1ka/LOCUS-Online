@@ -1,9 +1,6 @@
 # LOCUS — Online architecture and preparation
 
-**Status: private backend prototype; public service remains planned.** The desktop game remains
-local-first. There is a local read API for published maps, player identities and revision leaderboards, but no public account registration, publicly deployed submission/upload endpoints, publicly deployed global PP, web frontend or deployed infrastructure. This
-document defines preparation and acceptance gates; implementation details
-remain subject to design review. It is not an API specification.
+**Status: private online product slice; public service remains planned.** The desktop game remains local-first. The private stand implements native sign-in, publication, catalog/download, verified play, score history, profiles, ranked revision leaderboards and global Ranking V1. Public registration, public deployment and production acceptance are not implemented. This document describes architecture and current boundaries; [ROADMAP.md](ROADMAP.md) is the single active plan, and [OpenAPI](../protocol/openapi.yaml) defines HTTP contracts.
 
 ## 1. Shared core and trust boundaries
 
@@ -56,7 +53,7 @@ Repository boundaries (a web frontend is not implemented):
 - `infra/`: reproducible local and deployed configuration; no secrets.
 - `workers/`: isolated validation/calculation entry points.
 
-The production private worker uses [internal protocol 1](../workers/README.md) builds `locus_worker` in core-only CI, inspects a staged package and derives a score from an exact expected gameplay digest and replay. It requires independently decoded audio duration and expected attempt settings from the server orchestrator. The [private backend](../server/README.md) now provides explicit SQL migration, a versioned HTTP API and operator-only C# process adapter. The optional JWT bearer resource-server boundary authenticates pre-provisioned players; a private Keycloak realm and operator provisioning command are implemented; isolated media preparation, durable private object storage and operator-only transactional publication are implemented. Private authenticated map/replay ingestion and server-issued attempts are implemented; scheduled verification and atomic score persistence implemented; production deployment and ranking approval workflow are pending.
+The production private worker uses [internal protocol 1](../workers/README.md) builds `locus_worker` in core-only CI, inspects a staged package and derives a score from an exact expected gameplay digest and replay. It requires independently decoded audio duration and expected attempt settings from the server orchestrator. The [private backend](../server/README.md) now provides explicit SQL migration, a versioned HTTP API and operator-only C# process adapter. The optional JWT bearer resource-server boundary authenticates pre-provisioned players; a private Keycloak realm and operator provisioning command are implemented; isolated media preparation, durable private object storage and operator-only transactional publication are implemented. Private authenticated map/replay ingestion and server-issued attempts are implemented; scheduled verification and atomic score persistence implemented; private operator ranking approval is implemented; production deployment and public moderation are pending.
 
 Do not create empty directories or abstract repositories for hypothetical
 consumers. Extract actual boundaries as the first vertical slice requires.
@@ -422,95 +419,48 @@ before transmission, rewinds the same handle, and sends 64 KiB chunks
 through the existing authenticated TLS request path. Replay buffer limits
 are unchanged. The editor uses this transport for publication; the server has durable admission, but the client has no persistent publication outbox. The portable publication receipt parser now validates exact request UUID, archive digest/size, job identity, state, run count and publication identity. The account worker exposes one owner-scoped publication operation and explicit status refresh/retry; it reconciles with GET before any PUT and preserves the last known receipt on failure. The native editor SET panel now exposes PUBLISH for a saved managed set, rejects dirty workspaces, captures the set identity and exports on a separate background task using the same locked disk-only export path as local package export. It hashes the private staging archive, binds it to the initiating login, submits through the account worker and polls pending status every three seconds. RETRY preserves the UUID and known receipt. Terminal state or logout releases the staging file after network operations drain. One publication per active login; no persistent restart recovery, orphan staging GC, or live upload progress yet. HTTP ingress remains opt-in on the private loopback stand.
 
-## 7. Implementation and acceptance gates
+## 7. Foundation status and active roadmap
 
-| Gate | Status and remaining acceptance |
+W0–W6 are historical foundation milestones. They describe implemented private
+components and incomplete acceptance, not an additional active task list.
+
+| Foundation | Status |
 | --- | --- |
-| W0–W2: portable rules, package validation, local identity/replay/PP | Implemented; preserve independent core and portable CI. Calibrate difficulty/PP on real patterns. |
-| W3: private identity, API, database, isolated workers | Implemented for private stand; production identity, isolation acceptance and operations remain. |
-| W4: private vertical slice | Implemented; first Windows/WSL server-verified play succeeded. Complete remaining manual scenarios. |
-| W5: native catalog and publication | Implemented; test editor publication, second account, retries and fault recovery. Production storage lifecycle/quotas remain. |
-| W6: competitive/public readiness | Private rank moderation, profiles, leaderboards and global ranking implemented. Public moderation/audit, anomaly review, legal/privacy workflow, backups, monitoring and load/abuse tests remain. |
+| W0–W2: portable rules, package validation, local identity/replay/PP | Implemented; human calibration pending |
+| W3: private identity, API, database, isolated workers | Implemented for private stand |
+| W4: private vertical slice | Implemented; one Windows/WSL end-to-end play confirmed |
+| W5: native catalog and publication | Implemented; broader manual acceptance pending |
+| W6: private rankings, profiles and operator rank moderation | Implemented at private scale; public readiness not achieved |
 
-See [roadmap](ROADMAP.md), [private stand acceptance](../infra/dev/README.md)
-and [Windows acceptance](WINDOWS_ACCEPTANCE.md). The following boundaries
-describe the implemented private stack and production gaps.
+The single active product checklist is [ROADMAP.md](ROADMAP.md), W7 onward.
+It absorbs all remaining acceptance, lifecycle, moderation, ranking, storage,
+security and production tasks. Use [private stand acceptance](../infra/dev/README.md)
+and [Windows acceptance](WINDOWS_ACCEPTANCE.md) as test procedures, not competing
+plans. Historical implementation ordering is available in Git history.
 
-### W3–W4 execution order
+## 8. Target policy and current implementation boundary
 
-Security precedes throughput, which precedes resource footprint. Prefer
-maintained standard authentication and proven isolation over bespoke
-cryptography or premature optimization; benchmark the actual service.
+The following are design decisions for W7–W12, not claims about current behavior:
 
-1. W3.1: append-only migrations and external identity storage (implemented).
-2. W3.2: resource-server JWT validation, active-player policy and denial-path
-   integration tests, private Keycloak realm and operator provisioning implemented;
-   browser/native client login implemented; production provider deployment and immediate
-   session revocation still pending.
-3. W3.3: operator-only Linux container isolation implemented: per-job
-   read-only rootfs, no network, non-root user, dropped capabilities,
-   no-new-privileges, bounded CPU/memory/PIDs/output/time and dedicated
-   bounded tmpfs inspection stage. No Docker access from the HTTP API.
-   Strict typed response validation is implemented (exact members, versions,
-   content/score budgets, request binding and judgement consistency).
-   Separate isolated FFmpeg media decoding implemented: single-file mount,
-   exact decoded audio samples, static image dimensions, digest-bound typed
-   response. The preparation command binds archive/stage digests, media and validation
-   of all charts against decoded sample duration; desktop decoder parity
-   remains pending. Durable private storage is implemented in W4.1.
-   Independent queue scheduling is implemented;
-   production image provenance and host/reaper acceptance remain pending.
-4. W4.1: private Linux IBlobStore implemented, with streaming digest-checked
-   writes, atomic no-replace commits, durable directory sync and verified
-   reads. The worker store command prepares and persists the archive and
-   assets before issuing a typed receipt. Production S3-compatible backend,
-   storage quotas, reconciliation and garbage collection remain pending.
-5. W4.2: transactional publication implemented: active server
-   owner, immutable package inventory, atomic current revision changes,
-   exact archive/version idempotency, unranked by default. Authenticated
-   queued ingestion: durable admission and independent run-one
-   scheduler implemented (one persistent running slot, FIFO, owner/request
-   idempotency and bounded pending jobs/bytes). Opt-in authenticated HTTP upload and
-   owner-scoped status implemented: pre-body durable quota reservation,
-   streaming digest validation, terminal retained-job budgets and no Docker
-   access from HTTP. Private queue supervision is implemented; lifecycle/GC and production capacity
-   controls remain pending.
-6. W4.3: server-issued attempts and idempotent replay admission implemented:
-   owner/request binding, immutable revision and version selection, server
-   Random seed, bounded uploads through shared ingress, durable queued state.
-   Independent replay verification restores validated immutable assets,
-   shares the publication scheduler lock and persistent running gate,
-   invokes C++ and atomically commits typed scores and attempt state.
-   Owner-scoped score API and bounded best-first verified history implemented;
-   history includes unranked scores and immutable publication metadata,
-   never mixes local scores or grants ranking approval. Native ONLINE / SCORES history UI implemented; public profile and global ranking views are implemented; broader physical Windows acceptance remains pending.
-7. W4.4: private immutable revision descriptor and authenticated archive
-   delivery and native verified streaming transport implemented.
-   Strict descriptor parsing and the separate immutable archive/receipt
-   store with verified materialization are implemented. Typed authenticated
-   map fetching on the native account worker is implemented, including
-   cancellation, origin-scoped cache and owner-bound state snapshots.
-   Downloadable catalog API, strict client page parser and account-worker
-   pagination and native graphical catalog are implemented. Prepared-revision lease and shared activation adapter are implemented. Strict client attempt issue/receipt protocol and authenticated JSON PUT are implemented. Account-worker launch orchestration and one-shot resource handoff are implemented. Native NM gameplay entry and lease cleanup are implemented. Replay integration and server-verified native gameplay are implemented;
-   broader manual acceptance remains pending.
+- Separate stable server set/difficulty identity, immutable publication/package
+  identity and competition revision identity. Metadata-only changes preserve
+  comparable results; gameplay changes create an unranked competition revision.
+- Separate visibility, moderation hold, map competition status, score verification,
+  score visibility and global PP eligibility. Visible Unranked/Loved maps have
+  leaderboards but do not grant global PP. Only active eligible Ranked revisions
+  contribute; historical scores remain available subject to visibility/retention.
+- Owner withdrawal is reversible only when policy permits; it cannot bypass a
+  moderation/legal hold. No immediate physical deletion of referenced objects.
+- Offline runs never implicitly enter global ranking. Versioned eligibility and
+  human calibration must precede public competition.
+- Keep the existing modular server and native-first client; public hosting,
+  account lifecycle, legal/privacy workflow and capacity acceptance are W11–W12.
+  A future web frontend consumes the same API. Real-time channels are deferred
+  until presence/chat/multiplayer requires them.
 
-Native catalog and online projections are implemented. Public competition
-and hosting still require W6 acceptance.
-
-## 8. Production decisions still open
-
-- Calibration of the implemented Performance V2 / Ranking V1 and production recalculation policy.
-- Exact online eligibility for rates, transforms, calibration and visual mods.
-- Whether offline runs can ever be submitted for global ranking.
-- How publication updates affect ranked status and existing best scores.
-- Production identity deployment, hosting region/operator, budget, retention, privacy
-  and copyright/reporting procedures.
-- Web framework/API version details and deployment layout after a small
-  working prototype.
-
-The native game is the primary online client. A future web frontend would share its API, not replace gameplay. Browser gameplay,
-multiplayer, friends, chat and live spectator are separate future projects.
-
+Implementation must update the applicable schema, protocol, and documentation
+when each policy becomes effective. Until then the behavior described in the
+current private contracts and section 9 applies.
 
 ## 9. Native private playtest and ranking views
 
