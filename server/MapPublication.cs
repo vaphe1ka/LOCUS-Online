@@ -148,8 +148,21 @@ internal static class MapPublication
                         rows.GetString(3), rows.GetInt32(4), rows.GetInt64(5), rows.GetBoolean(6)));
             var removedRanked = prior.Values.Where(c => c.Ranked).Select(c => c.Id).ToHashSet();
 
-            // A package is a complete set snapshot. Removed difficulties
-            // lose their current pointer too; old revisions remain intact.
+            // A package is a complete set snapshot. Omitted current members
+            // are explicitly withdrawn, including their historical revisions.
+            // Other members retain their old immutable replay inputs.
+            var members = inspection.Difficulties.Select(chart => chart.DifficultyId).ToArray();
+            await Execute("""
+                INSERT INTO difficulty_removal_audit(difficulty_id,publication_id,actor_id,reason)
+                SELECT d.id,@package,@owner,'snapshot_removal'
+                FROM difficulties d JOIN revisions r ON r.difficulty_id=d.id
+                WHERE d.set_id=@set AND r.is_current AND NOT (d.authoring_id=ANY(@members))
+                """, ("package", publicationId), ("owner", ownerId), ("set", setId), ("members", members));
+            await Execute("""
+                UPDATE revisions r SET publication='withdrawn',ranked=false,is_current=false
+                FROM difficulties d WHERE r.difficulty_id=d.id AND d.set_id=@set
+                    AND r.publication='published' AND NOT (d.authoring_id=ANY(@members))
+                """, ("set", setId), ("members", members));
             await Execute("""
                 UPDATE revisions r SET is_current=false FROM difficulties d
                 WHERE r.difficulty_id=d.id AND d.set_id=@set AND r.is_current

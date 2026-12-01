@@ -844,6 +844,10 @@ def publication_updates(env, valid):
     assert not current[0]["ranked"]
     ids={d["revisionId"] for d in request(catalog,bearer)["items"]}
     assert current[0]["revisionId"] in ids and added["revisionId"] not in ids
+    for rid in (added["revisionId"],kept["revisionId"]):
+        request(f"/api/v1/revisions/{rid}/package",valid,404)
+        request(f"/api/v1/revisions/{rid}/package/archive",valid,404)
+    assert scalar(f"SELECT count(*) FROM difficulty_removal_audit WHERE difficulty_id='{added['difficultyId']}'")== "1"
     request("/api/v1/attempts/"+str(uuid.uuid4()),bearer,404,"PUT",
             json.dumps(dict(revisionId=added["revisionId"],ratePercent=100,modFlags=0)).encode(),
             {"Content-Type":"application/json"})
