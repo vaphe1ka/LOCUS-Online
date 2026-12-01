@@ -72,7 +72,12 @@ internal static class ReplayVerification
             "SELECT id FROM players WHERE id=@id AND active" + suffix, ("id", job.Owner)))
             if (await player.ExecuteScalarAsync(ct) is not Guid) return false;
         await using var map = Command(connection, tx,
-            "SELECT id FROM revisions WHERE id=@id AND publication='published'" + suffix, ("id", job.Revision));
+            """
+            SELECT r.id FROM revisions r JOIN difficulties d ON d.id=r.difficulty_id
+            JOIN song_sets s ON s.id=d.set_id JOIN attempts a ON a.id=@attempt AND a.revision_id=r.id
+            WHERE r.id=@id AND r.publication='published' AND s.visibility='published'
+                AND a.visibility_version=s.visibility_version
+            """ + (tx is null?"":" FOR SHARE OF r,s"), ("id", job.Revision),("attempt",job.Id));
         return await map.ExecuteScalarAsync(ct) is Guid;
     }
 
@@ -112,7 +117,8 @@ internal static class ReplayVerification
     {
         await using var tx = await connection.BeginTransactionAsync(ct);
         var autoApprove = RankPolicy.PrivateAutoApproval();
-        if (autoApprove && score is not null) await GlobalRanking.LockAsync(connection,tx,ct);
+        // Even unapproved scores must serialize their final visibility check.
+        await GlobalRanking.LockAsync(connection,tx,ct);
         if (!await EligibleAsync(connection, tx, job, ct)) score = null;
         var approved = score is not null && autoApprove &&
             await RankPolicy.EligibleAsync(connection,tx,job.Owner,job.Revision,ct);

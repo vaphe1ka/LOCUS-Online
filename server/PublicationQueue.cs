@@ -24,16 +24,16 @@ internal static class PublicationQueue
 
     internal sealed record Job(Guid Id, Guid OwnerId, Guid RequestId,
         string ArchiveSha256, long ArchiveBytes, string State, int Runs, Guid? PublicationId, int UploadRuns,
-        bool HasPrecondition, Guid? ExpectedSetId, Guid? ExpectedBasePublicationId, string? FailureCode);
+        bool HasPrecondition, Guid? ExpectedSetId, Guid? ExpectedBasePublicationId, string? FailureCode, long? ExpectedVisibilityVersion);
 
     private const string Columns = "id,owner_id,request_id,archive_sha256,archive_bytes,state,runs,publication_id,upload_runs," +
-        "has_precondition,expected_set_id,expected_base_publication_id,failure_code";
+        "has_precondition,expected_set_id,expected_base_publication_id,failure_code,expected_visibility_version";
 
     private static Job Read(NpgsqlDataReader row) => new(row.GetGuid(0), row.GetGuid(1),
         row.GetGuid(2), row.GetString(3), row.GetInt64(4), row.GetString(5), row.GetInt32(6),
         row.IsDBNull(7) ? null : row.GetGuid(7), row.GetInt32(8), row.GetBoolean(9),
         row.IsDBNull(10) ? null : row.GetGuid(10), row.IsDBNull(11) ? null : row.GetGuid(11),
-        row.IsDBNull(12) ? null : row.GetString(12));
+        row.IsDBNull(12) ? null : row.GetString(12),row.IsDBNull(13)?null:row.GetInt64(13));
 
     private static NpgsqlCommand Command(NpgsqlConnection connection, NpgsqlTransaction? tx,
         string sql, params (string Name, object Value)[] values)
@@ -136,8 +136,9 @@ internal static class PublicationQueue
         Job job;
         await using (var insert = Command(connection, tx, """
             INSERT INTO publication_jobs(id,owner_id,request_id,archive_sha256,archive_bytes,state,http_ingress,upload_runs,
-                has_precondition,expected_set_id,expected_base_publication_id)
-            VALUES (@id,@owner,@request,@hash,@bytes,@state,@http,@uploadRuns,@checked,@set,@base) RETURNING
+                has_precondition,expected_set_id,expected_base_publication_id,expected_visibility_version)
+            VALUES (@id,@owner,@request,@hash,@bytes,@state,@http,@uploadRuns,@checked,@set,@base,
+                (SELECT visibility_version FROM song_sets WHERE id=@set AND owner_id=@owner AND visibility='published')) RETURNING
             """ + " " + Columns, ("id", Guid.NewGuid()), ("owner", owner), ("request", request),
             ("hash", blob.Sha256), ("bytes", blob.Bytes),
             ("state", uploading ? "uploading" : "queued"), ("http", uploading), ("uploadRuns", uploading ? 1 : 0),

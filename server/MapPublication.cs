@@ -59,12 +59,18 @@ internal static class MapPublication
             """, ("id", Guid.NewGuid()), ("owner", ownerId), ("authoring", inspection.SetId),
             ("title", inspection.Title), ("artist", inspection.Artist));
 
+        long visibilityVersion;
+        await using(var visible=Command("SELECT visibility_version FROM song_sets WHERE id=@set AND visibility='published'",("set",setId)))
+        {
+            if(await visible.ExecuteScalarAsync(ct) is not long epoch)throw new BaseConflict();
+            visibilityVersion=epoch;
+        }
         if (job is { UploadRuns: > 0 })
         {
             if (!job.HasPrecondition) throw new BaseConflict();
             if (job.ExpectedSetId is Guid expectedSet && job.ExpectedBasePublicationId is Guid basis)
             {
-                if (setId != expectedSet) throw new BaseConflict();
+                if (setId != expectedSet || job.ExpectedVisibilityVersion!=visibilityVersion) throw new BaseConflict();
                 await using var current = Command("""
                     SELECT EXISTS (
                         SELECT 1 FROM difficulties d JOIN revisions r ON r.difficulty_id=d.id

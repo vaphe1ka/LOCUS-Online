@@ -24,7 +24,8 @@ internal static class Database
         Load(11, "011_publication_upload_retries.sql"),
         Load(12, "012_publication_precondition.sql"),
         Load(13, "013_competition_identity.sql"),
-        Load(14, "014_publication_archive_reuse.sql")
+        Load(14, "014_publication_archive_reuse.sql"),
+        Load(15, "015_set_visibility.sql")
     ];
     internal static int SchemaVersion => Migrations[^1].Version;
 

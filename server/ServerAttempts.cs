@@ -91,15 +91,20 @@ internal static class ServerAttempts
             ("owner", owner), ("request", request)))
             if (await legacy.ExecuteScalarAsync(ct) is true) throw new Conflict();
 
+        long visibilityVersion;
         await using (var map = Command(connection, tx, """
-            SELECT r.id FROM revisions r
+            SELECT s.visibility_version FROM revisions r
             JOIN map_publications p ON p.id=r.package_publication_id
             JOIN difficulties d ON d.id=r.difficulty_id AND d.set_id=p.set_id
+            JOIN song_sets s ON s.id=d.set_id AND s.visibility='published'
             WHERE r.id=@revision AND r.is_current AND r.publication='published'
                 AND r.difficulty_version=@version
-            FOR SHARE OF r
+            FOR SHARE OF r,s
             """, ("revision", revision), ("version", WorkerContract.DifficultyVersion)))
-            if (await map.ExecuteScalarAsync(ct) is not Guid) throw new Missing();
+        {
+            if (await map.ExecuteScalarAsync(ct) is not long epoch) throw new Missing();
+            visibilityVersion=epoch;
+        }
 
         await using (var quota = Command(connection, tx, """
             SELECT count(*), count(*) FILTER (WHERE player_id=@owner),
@@ -117,13 +122,13 @@ internal static class ServerAttempts
         uint seed = (flags & 32) == 0 ? 0 : BinaryPrimitives.ReadUInt32LittleEndian(RandomNumberGenerator.GetBytes(4));
         await using (var insert = Command(connection, tx, """
             INSERT INTO attempts(id,player_id,revision_id,idempotency_key,rate_percent,mod_flags,mod_seed,
-                judgement_version,difficulty_version,performance_version,state,issued_at,expires_at,received_at)
+                judgement_version,difficulty_version,performance_version,state,issued_at,expires_at,received_at,visibility_version)
             VALUES (@id,@owner,@revision,@request,@rate,@flags,@seed,@judgement,@difficulty,@performance,
-                'issued',now(),now()+interval '72 hours',NULL)
+                'issued',now(),now()+interval '72 hours',NULL,@visibility)
             """, ("id", Guid.NewGuid()), ("owner", owner), ("revision", revision), ("request", request),
             ("rate", rate), ("flags", (int)flags), ("seed", (long)seed),
             ("judgement", WorkerContract.JudgementVersion), ("difficulty", WorkerContract.DifficultyVersion),
-            ("performance", WorkerContract.PerformanceVersion)))
+            ("performance", WorkerContract.PerformanceVersion),("visibility",visibilityVersion)))
             await insert.ExecuteNonQueryAsync(ct);
         var attempt = await FindAsync(connection, tx, owner, request, false, ct)
             ?? throw new InvalidOperationException("Missing issued attempt.");
@@ -160,9 +165,12 @@ internal static class ServerAttempts
         // Existing revisions remain valid for already-issued attempts after
         // a new version, unless withdrawn or the rule version is unsupported.
         await using (var visible = Command(connection, tx, """
-            SELECT id FROM revisions WHERE id=@revision AND publication='published'
-                AND difficulty_version=@version FOR SHARE
-            """, ("revision", attempt.RevisionId), ("version", WorkerContract.DifficultyVersion)))
+            SELECT r.id FROM revisions r JOIN difficulties d ON d.id=r.difficulty_id
+            JOIN song_sets s ON s.id=d.set_id
+            JOIN attempts a ON a.id=@attempt AND a.revision_id=r.id
+            WHERE r.id=@revision AND r.publication='published' AND s.visibility='published'
+                AND a.visibility_version=s.visibility_version AND r.difficulty_version=@version FOR SHARE OF r,s
+            """, ("revision", attempt.RevisionId), ("version", WorkerContract.DifficultyVersion),("attempt",attempt.Id)))
             if (attempt.JudgementVersion != WorkerContract.JudgementVersion ||
                 attempt.DifficultyVersion != WorkerContract.DifficultyVersion ||
                 attempt.PerformanceVersion != WorkerContract.PerformanceVersion ||

@@ -11,10 +11,12 @@ internal static class OwnerLibraryApi
     {
         app.MapGet("/api/v1/me/sets", ListAsync).RequireAuthorization(PlayerAuth.Policy);
         app.MapGet("/api/v1/me/sets/{id:guid}", DetailAsync).RequireAuthorization(PlayerAuth.Policy);
+        if(app.Configuration.GetValue<bool>("Publication:HttpEnabled"))
+            app.MapPut("/api/v1/me/sets/{id:guid}/visibility", SetVisibilityApi.ChangeAsync).RequireAuthorization(PlayerAuth.Policy);
     }
 
     private sealed record SetEntry(Guid SetId, string AuthoringId, Guid PublicationId,
-        string Title, string Artist);
+        string Title, string Artist, string Visibility, long VisibilityVersion);
     private sealed record DifficultyEntry(Guid DifficultyId, string AuthoringId,
         Guid RevisionId, string Title, string GameplaySha256, bool Ranked, Guid CompetitionId);
 
@@ -34,13 +36,13 @@ internal static class OwnerLibraryApi
         // Each real publication is a complete snapshot; all current charts
         // of a set therefore point at the same package publication.
         await using var command = db.CreateCommand("""
-            SELECT s.id,s.authoring_id,p.id,p.title,p.artist
+            SELECT s.id,s.authoring_id,p.id,p.title,p.artist,s.visibility,s.visibility_version
             FROM song_sets s
             JOIN LATERAL (
                 SELECT mp.id,mp.title,mp.artist
                 FROM difficulties d JOIN revisions r ON r.difficulty_id=d.id
                 JOIN map_publications mp ON mp.id=r.package_publication_id AND mp.set_id=s.id
-                WHERE d.set_id=s.id AND r.is_current AND r.publication='published'
+                WHERE d.set_id=s.id AND (r.is_current OR r.current_before_withdrawal)
                 LIMIT 1
             ) p ON true
             WHERE s.owner_id=@owner
@@ -57,7 +59,7 @@ internal static class OwnerLibraryApi
         var items = new List<SetEntry>(count + 1);
         while (await rows.ReadAsync(ct))
             items.Add(new(rows.GetGuid(0), rows.GetString(1), rows.GetGuid(2),
-                rows.GetString(3), rows.GetString(4)));
+                rows.GetString(3), rows.GetString(4),rows.GetString(5),rows.GetInt64(6)));
         var more = items.Count > count;
         if (more) items.RemoveAt(count);
         return Results.Ok(new { items, next = more ? items[^1].SetId : (Guid?)null });
@@ -70,11 +72,12 @@ internal static class OwnerLibraryApi
         // chart list can be taken from a different concurrent publication.
         await using var command = db.CreateCommand("""
             SELECT s.id,s.authoring_id,p.id,p.title,p.artist,
-                   d.id,d.authoring_id,r.id,r.title,r.gameplay_sha256,r.ranked,r.competition_id
+                   d.id,d.authoring_id,r.id,r.title,r.gameplay_sha256,r.ranked,r.competition_id,
+                   s.visibility,s.visibility_version
             FROM song_sets s JOIN difficulties d ON d.set_id=s.id
             JOIN revisions r ON r.difficulty_id=d.id
             JOIN map_publications p ON p.id=r.package_publication_id AND p.set_id=s.id
-            WHERE s.id=@id AND s.owner_id=@owner AND r.is_current AND r.publication='published'
+            WHERE s.id=@id AND s.owner_id=@owner AND (r.is_current OR r.current_before_withdrawal)
             ORDER BY d.authoring_id LIMIT 255
             """);
         command.Parameters.AddWithValue("id", id);
@@ -82,7 +85,7 @@ internal static class OwnerLibraryApi
         await using var rows = await command.ExecuteReaderAsync(ct);
         if (!await rows.ReadAsync(ct)) return Results.NotFound();
         var set = new SetEntry(rows.GetGuid(0), rows.GetString(1), rows.GetGuid(2),
-            rows.GetString(3), rows.GetString(4));
+            rows.GetString(3), rows.GetString(4),rows.GetString(12),rows.GetInt64(13));
         var difficulties = new List<DifficultyEntry>();
         do
         {
@@ -93,6 +96,6 @@ internal static class OwnerLibraryApi
                 rows.GetString(8), rows.GetString(9), rows.GetBoolean(10), rows.GetGuid(11)));
         } while (await rows.ReadAsync(ct));
         return Results.Ok(new { set.SetId, set.AuthoringId, set.PublicationId,
-            set.Title, set.Artist, difficulties });
+            set.Title, set.Artist, set.Visibility, set.VisibilityVersion, difficulties });
     }
 }
