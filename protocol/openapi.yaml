@@ -297,27 +297,35 @@ paths:
       operationId: abandonAttempt
       security:
         - PlayerBearer: []
-      description: Idempotently abandons an unused owner-scoped attempt. A reserved replay cannot be cancelled. The request identity remains terminal.
+      description: Idempotently abandons an unused owner-scoped attempt with its exact issuance settings. If the issuance PUT has not arrived, atomically creates a terminal tombstone. A reserved replay cannot be cancelled.
       requestBody:
         required: true
         content:
           application/json:
-            schema: {type: object, additionalProperties: false}
+            schema:
+              type: object
+              additionalProperties: false
+              required: [revisionId, ratePercent, modFlags]
+              properties:
+                revisionId: {type: string, format: uuid}
+                ratePercent: {type: integer, minimum: 50, maximum: 150}
+                modFlags: {type: integer, minimum: 0, maximum: 511}
       responses:
         '200':
           description: Abandoned attempt
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Attempt'}
-        '400': {description: Invalid identity or nonempty JSON object}
+        '400': {description: Invalid identity, JSON or settings}
         '401': {description: Missing or invalid access token}
         '403': {description: Player authorization denied}
-        '404': {description: Unknown attempt for this player}
-        '409': {description: Replay already reserved or attempt consumed}
+        '404': {description: Unknown or unsupported revision for a new tombstone}
+        '409': {description: Replay already reserved, attempt consumed or conflicting settings}
         '408': {description: Request deadline exceeded}
         '411': {description: Exact Content-Length required}
         '413': {description: JSON exceeds 1024 bytes}
         '415': {description: Unsupported content type or encoding}
+        '429': {description: Daily issuance budget exceeded for a new tombstone}
         '503': {description: Request size boundary unavailable}
   /api/v1/attempts/{requestId}/replay:
     parameters:

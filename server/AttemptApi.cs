@@ -42,8 +42,14 @@ internal static class AttemptApi
         Guid? after, int? limit, CancellationToken ct) =>
         ScoreHistory.ListAsync(db, Owner(player), after, limit, ct);
 
-    private static async Task<IResult> IssueAsync(Guid requestId, HttpContext http,
-        CurrentPlayer player, NpgsqlDataSource db)
+    private static Task<IResult> IssueAsync(Guid requestId, HttpContext http,
+        CurrentPlayer player, NpgsqlDataSource db) => IssueOrAbandonAsync(requestId,http,player,db,false);
+
+    private static Task<IResult> AbandonAsync(Guid requestId, HttpContext http,
+        CurrentPlayer player, NpgsqlDataSource db) => IssueOrAbandonAsync(requestId,http,player,db,true);
+
+    private static async Task<IResult> IssueOrAbandonAsync(Guid requestId, HttpContext http,
+        CurrentPlayer player, NpgsqlDataSource db, bool abandon)
     {
         if (requestId == Guid.Empty) return Results.BadRequest();
         var error = BinaryIngress.SetBodyLimit(http, 1024, "application/json", out _);
@@ -74,36 +80,12 @@ internal static class AttemptApi
 
         try
         {
-            var issued = await ServerAttempts.IssueAsync(db, Owner(player), requestId, revision, rate, flags, token);
-            return issued.Created ? Results.Created(Location(requestId), issued.Attempt) : Results.Ok(issued.Attempt);
+            var issued = await ServerAttempts.IssueAsync(db, Owner(player), requestId, revision, rate, flags, token, abandon);
+            return issued.Created && !abandon ? Results.Created(Location(requestId), issued.Attempt) : Results.Ok(issued.Attempt);
         }
         catch (ServerAttempts.Missing) { return Results.NotFound(); }
         catch (ServerAttempts.Conflict) { return Results.Conflict(); }
         catch (ServerAttempts.Capacity) { return Results.StatusCode(429); }
-        catch (UnauthorizedAccessException) { return Results.Forbid(); }
-    }
-
-    private static async Task<IResult> AbandonAsync(Guid requestId, HttpContext http,
-        CurrentPlayer player, NpgsqlDataSource db)
-    {
-        if (requestId == Guid.Empty) return Results.BadRequest();
-        var error = BinaryIngress.SetBodyLimit(http, 1024, "application/json", out _);
-        if (error != 0) return Results.StatusCode(error);
-        using var budget = CancellationTokenSource.CreateLinkedTokenSource(http.RequestAborted);
-        budget.CancelAfter(TimeSpan.FromSeconds(15));
-        try
-        {
-            using var doc = await JsonDocument.ParseAsync(http.Request.Body,
-                new JsonDocumentOptions { MaxDepth = 2 }, budget.Token);
-            if (doc.RootElement.ValueKind != JsonValueKind.Object ||
-                doc.RootElement.EnumerateObject().Any()) return Results.BadRequest();
-            return Results.Ok(await ServerAttempts.AbandonAsync(db, Owner(player), requestId, budget.Token));
-        }
-        catch (JsonException) { return Results.BadRequest(); }
-        catch (BadHttpRequestException e) { return Results.StatusCode(e.StatusCode); }
-        catch (OperationCanceledException) { return Results.StatusCode(408); }
-        catch (ServerAttempts.Missing) { return Results.NotFound(); }
-        catch (ServerAttempts.Conflict) { return Results.Conflict(); }
         catch (UnauthorizedAccessException) { return Results.Forbid(); }
     }
 

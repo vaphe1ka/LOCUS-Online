@@ -75,7 +75,7 @@ internal static class ServerAttempts
     }
 
     internal static async Task<Reservation> IssueAsync(NpgsqlDataSource db, Guid owner, Guid request,
-        Guid revision, int rate, uint flags, CancellationToken ct)
+        Guid revision, int rate, uint flags, CancellationToken ct, bool abandon = false)
     {
         if (owner == Guid.Empty || request == Guid.Empty || revision == Guid.Empty ||
             !WorkerContract.ValidScoreSettings(rate, flags, 0))
@@ -89,6 +89,7 @@ internal static class ServerAttempts
         {
             if (existing.RevisionId != revision || existing.RatePercent != rate || existing.ModFlags != flags)
                 throw new Conflict();
+            if (abandon) existing = await AbandonLockedAsync(connection, tx, owner, request, existing, ct);
             await tx.CommitAsync(ct);
             return new(existing, false);
         }
@@ -103,11 +104,12 @@ internal static class ServerAttempts
             SELECT s.visibility_version FROM revisions r
             JOIN map_publications p ON p.id=r.package_publication_id
             JOIN difficulties d ON d.id=r.difficulty_id AND d.set_id=p.set_id
-            JOIN song_sets s ON s.id=d.set_id AND s.visibility='published'
-            WHERE r.id=@revision AND r.is_current AND r.publication='published'
+            JOIN song_sets s ON s.id=d.set_id
+            WHERE r.id=@revision AND (@abandon OR
+                (r.is_current AND r.publication='published' AND s.visibility='published'))
                 AND r.difficulty_version=@version
             FOR SHARE OF r,s
-            """, ("revision", revision), ("version", WorkerContract.DifficultyVersion)))
+            """, ("revision", revision), ("version", WorkerContract.DifficultyVersion), ("abandon", abandon)))
         {
             if (await map.ExecuteScalarAsync(ct) is not long epoch) throw new Missing();
             visibilityVersion=epoch;
@@ -133,8 +135,8 @@ internal static class ServerAttempts
             """, ("owner", owner)))
         await using (var row = await quota.ExecuteReaderAsync(ct))
         {
-            if (!await row.ReadAsync(ct) || row.GetInt64(0) >= MaxRetained ||
-                row.GetInt64(1) >= MaxOwnerRetained || row.GetInt64(2) >= MaxOwnerActive ||
+            if (!await row.ReadAsync(ct) || (!abandon && (row.GetInt64(0) >= MaxRetained ||
+                row.GetInt64(1) >= MaxOwnerRetained || row.GetInt64(2) >= MaxOwnerActive)) ||
                 row.GetInt64(3) >= MaxDailyIssued || row.GetInt64(4) >= MaxOwnerDailyIssued)
                 throw new Capacity();
         }
@@ -144,11 +146,12 @@ internal static class ServerAttempts
             INSERT INTO attempts(id,player_id,revision_id,idempotency_key,rate_percent,mod_flags,mod_seed,
                 judgement_version,difficulty_version,performance_version,state,issued_at,expires_at,received_at,visibility_version)
             VALUES (@id,@owner,@revision,@request,@rate,@flags,@seed,@judgement,@difficulty,@performance,
-                'issued',now(),now()+interval '72 hours',NULL,@visibility)
+                @state,now(),now()+interval '72 hours',NULL,@visibility)
             """, ("id", Guid.NewGuid()), ("owner", owner), ("revision", revision), ("request", request),
             ("rate", rate), ("flags", (int)flags), ("seed", (long)seed),
             ("judgement", WorkerContract.JudgementVersion), ("difficulty", WorkerContract.DifficultyVersion),
-            ("performance", WorkerContract.PerformanceVersion),("visibility",visibilityVersion)))
+            ("performance", WorkerContract.PerformanceVersion),("visibility",visibilityVersion),
+            ("state", abandon ? "abandoned" : "issued")))
             await insert.ExecuteNonQueryAsync(ct);
         var attempt = await FindAsync(connection, tx, owner, request, false, ct)
             ?? throw new InvalidOperationException("Missing issued attempt.");
@@ -156,15 +159,12 @@ internal static class ServerAttempts
         return new(attempt, true);
     }
 
-    // Serialize with issuance and replay reservation. Only a genuinely
-    // unused attempt can be abandoned; never cancel a reserved replay.
-    internal static async Task<Attempt> AbandonAsync(NpgsqlDataSource db, Guid owner, Guid request,
-        CancellationToken ct)
+    // Issuance and abandonment use the same lock and immutable settings.
+    // Abandonment before the original PUT creates a terminal tombstone;
+    // a late PUT cannot issue a playable attempt.
+    private static async Task<Attempt> AbandonLockedAsync(NpgsqlConnection connection, NpgsqlTransaction tx,
+        Guid owner, Guid request, Attempt attempt, CancellationToken ct)
     {
-        await using var connection = await db.OpenConnectionAsync(ct);
-        await using var tx = await connection.BeginTransactionAsync(ct);
-        await IngressAdmission.LockAsync(connection, tx, owner, ct);
-        var attempt = await FindAsync(connection, tx, owner, request, true, ct) ?? throw new Missing();
         if (attempt.ReplaySha256 is not null ||
             attempt.State is not ("issued" or "expired" or "revoked" or "abandoned")) throw new Conflict();
         if (attempt.State != "abandoned")
@@ -177,7 +177,6 @@ internal static class ServerAttempts
             attempt = await FindAsync(connection, tx, owner, request, false, ct)
                 ?? throw new InvalidOperationException("Missing abandoned attempt.");
         }
-        await tx.CommitAsync(ct);
         return attempt;
     }
 
