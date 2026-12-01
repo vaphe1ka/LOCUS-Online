@@ -7,6 +7,9 @@ or public account registration is provided. The stand is not a security
 boundary between API and scheduler when both run under the same UID; use
 only your own trusted test inputs. Never expose these ports to the Internet.
 
+The single active development checklist is [W7 onward in the roadmap](../../docs/ROADMAP.md).
+This guide is the procedure for private testing, not a second roadmap.
+
 ## Quick start (recommended for a new disposable stand)
 
 After installing the prerequisites below, run from the Linux checkout:
@@ -162,7 +165,7 @@ curl --fail https://127.0.0.1:5445/health/ready
 curl --fail https://127.0.0.1:5445/api/v1/maps
 ```
 
-Expect schemaVersion 9 and a catalog containing LOCUS Test Pulse. Do not
+Expect schemaVersion 10 and a catalog containing LOCUS Test Pulse. Do not
 use `curl -k`. On Windows, the same HTTPS readiness URL must be trusted
 and reachable before launching the game.
 
@@ -212,9 +215,10 @@ The following broader scenarios have not all been confirmed manually.
 The current test service has conservative quotas (32 retained attempts
 per player, four active); use a fresh disposable account when exhausted.
 No automated reset or deletion of server records is supplied. Private ranking approval, online score history, profiles, revision leaderboards
-and global ranking are implemented. Also test editor SET publication,
-publication recovery after restart, download by a second account, and the
-ranking/profile updates after explicit operator approval. Public hosting is
+and global ranking are implemented. Also test editor SET publication, download by a second account, and the
+ranking/profile updates after explicit operator approval. Publication recovery
+after client restart is a known missing feature, tracked in W7.2; do not mark
+it passed until the durable publication outbox is implemented and tested. Public hosting is
 not part of this playtest.
 
 ## 5. Stop and resume
