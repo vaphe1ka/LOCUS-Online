@@ -92,7 +92,7 @@ internal static class PackagePreparation
         using var doc = JsonDocument.Parse(timing.Output, new JsonDocumentOptions { MaxDepth = 16 });
         var root = doc.RootElement;
         WorkerContract.Shape(root, "protocolVersion", "ok", "kind", "sampleFrames", "sampleRate", "inspection");
-        WorkerContract.Require(timing.ExitCode == 0 && root.GetProperty("protocolVersion").GetInt32() == 1 &&
+        WorkerContract.Require(timing.ExitCode == 0 && root.GetProperty("protocolVersion").GetInt32() == WorkerContract.ProtocolVersion &&
             root.GetProperty("ok").GetBoolean() && root.GetProperty("kind").GetString() == "timingValidation" &&
             root.GetProperty("sampleFrames").GetInt64() == audio.Audio.SampleFrames &&
             root.GetProperty("sampleRate").GetInt32() == audio.Audio.SampleRate);

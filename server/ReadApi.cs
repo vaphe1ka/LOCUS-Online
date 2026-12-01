@@ -1,3 +1,4 @@
+using System.Text;
 using Npgsql;
 
 namespace Locus.Server;
@@ -29,46 +30,121 @@ internal static class ReadApi
 
     private sealed record MapEntry(Guid RevisionId, Guid DifficultyId, Guid SetId,
         string Title, string Artist, string Difficulty, double Stars,
-        int DifficultyVersion, int KeyPresses, long AudioDurationMs, bool Ranked);
+        int DifficultyVersion, int KeyPresses, long AudioDurationMs, bool Ranked,
+        string Mapper, Guid OwnerId, string OwnerName);
+
+    private static MapEntry ReadMap(NpgsqlDataReader rows) =>
+        new(rows.GetGuid(0),rows.GetGuid(1),rows.GetGuid(2),rows.GetString(3),
+            rows.GetString(4),rows.GetString(5),rows.GetDouble(6),rows.GetInt32(7),
+            rows.GetInt32(8),rows.GetInt64(9),rows.GetBoolean(10),rows.GetString(11),
+            rows.GetGuid(12),rows.GetString(13));
+
+    private const string MapColumns = """
+        r.id,d.id,s.id,s.title,s.artist,r.title,r.stars,r.difficulty_version,
+        r.key_presses,r.audio_duration_ms,r.ranked,s.mapper,o.id,o.display_name
+        """;
+    private const string MapJoins = """
+        FROM revisions r JOIN difficulties d ON d.id=r.difficulty_id
+        JOIN song_sets s ON s.id=d.set_id JOIN players o ON o.id=s.owner_id
+        """;
+    private const string PublicMap = "r.is_current AND r.publication='published' AND s.visibility='published'";
+    private const string DeliveryJoin = "JOIN map_publications p ON p.id=r.package_publication_id AND p.set_id=d.set_id";
+
+    private static int RuneCount(string value)
+    {
+        var count=0;
+        foreach(var rune in value.EnumerateRunes()){_=rune;++count;}
+        return count;
+    }
 
     private static Task<IResult> Maps(NpgsqlDataSource db, Guid? after,
-        int? limit, CancellationToken ct) => ListMaps(db, after, limit, false, ct);
+        int? limit,string? q,string? status,double? minStars,double? maxStars,string? sort,Guid? setId,
+        CancellationToken ct) => ListMaps(db,after,limit,q,status,minStars,maxStars,sort,setId,false,ct);
 
     internal static Task<IResult> DownloadableMaps(NpgsqlDataSource db, Guid? after,
-        int? limit, CancellationToken ct) => ListMaps(db, after, limit, true, ct);
+        int? limit,string? q,string? status,double? minStars,double? maxStars,string? sort,Guid? setId,
+        CancellationToken ct) => ListMaps(db,after,limit,q,status,minStars,maxStars,sort,setId,true,ct);
 
-    private static async Task<IResult> ListMaps(NpgsqlDataSource db, Guid? after,
-        int? limit, bool downloadable, CancellationToken ct)
+    private static async Task<IResult> ListMaps(NpgsqlDataSource db,Guid? after,int? limit,
+        string? q,string? status,double? minStars,double? maxStars,string? sort,Guid? setId,
+        bool downloadable,CancellationToken ct)
     {
-        var count = limit ?? 50;
-        if (count is < 1 or > 100) return Results.BadRequest(new { error = "limit must be 1..100" });
-        // Both branches are fixed server-side SQL, never request text.
-        var join = downloadable
-            ? "JOIN map_publications p ON p.id=r.package_publication_id AND p.set_id=d.set_id"
-            : "";
-        var filter = downloadable ? "AND (" + MapDelivery.Deliverable + ")" : "";
-        await using var command = db.CreateCommand($"""
-            SELECT r.id, d.id, s.id, s.title, s.artist, r.title,
-                   r.stars, r.difficulty_version, r.key_presses, r.audio_duration_ms, r.ranked
-            FROM revisions r JOIN difficulties d ON d.id=r.difficulty_id
-            JOIN song_sets s ON s.id=d.set_id
-            {join}
-            WHERE r.is_current AND r.publication='published'
-              {filter}
-              AND (@after IS NULL OR r.id > @after)
-            ORDER BY r.id LIMIT @limit
+        var count=limit??50;
+        q=q?.Trim()??"";
+        status??="all";sort??="id";
+        if(count is <1 or >100 || after==Guid.Empty || setId==Guid.Empty ||
+            q.Length>256 || q.Any(char.IsControl) || System.Text.Encoding.UTF8.GetByteCount(q)>512 ||
+            RuneCount(q)>128 || status is not ("all" or "ranked" or "unranked") ||
+            sort is not ("id" or "stars-asc" or "stars-desc") ||
+            (minStars is double min && (!double.IsFinite(min)||min<0||min>100000)) ||
+            (maxStars is double max && (!double.IsFinite(max)||max<0||max>100000)) ||
+            minStars>maxStars) return Results.BadRequest();
+
+        var join=downloadable?DeliveryJoin:"";
+        var where=PublicMap+(downloadable?" AND ("+MapDelivery.Deliverable+")":"");
+        // Construct solely from fixed predicates; literal LIKE metacharacters
+        // are escaped before binding. NFC and lower use the database locale.
+        if(q.Length!=0)where+=" AND s.search_text LIKE lower(normalize(@pattern,NFC))";
+        if(status!="all")where+=" AND r.ranked=@ranked";
+        if(minStars.HasValue)where+=" AND r.stars>=@min";
+        if(maxStars.HasValue)where+=" AND r.stars<=@max";
+        if(setId.HasValue)where+=" AND s.id=@set";
+        var order=sort switch {"stars-asc"=>"r.stars,r.id","stars-desc"=>"r.stars DESC,r.id DESC",_=>"r.id"};
+        var cursor=sort switch {
+            "stars-asc"=>"(r.stars,r.id) > (SELECT stars,id FROM anchor)",
+            "stars-desc"=>"(r.stars,r.id) < (SELECT stars,id FROM anchor)",
+            _=>"r.id>@after"};
+        // The anchor is checked against the exact filtered live catalog in
+        // the same statement. An obsolete cursor returns an empty page;
+        // the caller can refresh instead of guessing its old sort position.
+        var anchor=after.HasValue?$"WITH anchor AS (SELECT r.id,r.stars {MapJoins} {join} WHERE {where} AND r.id=@after)":"";
+        var continuation=after.HasValue?$" AND EXISTS(SELECT 1 FROM anchor) AND {cursor}":"";
+        await using var command=db.CreateCommand($"""
+            {anchor}
+            SELECT {MapColumns} {MapJoins} {join}
+            WHERE {where} {continuation}
+            ORDER BY {order} LIMIT @limit
             """);
-        command.Parameters.Add("after", NpgsqlTypes.NpgsqlDbType.Uuid).Value = (object?)after ?? DBNull.Value;
-        command.Parameters.AddWithValue("limit", count + 1);
-        await using var rows = await command.ExecuteReaderAsync(ct);
-        var items = new List<MapEntry>(count + 1);
-        while (await rows.ReadAsync(ct))
-            items.Add(new(rows.GetGuid(0), rows.GetGuid(1), rows.GetGuid(2), rows.GetString(3),
-                rows.GetString(4), rows.GetString(5), rows.GetDouble(6), rows.GetInt32(7),
-                rows.GetInt32(8), rows.GetInt64(9), rows.GetBoolean(10)));
-        var more = items.Count > count;
-        if (more) items.RemoveAt(count);
-        return Results.Ok(new { items, next = more ? items[^1].RevisionId : (Guid?)null });
+        if(after.HasValue)command.Parameters.AddWithValue("after",after.Value);
+        if(q.Length!=0)command.Parameters.AddWithValue("pattern","%"+q.Replace("\\","\\\\").Replace("%","\\%").Replace("_","\\_")+"%");
+        if(status!="all")command.Parameters.AddWithValue("ranked",status=="ranked");
+        if(minStars.HasValue)command.Parameters.AddWithValue("min",minStars.Value);
+        if(maxStars.HasValue)command.Parameters.AddWithValue("max",maxStars.Value);
+        if(setId.HasValue)command.Parameters.AddWithValue("set",setId.Value);
+        command.Parameters.AddWithValue("limit",count+1);
+        await using var rows=await command.ExecuteReaderAsync(ct);
+        var items=new List<MapEntry>(count+1);
+        while(await rows.ReadAsync(ct))items.Add(ReadMap(rows));
+        var more=items.Count>count;
+        if(more)items.RemoveAt(count);
+        return Results.Ok(new {items,next=more?items[^1].RevisionId:(Guid?)null});
+    }
+
+    internal static async Task<IResult> SetDetail(Guid id,NpgsqlDataSource db,CancellationToken ct)
+    {
+        if(id==Guid.Empty)return Results.BadRequest();
+        await using var command=db.CreateCommand($"""
+            SELECT {MapColumns},s.tags,p.id,p.archive_bytes
+            {MapJoins} {DeliveryJoin}
+            WHERE {PublicMap} AND s.id=@set AND ({MapDelivery.Deliverable})
+            ORDER BY r.stars,r.id LIMIT 255
+            """);
+        command.Parameters.AddWithValue("set",id);
+        await using var rows=await command.ExecuteReaderAsync(ct);
+        if(!await rows.ReadAsync(ct))return Results.NotFound();
+        var first=ReadMap(rows);
+        var tags=rows.GetFieldValue<string[]>(14);
+        var publicationId=rows.GetGuid(15);
+        var archiveBytes=rows.GetInt64(16);
+        var difficulties=new List<MapEntry>{first};
+        while(await rows.ReadAsync(ct))
+        {
+            if(rows.GetGuid(15)!=publicationId||difficulties.Count>=254)
+                throw new InvalidOperationException("Invalid current set snapshot.");
+            difficulties.Add(ReadMap(rows));
+        }
+        return Results.Ok(new {setId=id,publicationId,first.Title,first.Artist,first.Mapper,
+            first.OwnerId,first.OwnerName,tags,archiveBytes,difficulties});
     }
 
     private static async Task<IResult> Player(Guid id, NpgsqlDataSource db, CancellationToken ct)

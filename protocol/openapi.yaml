@@ -428,9 +428,28 @@ paths:
           in: query
           description: Revision UUID returned as next by the previous page
           schema: {type: string, format: uuid}
+        - name: q
+          in: query
+          description: Literal Unicode substring of title, artist, mapper or tags (NFC, case-insensitive)
+          schema: {type: string, maxLength: 128}
+        - name: status
+          in: query
+          schema: {type: string, enum: [all, ranked, unranked], default: all}
+        - name: minStars
+          in: query
+          schema: {type: number, minimum: 0, maximum: 100000}
+        - name: maxStars
+          in: query
+          schema: {type: number, minimum: 0, maximum: 100000}
+        - name: sort
+          in: query
+          schema: {type: string, enum: [id, stars-asc, stars-desc], default: id}
+        - name: setId
+          in: query
+          schema: {type: string, format: uuid}
       responses:
         '200':
-          description: Current published difficulties, ordered by revision UUID
+          description: Current published difficulties, filtered and keyset ordered
           content:
             application/json:
               schema:
@@ -456,9 +475,28 @@ paths:
           in: query
           description: Revision UUID returned by the previous page
           schema: {type: string, format: uuid}
+        - name: q
+          in: query
+          description: Literal Unicode substring of title, artist, mapper or tags (NFC, case-insensitive)
+          schema: {type: string, maxLength: 128}
+        - name: status
+          in: query
+          schema: {type: string, enum: [all, ranked, unranked], default: all}
+        - name: minStars
+          in: query
+          schema: {type: number, minimum: 0, maximum: 100000}
+        - name: maxStars
+          in: query
+          schema: {type: number, minimum: 0, maximum: 100000}
+        - name: sort
+          in: query
+          schema: {type: string, enum: [id, stars-asc, stars-desc], default: id}
+        - name: setId
+          in: query
+          schema: {type: string, format: uuid}
       responses:
         '200':
-          description: Current downloadable difficulties, ordered by revision UUID; no-store
+          description: Current downloadable difficulties, filtered and keyset ordered; no-store
           content:
             application/json:
               schema:
@@ -474,6 +512,40 @@ paths:
         '400': {description: Invalid limit or cursor}
         '401': {description: Missing or invalid access token}
         '403': {description: Player authorization denied}
+  /api/v1/maps/sets/{id}:
+    get:
+      operationId: downloadableSetDetail
+      security:
+        - PlayerBearer: []
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: Current visible package metadata and all difficulties in stars/UUID order
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [setId, publicationId, title, artist, mapper, ownerId, ownerName, tags, archiveBytes, difficulties]
+                properties:
+                  setId: {type: string, format: uuid}
+                  publicationId: {type: string, format: uuid}
+                  title: {type: string}
+                  artist: {type: string}
+                  mapper: {type: string}
+                  ownerId: {type: string, format: uuid}
+                  ownerName: {type: string}
+                  tags: {type: array, maxItems: 64, items: {type: string}}
+                  archiveBytes: {type: integer, format: int64, minimum: 1}
+                  difficulties:
+                    type: array
+                    minItems: 1
+                    maxItems: 254
+                    items: {$ref: '#/components/schemas/Map'}
+        '400': {description: Invalid identity}
+        '401': {description: Missing or invalid access token}
+        '403': {description: Player authorization denied}
+        '404': {description: No visible downloadable current set}
   /api/v1/rankings/players:
     get:
       operationId: globalPlayerRanking
@@ -766,7 +838,7 @@ components:
         failureCode: {enum: [base_conflict, null]}
     Map:
       type: object
-      required: [revisionId, difficultyId, setId, title, artist, difficulty, stars, difficultyVersion, keyPresses, audioDurationMs, ranked]
+      required: [revisionId, difficultyId, setId, title, artist, difficulty, stars, difficultyVersion, keyPresses, audioDurationMs, ranked, mapper, ownerId, ownerName]
       properties:
         revisionId: {type: string, format: uuid}
         difficultyId: {type: string, format: uuid}
@@ -779,6 +851,9 @@ components:
         keyPresses: {type: integer}
         audioDurationMs: {type: integer}
         ranked: {type: boolean}
+        mapper: {type: string}
+        ownerId: {type: string, format: uuid}
+        ownerName: {type: string}
     Score:
       type: object
       required: [attemptId, playerId, displayName, pp, accuracyPercent, maxCombo, ratePercent, modFlags]

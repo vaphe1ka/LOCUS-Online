@@ -113,7 +113,8 @@ internal static class WorkerContract
         foreach(var tag in tagArray.EnumerateArray())
         {
             var value=tag.GetString() ?? throw new InvalidOperationException("Invalid tag.");
-            Require(ValidText(value,256,64) && uniqueTags.Add(value));
+            Require(ValidText(value,256,64) && !value.Contains(',') &&
+                uniqueTags.Add(string.Concat(value.Select(c=>c is >= 'A' and <= 'Z' ? (char)(c+32) : c))));
             tags.Add(value);
         }
         var version = Int(root, "difficultyVersion", DifficultyVersion, DifficultyVersion);

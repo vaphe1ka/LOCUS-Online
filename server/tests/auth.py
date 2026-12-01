@@ -87,7 +87,7 @@ def request(path="/api/v1/me", bearer=None, expected=200, method="GET", data=Non
         response = error
     with response:
         assert response.code == expected, (path, response.code, expected, response.read())
-        if path == "/api/v1/me" or path.startswith(("/api/v1/map-publications/", "/api/v1/attempts/", "/api/v1/revisions/", "/api/v1/maps/downloadable", "/api/v1/me/sets")):
+        if path == "/api/v1/me" or path.startswith(("/api/v1/map-publications/", "/api/v1/attempts/", "/api/v1/revisions/", "/api/v1/maps/downloadable", "/api/v1/maps/sets", "/api/v1/me/sets")):
             assert response.headers.get("Cache-Control") == "no-store"
         if expected == 401:
             assert response.headers.get("WWW-Authenticate", "").startswith("Bearer")
@@ -288,6 +288,17 @@ def delivery_tests(valid):
         assert page["next"] == paged[-1] and len(paged) <= len(all_ids)
         path = catalog + "?limit=1&after=" + page["next"]
     assert paged == all_ids
+    detail_id=request(catalog,valid)["items"][0]["setId"]
+    detail=request("/api/v1/maps/sets/"+detail_id,valid)
+    assert detail["setId"]==detail_id and detail["difficulties"] and detail["archiveBytes"]>0
+    assert all(x["setId"]==detail_id for x in detail["difficulties"])
+    request("/api/v1/maps/sets/"+detail_id,expected=401)
+    request("/api/v1/maps/sets/"+str(uuid.uuid4()),valid,404)
+    for query in ("status=invalid","sort=invalid","minStars=-1","minStars=5&maxStars=4","maxStars=NaN"):
+        request(catalog+"?"+query,valid,400)
+    assert request(catalog+"?q="+urllib.parse.quote("%_"),valid)["items"]==[]
+    assert request(catalog+"?setId="+detail_id,valid)["items"]==detail["difficulties"]
+    assert request(catalog+"?q="+urllib.parse.quote(detail["title"]),valid)["items"]
     sql(f"UPDATE revisions SET is_current=false,ranked=false,publication='withdrawn' WHERE id='{new}'")
     try:
         assert new not in [item["revisionId"] for item in request(catalog, valid)["items"]]

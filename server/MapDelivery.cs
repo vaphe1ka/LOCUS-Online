@@ -42,6 +42,7 @@ internal static class MapDelivery
         IBlobStore store = FileBlobStore.Open(Environment.GetEnvironmentVariable("LOCUS_OBJECT_ROOT"));
         var slots = new DownloadSlots();
         app.MapGet("/api/v1/maps/downloadable", ReadApi.DownloadableMaps).RequireAuthorization(PlayerAuth.Policy);
+        app.MapGet("/api/v1/maps/sets/{id:guid}",ReadApi.SetDetail).RequireAuthorization(PlayerAuth.Policy);
         app.MapGet(Route, DescribeAsync).RequireAuthorization(PlayerAuth.Policy);
         app.MapGet(Route + "/archive", (Guid id, HttpContext http, CurrentPlayer player, NpgsqlDataSource db) =>
             DownloadAsync(id, http, player, db, store, slots)).RequireAuthorization(PlayerAuth.Policy);
