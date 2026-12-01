@@ -31,7 +31,8 @@ internal static class Database
         Load(18, "018_attempt_tombstones.sql"),
         Load(19, "019_performance_v3.sql"),
         Load(20, "020_catalog_metadata.sql"),
-        Load(21, "021_performance_v4.sql")
+        Load(21, "021_performance_v4.sql"),
+        Load(22, "022_publication_thumbnails.sql")
     ];
     internal static int SchemaVersion => Migrations[^1].Version;
 

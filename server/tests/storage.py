@@ -72,7 +72,7 @@ good = root / "prepared.locuspack"
 receipt = call("worker", "store", good, stage, timeout=390)
 assert receipt["ok"] and receipt["kind"] == "storedPackage"
 assert receipt["archive"]["sha256"] == digest(good)[0]
-for ref in [receipt["archive"]] + [f["blob"] for f in receipt["files"]]:
+for ref in [receipt["archive"],receipt["thumbnail"]] + [f["blob"] for f in receipt["files"]]:
     assert call("object", "verify", ref["sha256"], ref["bytes"]) == ref
     assert digest(object_path(ref["sha256"])) == (ref["sha256"], ref["bytes"])
 count = len(list(store.glob("*/*")))

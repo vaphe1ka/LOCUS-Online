@@ -1,4 +1,5 @@
 """Exercise the actual isolated decoder and digest-bound .NET adapter."""
+import base64
 import hashlib
 import json
 import os
@@ -49,7 +50,13 @@ def png(path, width, height, pixels):
 
 picture = root / "fixture.png"
 png(picture, 16, 8, (b"\x00" + b"\xff\x00\x00"*16)*8)
-assert call(picture)["image"] == {"width": 16, "height": 8}
+image=call(picture)
+assert image["image"] == {"width": 16, "height": 8} and image["protocolVersion"]==2
+rgb=base64.b64decode(image["thumbnailRgb"],validate=True)
+assert len(rgb)==192*108*3
+assert rgb[:192*3]==bytes(192*3)  # black letterbox
+center=(54*192+96)*3
+assert rgb[center:center+3]==b"\xff\x00\x00"
 bad = root / "broken.png"
 png(bad, 16, 8, b"\x00")
 call(bad, 2)
@@ -84,5 +91,7 @@ corrupt = bytearray(ogg.read_bytes())
 corrupt[-1] ^= 1
 bad_ogg.write_bytes(corrupt)
 call(bad_ogg, 2)
-assert call(jpg)["image"] == {"width": 16, "height": 8}
+jpeg=call(jpg)
+assert jpeg["image"] == {"width":16,"height":8}
+assert len(base64.b64decode(jpeg["thumbnailRgb"],validate=True))==192*108*3
 print("Isolated media verification passed.")

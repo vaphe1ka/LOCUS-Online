@@ -4,8 +4,12 @@ extern "C" {
 #include <libavformat/avformat.h>
 #include <libavutil/error.h>
 #include <libavutil/log.h>
+#include <libavutil/base64.h>
+#include <libswscale/swscale.h>
 }
+#include <algorithm>
 #include <array>
+#include <cstring>
 #include <cstdint>
 #include <fstream>
 #include <iostream>
@@ -15,6 +19,8 @@ namespace {
 constexpr std::int64_t MaxPixels = 33554432;
 constexpr std::int64_t MaxSeconds = 86400;
 constexpr int Strict = AV_EF_CRCCHECK | AV_EF_BITSTREAM | AV_EF_BUFFER | AV_EF_EXPLODE;
+constexpr int ThumbWidth=192, ThumbHeight=108;
+constexpr int ThumbBytes=ThumbWidth*ThumbHeight*3;
 constexpr const char* Input = "/input";
 
 struct Format {
@@ -126,6 +132,27 @@ struct Decoded {
     bool audio = false;
     std::int64_t samples = 0;
     int rate = 0, channels = 0, width = 0, height = 0, images = 0;
+    std::array<unsigned char,ThumbBytes> thumbnail{};
+    bool MakeThumbnail(const AVFrame& f) {
+        // Preserve aspect ratio, fit inside a fixed opaque RGB canvas.
+        const int w=std::max(1,std::min(ThumbWidth, f.width*ThumbHeight/f.height));
+        const int h=std::max(1,std::min(ThumbHeight, f.height*ThumbWidth/f.width));
+        Frame scaled;
+        if(!scaled.value)return false;
+        scaled.value->format=AV_PIX_FMT_RGB24;
+        scaled.value->width=w;scaled.value->height=h;
+        if(av_frame_get_buffer(scaled.value,32)<0)return false;
+        auto* sws=sws_getContext(f.width,f.height,static_cast<AVPixelFormat>(f.format),
+            w,h,AV_PIX_FMT_RGB24,SWS_BILINEAR,nullptr,nullptr,nullptr);
+        if(!sws)return false;
+        const int rows=sws_scale(sws,f.data,f.linesize,0,f.height,scaled.value->data,scaled.value->linesize);
+        sws_freeContext(sws);
+        if(rows!=h)return false;
+        for(int y=0;y<h;++y)
+            std::memcpy(thumbnail.data()+((y+(ThumbHeight-h)/2)*ThumbWidth+(ThumbWidth-w)/2)*3,
+                scaled.value->data[0]+y*scaled.value->linesize[0],w*3);
+        return true;
+    }
     bool Add(const AVFrame& f) {
         if ((f.flags & AV_FRAME_FLAG_CORRUPT) || f.decode_error_flags) return false;
         if (audio) {
@@ -141,7 +168,7 @@ struct Decoded {
         if (++images != 1 || f.width < 1 || f.width > 8192 || f.height < 1 ||
             f.height > 8192 || static_cast<std::int64_t>(f.width)*f.height > MaxPixels) return false;
         width = f.width; height = f.height;
-        return true;
+        return MakeThumbnail(f);
     }
 };
 
@@ -207,13 +234,18 @@ int main(int argc,char** argv) {
     av_log_set_level(AV_LOG_ERROR);
     Decoded result;
     if (!Decode(kind,result)) {
-        std::cout<<"{\"protocolVersion\":1,\"ok\":false}\n";
+        std::cout<<"{\"protocolVersion\":2,\"ok\":false}\n";
         return 2;
     }
-    std::cout<<"{\"protocolVersion\":1,\"ok\":true,\"format\":\""<<kind<<"\"";
+    std::cout<<"{\"protocolVersion\":2,\"ok\":true,\"format\":\""<<kind<<"\"";
     if (result.audio)
         std::cout<<",\"sampleFrames\":"<<result.samples<<",\"sampleRate\":"<<result.rate
                  <<",\"channels\":"<<result.channels;
-    else std::cout<<",\"width\":"<<result.width<<",\"height\":"<<result.height;
+    else {
+        std::array<char,AV_BASE64_SIZE(ThumbBytes)> encoded{};
+        if(!av_base64_encode(encoded.data(),encoded.size(),result.thumbnail.data(),ThumbBytes))return 1;
+        std::cout<<",\"width\":"<<result.width<<",\"height\":"<<result.height
+                 <<",\"thumbnailRgb\":\""<<encoded.data()<<"\"";
+    }
     std::cout<<"}\n";
 }

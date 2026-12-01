@@ -8,7 +8,7 @@ internal static class PackageStorage
 {
     internal sealed record StoredFile(string Name, BlobReference Blob);
     internal sealed record StoredPackage(int ProtocolVersion, bool Ok, string Kind,
-        BlobReference Archive, PackagePreparation.Prepared Preparation, IReadOnlyList<StoredFile> Files);
+        BlobReference Archive, PackagePreparation.Prepared Preparation, IReadOnlyList<StoredFile> Files, BlobReference? Thumbnail);
 
     internal static async Task<int> RunAsync(string archivePath, string stagePath, CancellationToken ct)
     {
@@ -45,7 +45,16 @@ internal static class PackageStorage
             assets.Add(new(entry.Name, await PutFileAsync(store, Path.Combine(stage, entry.Name), entry.Content, ct)));
         // A failure can leave unreferenced complete objects, never a successful
         // receipt with missing objects. SQL publication is a later transaction.
-        return new(1, true, "storedPackage", archiveRef, prepared, assets.AsReadOnly());
+        BlobReference? thumbnail=null;
+        if(prepared.Background?.ThumbnailRgb is byte[] pixels)
+        {
+            if(pixels.Length!=WorkerMedia.ThumbnailBytes)throw new InvalidOperationException("Invalid thumbnail size.");
+            var digest=new WorkerContract.Digest(pixels.Length,
+                Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(pixels)));
+            using var raster=new MemoryStream(pixels,writable:false);
+            thumbnail=await store.PutAsync(raster,digest,ct);
+        }
+        return new(1, true, "storedPackage", archiveRef, prepared, assets.AsReadOnly(),thumbnail);
     }
 
     internal static async Task<BlobReference> PutFileAsync(IBlobStore store, string path,

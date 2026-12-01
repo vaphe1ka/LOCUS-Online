@@ -8,16 +8,17 @@ namespace Locus.Server;
 // a client duration, arbitrary path in a worker response or file extension alone.
 internal static class WorkerMedia
 {
+    internal const int ThumbnailBytes=192*108*3;
     internal sealed record Audio(long SampleFrames, int SampleRate, int Channels, long DurationMs);
     internal sealed record Image(int Width, int Height);
     internal sealed record Result(int ProtocolVersion, bool Ok, string Kind, string Format,
-        string Sha256, long Bytes, Audio? Audio, Image? Image);
+        string Sha256, long Bytes, Audio? Audio, Image? Image, byte[]? ThumbnailRgb);
     internal static async Task<int> RunAsync(string input, string expectedHash, CancellationToken ct)
     {
         var result = await InspectAsync(input, expectedHash, ct);
         if (result is null)
         {
-            WorkerProcess.Write(new { protocolVersion = 1, ok = false, error = "Media rejected." });
+            WorkerProcess.Write(new { protocolVersion = 2, ok = false, error = "Media rejected." });
             return 2;
         }
         WorkerProcess.Write(result);
@@ -51,7 +52,7 @@ internal static class WorkerMedia
             using var rejection = JsonDocument.Parse(outcome.Output, new JsonDocumentOptions { MaxDepth = 4 });
             var r = rejection.RootElement;
             Shape(r, "protocolVersion", "ok");
-            if (r.GetProperty("protocolVersion").GetInt32() != 1 || r.GetProperty("ok").GetBoolean())
+            if (r.GetProperty("protocolVersion").GetInt32() != 2 || r.GetProperty("ok").GetBoolean())
                 throw new InvalidOperationException("Invalid media rejection.");
             return null;
         }
@@ -61,12 +62,13 @@ internal static class WorkerMedia
         if (audio)
             Shape(root, "protocolVersion", "ok", "format", "sampleFrames", "sampleRate", "channels");
         else
-            Shape(root, "protocolVersion", "ok", "format", "width", "height");
-        if (root.GetProperty("protocolVersion").GetInt32() != 1 ||
+            Shape(root, "protocolVersion", "ok", "format", "width", "height", "thumbnailRgb");
+        if (root.GetProperty("protocolVersion").GetInt32() != 2 ||
             !root.GetProperty("ok").GetBoolean() || root.GetProperty("format").GetString() != format)
             throw new InvalidOperationException("Invalid media response.");
         Audio? audioInfo = null;
         Image? imageInfo = null;
+        byte[]? thumbnail=null;
         if (audio)
         {
             var rate = root.GetProperty("sampleRate").GetInt32();
@@ -88,9 +90,13 @@ internal static class WorkerMedia
             if (width is < 1 or > 8192 || height is < 1 or > 8192 || (long)width * height > 33554432)
                 throw new InvalidOperationException("Invalid decoded image bounds.");
             imageInfo = new(width, height);
+            var pixels=root.GetProperty("thumbnailRgb");
+            if(pixels.ValueKind!=JsonValueKind.String || !pixels.TryGetBytesFromBase64(out thumbnail) ||
+                thumbnail is null || thumbnail.Length!=ThumbnailBytes)
+                throw new InvalidOperationException("Invalid thumbnail raster.");
         }
-        return new Result(1, true, "mediaInspection", format,
-            expectedHash, size, audioInfo, imageInfo);
+        return new Result(2, true, "mediaInspection", format,
+            expectedHash, size, audioInfo, imageInfo, thumbnail);
     }
 
     internal static async Task<long> CheckDigestAsync(string path, string expected, long maxBytes, CancellationToken ct)

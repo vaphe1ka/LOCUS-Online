@@ -126,6 +126,9 @@ internal static class MapPublication
                 ("bytes", package.Archive.Bytes), ("title", inspection.Title), ("artist", inspection.Artist),
                 ("mapper",inspection.Mapper),("tags",inspection.Tags.ToArray()),("frames", audio.SampleFrames), ("rate", audio.SampleRate), ("channels", audio.Channels),
                 ("version", inspection.DifficultyVersion));
+            if(package.Thumbnail is { } thumb)
+                await Execute("UPDATE map_publications SET thumbnail_sha256=@hash WHERE id=@id",
+                    ("hash",thumb.Sha256),("id",publicationId));
             foreach (var file in package.Files)
                 await Execute("""
                     INSERT INTO map_publication_files(publication_id,name,sha256,bytes)

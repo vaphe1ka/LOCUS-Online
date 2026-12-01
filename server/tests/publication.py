@@ -55,6 +55,10 @@ set_id = first["setId"]
 archive_hash = hashlib.sha256(good.read_bytes()).hexdigest()
 assert sql(f"SELECT archive_sha256 FROM map_publications WHERE id='{package}'") == archive_hash
 assert sql(f"SELECT count(*) FROM map_publication_files WHERE publication_id='{package}'") == "4"
+thumbnail=sql(f"SELECT thumbnail_sha256 FROM map_publications WHERE id='{package}'")
+assert len(thumbnail)==64
+pixels=(root/"objects"/thumbnail[:2]/thumbnail).read_bytes()
+assert len(pixels)==192*108*3 and hashlib.sha256(pixels).hexdigest()==thumbnail
 assert sql(f"""SELECT count(*) FROM revisions WHERE id='{revision}' AND
  package_publication_id='{package}' AND is_current AND NOT ranked AND publication='published'
  AND audio_duration_ms=3000 AND package_key='sha256/{archive_hash}'""") == "1"
