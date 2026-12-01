@@ -79,7 +79,7 @@ def request(path="/api/v1/me", bearer=None, expected=200, method="GET", data=Non
         response = error
     with response:
         assert response.code == expected, (path, response.code, expected, response.read())
-        if path == "/api/v1/me" or path.startswith(("/api/v1/map-publications/", "/api/v1/attempts/", "/api/v1/revisions/", "/api/v1/maps/downloadable")):
+        if path == "/api/v1/me" or path.startswith(("/api/v1/map-publications/", "/api/v1/attempts/", "/api/v1/revisions/", "/api/v1/maps/downloadable", "/api/v1/me/sets")):
             assert response.headers.get("Cache-Control") == "no-store"
         if expected == 401:
             assert response.headers.get("WWW-Authenticate", "").startswith("Bearer")
@@ -184,7 +184,33 @@ def publication_tests(env, valid):
     for _ in range(5):
         upload(route(), b"wrong content", expected=400, digest=wrong)
     upload(route(), good, expected=429)
-    print("Authenticated publication ingress passed.")
+    # The current identity is discoverable independently of the original job.
+    library = "/api/v1/me/sets"
+    request(library, expected=401)
+    request(library, token("disabled"), 403)
+    request(library + "?limit=0", valid, 400)
+    request(library + "?limit=101", valid, 400)
+    own = request(library + "?limit=1", valid)
+    assert len(own["items"]) == 1 and own["next"] is None
+    entry = own["items"][0]
+    assert entry["publicationId"] == done["publicationId"]
+    assert entry["authoringId"] and entry["title"]
+    assert request(library + "?after=" + entry["setId"], valid) == {"items": [], "next": None}
+    detail_route = library + "/" + entry["setId"]
+    detail = request(detail_route, valid)
+    assert {k: detail[k] for k in entry} == entry
+    assert len(detail["difficulties"]) == 1
+    chart = detail["difficulties"][0]
+    assert len(chart["authoringId"]) == 32 and len(chart["gameplaySha256"]) == 64
+    assert not chart["ranked"]
+    assert request(library, beta_token) == {"items": [], "next": None}
+    request(detail_route, beta_token, 404)
+    request(detail_route, expected=401)
+    request(library + "/" + str(uuid.uuid4()), valid, 404)
+    request(library + "/10000000-0000-0000-0000-000000000001", valid, 404)
+    # A foreign cursor cannot reveal the ordering of someone else's sets.
+    assert request(library + "?after=10000000-0000-0000-0000-000000000001", beta_token) == {"items": [], "next": None}
+    print("Authenticated publication ingress and owner library passed.")
     return done["publicationId"]
 
 def delivery_tests(valid):

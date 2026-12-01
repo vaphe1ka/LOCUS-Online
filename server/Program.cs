@@ -107,6 +107,7 @@ app.Use(async (context, next) =>
 {
     if (context.Request.Path.Equals("/api/v1/me", StringComparison.OrdinalIgnoreCase) ||
         context.Request.Path.Equals("/api/v1/me/", StringComparison.OrdinalIgnoreCase) ||
+        context.Request.Path.StartsWithSegments("/api/v1/me/sets", StringComparison.OrdinalIgnoreCase) ||
         context.Request.Path.StartsWithSegments("/api/v1/map-publications", StringComparison.OrdinalIgnoreCase) ||
         context.Request.Path.StartsWithSegments("/api/v1/attempts", StringComparison.OrdinalIgnoreCase) ||
         context.Request.Path.StartsWithSegments("/api/v1/revisions", StringComparison.OrdinalIgnoreCase) ||
@@ -119,6 +120,7 @@ app.UseAuthentication();
 app.UseAuthorization();
 ReadApi.Map(app);
 PlayerAuth.Map(app);
+OwnerLibraryApi.Map(app);
 PublicationApi.Map(app);
 AttemptApi.Map(app);
 MapDelivery.Map(app);

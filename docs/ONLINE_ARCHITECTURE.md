@@ -419,6 +419,14 @@ before transmission, rewinds the same handle, and sends 64 KiB chunks
 through the existing authenticated TLS request path. Replay buffer limits
 are unchanged. The editor uses this transport for publication; the server has durable admission, but the client has no persistent publication outbox. The portable publication receipt parser now validates exact request UUID, archive digest/size, job identity, state, run count and publication identity. The account worker exposes one owner-scoped publication operation and explicit status refresh/retry; it reconciles with GET before any PUT and preserves the last known receipt on failure. The native editor SET panel now exposes PUBLISH for a saved managed set, rejects dirty workspaces, captures the set identity and exports on a separate background task using the same locked disk-only export path as local package export. It hashes the private staging archive, binds it to the initiating login, submits through the account worker and polls pending status every three seconds. RETRY preserves the UUID and known receipt. Terminal state or logout releases the staging file after network operations drain. One publication per active login; no persistent restart recovery, orphan staging GC, or live upload progress yet. HTTP ingress remains opt-in on the private loopback stand.
 
+Owner-scoped current publication reads are implemented at
+`GET /api/v1/me/sets` and `GET /api/v1/me/sets/{id}`: keyset list by
+stable authoring ID, server set/package IDs, and a single-snapshot detail
+with all current difficulty/revision and authoring IDs. Active player
+authorization and no-store apply independently of upload opt-in. No
+historical or synthetic rows; foreign set detail is 404. Native editor
+consumption and persistent publication outbox remain pending.
+
 ## 7. Foundation status and active roadmap
 
 W0–W6 are historical foundation milestones. They describe implemented private

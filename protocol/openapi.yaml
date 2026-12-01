@@ -54,6 +54,70 @@ paths:
                   createdAt: {type: string, format: date-time}
         '401': {description: Missing or invalid access token, or authentication disabled}
         '403': {description: Missing player scope, unmapped identity or inactive player}
+  /api/v1/me/sets:
+    get:
+      operationId: listOwnSets
+      security:
+        - PlayerBearer: []
+      description: Current package-backed published sets owned by the active player, ordered by immutable authoring ID. Synthetic rows and historical packages excluded. Unknown or foreign cursor yields an empty page.
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - name: after
+          in: query
+          description: Server set UUID returned as next by the previous page
+          schema: {type: string, format: uuid}
+      responses:
+        '200':
+          description: Owner-scoped live page; no-store
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, next]
+                properties:
+                  items:
+                    type: array
+                    maxItems: 100
+                    items: {$ref: '#/components/schemas/OwnSet'}
+                  next: {type: [string, 'null'], format: uuid}
+        '400': {description: Invalid limit or cursor}
+        '401': {description: Missing or invalid access token}
+        '403': {description: Player authorization denied}
+  /api/v1/me/sets/{id}:
+    get:
+      operationId: ownSetDetail
+      security:
+        - PlayerBearer: []
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: Current set and all current difficulty identities in one snapshot; no-store
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/OwnSet'
+                  - type: object
+                    required: [difficulties]
+                    properties:
+                      difficulties:
+                        type: array
+                        minItems: 1
+                        maxItems: 254
+                        items:
+                          type: object
+                          required: [difficultyId, authoringId, revisionId, title, gameplaySha256, ranked]
+                          properties:
+                            difficultyId: {type: string, format: uuid}
+                            authoringId: {type: string, pattern: '^[0-9a-f]{32}$'}
+                            revisionId: {type: string, format: uuid}
+                            title: {type: string}
+                            gameplaySha256: {type: string, pattern: '^[0-9a-f]{64}$'}
+                            ranked: {type: boolean}
+        '401': {description: Missing or invalid access token}
+        '403': {description: Player authorization denied}
+        '404': {description: Unknown, foreign, or no current package-backed set}
   /api/v1/map-publications/{requestId}:
     parameters:
       - name: requestId
@@ -497,6 +561,15 @@ components:
       required: true
       schema: {type: string, format: uuid}
   schemas:
+    OwnSet:
+      type: object
+      required: [setId, authoringId, publicationId, title, artist]
+      properties:
+        setId: {type: string, format: uuid}
+        authoringId: {type: string}
+        publicationId: {type: string, format: uuid}
+        title: {type: string}
+        artist: {type: string}
     RevisionPackage:
       type: object
       required: [revisionId, difficultyId, setId, publicationId, authoringDifficultyId, gameplaySha256, manifestSha256, chartSha256, audioSha256, archiveSha256, archiveBytes, audioDurationMs, difficultyVersion]

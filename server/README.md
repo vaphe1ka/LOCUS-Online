@@ -88,6 +88,17 @@ production deployment and immediate session revocation remain pending. CI uses a
 disposable HTTPS discovery issuer and test signing keys, never a production
 validation bypass.
 
+The authenticated owner library is available at `GET /api/v1/me/sets`
+(limit 1–100, default 50, cursor `after` is the preceding page's server
+set UUID) and `GET /api/v1/me/sets/{id}`. Lists use the stable authoring-ID
+order and return the current package publication UUID. Detail returns all
+current server difficulty/revision IDs alongside local authoring IDs and
+gameplay digests in one SQL snapshot. Foreign/missing details return 404;
+foreign/missing cursors return an empty page. Synthetic developer rows and
+historical packages are excluded. Both reads require an active player and
+are no-store. Editor integration and optimistic publication updates remain
+W7.2/W7.3 work.
+
 ## Operator worker commands
 
 Build the portable worker as described in [workers](../workers/README.md).
