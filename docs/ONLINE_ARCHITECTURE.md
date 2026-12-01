@@ -287,7 +287,7 @@ difficulty before returning validated chart objects. Normal failed
 installations leave no new receipt; a complete unreferenced blob or
 crash-leftover staging directory can remain. This is not protection
 against an attacker controlling the local account/filesystem, and no
-power-loss durability or physical disk quota is claimed. Client cache GC and broad desktop/server decoder parity remain unverified; activation checks the selected audio duration. The
+power-loss durability or filesystem-enforced quota is claimed. Archive admission is bounded to 8 GiB and 4096 archives per origin with a free-space reserve, under an exclusive per-origin transfer lock. Verified temporary archives are adopted rather than copied again. Client cache GC and broad desktop/server decoder parity remain unverified; activation checks the selected audio duration. The
 account worker now accepts a single typed map-fetch operation for
 its active player. It prioritizes due credential refresh before
 starting a queued fetch; a long download can defer refresh until
@@ -299,7 +299,7 @@ No bearer, arbitrary URL or filesystem target is supplied by the UI.
 Cancellation and logout invalidate results, and normal temporary
 files are cleaned; a commit already in progress may leave verified
 shared cache content. HTTP authorization errors and rate limits
-surface without an automatic retry. Offline local play is unchanged.
+surface without an automatic retry. Explicit DOWNLOAD persists one exact pending revision descriptor per authenticated player and origin before transferring archive bytes. Recovered requests start paused; retry reauthorizes the same immutable identity, discard removes only the request, and logout clears the visible queue without deleting the durable request. Transfer progress distinguishes resolving, downloading and verifying. Offline local play is unchanged.
 The authenticated downloadable catalog uses the same publication visibility
 predicate as archive delivery. Schema 20 stores validated mapper and tags
 on immutable publications and the current set projection; older snapshots
@@ -323,9 +323,9 @@ UUID rather than a mutable row index. Authenticated set detail returns all
 current deliverable difficulties (bounded to 254), publication identity,
 size, mapper, publisher and tags in one response; common metadata is not
 duplicated per difficulty. Fresh metadata is still required before download
-or attempt issuance. Safe thumbnail support remains pending.
+or attempt issuance. Schema 22 binds an optional 192×108 RGB24 thumbnail digest to each publication. The isolated media worker protocol 2 produces fixed-size pixels; the authenticated endpoint rechecks current visibility and verifies the object. The client verifies exact length and SHA-256, then uploads raw pixels to the GPU. Missing thumbnails (including older publications) have a fallback; the client never decodes arbitrary thumbnail image files.
 
-The native ONLINE RmlUi screen is accessible from the signed-in Home account panel. It shows search, status and star filters, ordering, first/next navigation, selected revision and full set details, download status and cancellation.
+The native ONLINE RmlUi screen is accessible from the signed-in Home account panel. It shows search, status and star filters, ordering, first/next navigation, selected revision and full set details, download progress, cancellation and pending-download retry/discard.
 
 The presenter uses immutable page snapshots, escapes remote text, and binds selection to revision UUID and page generation. Leaving the screen cancels pending operations.
 

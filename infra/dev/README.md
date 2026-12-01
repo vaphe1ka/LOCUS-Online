@@ -171,7 +171,7 @@ bash infra/dev/stand.sh status
 curl --fail https://127.0.0.1:5445/api/v1/maps
 ```
 
-Expect schemaVersion 21 and a catalog containing LOCUS Test Pulse. Do not
+Expect schemaVersion 22 and a catalog containing LOCUS Test Pulse. Do not
 use `curl -k`. On Windows, the same HTTPS readiness URL must be trusted
 and reachable before launching the game.
 
@@ -290,4 +290,13 @@ ordering and NEXT with the same query. VIEW SONG SET shows all current
 difficulties, mapper, publisher, tags and download size. Rapidly issue a
 new search while a previous one loads; old results must not reappear.
 Withdraw the set and verify another account cannot find or open it.
-Thumbnail acceptance is pending. The 10k-set fixture is isolated in backend CI.
+Publish a set with background art and verify the thumbnail appears in its
+set detail; maps without art and old publications have a fallback. The
+10k-set fixture is isolated in backend CI.
+
+For W8.2, interrupt a DOWNLOAD during transfer, restart and sign in to the
+same account. Verify RETRY DOWNLOAD resumes the same immutable request,
+progress reaches verifying/installed, and DISCARD REQUEST removes only the
+pending request. Sign in as the other account and confirm no pending request
+leaks. Repeat a completed download to exercise the verified archive cache.
+Ordinary PLAY library integration is not yet implemented.

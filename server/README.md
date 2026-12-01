@@ -31,7 +31,7 @@ dotnet run --project server
 Default URL: http://127.0.0.1:5080. Do not expose externally. The migration
 is explicit, transactionally applied under an advisory lock, and records
 a checksum. Re-running it is safe; an incompatible migration history
-fails. The schema is now version 21. Numbered embedded migrations are append-only;
+fails. The schema is now version 22. Numbered embedded migrations are append-only;
 a valid older prefix is upgraded atomically. Gaps, unknown versions and
 checksum mismatches are rejected. Readiness checks the complete history,
 not just its largest version. Production will require distinct migration
@@ -553,15 +553,14 @@ downloadable endpoint excludes synthetic and non-deliverable publications.
 254 current deliverable difficulties, sorted by stars and UUID. No per-map
 queries or unbounded catalog responses. Catalog pages do not guarantee
 storage availability; exact download rechecks it. The client validates
-and reads 50 entries per page via its account worker. Safe thumbnail
-delivery is not implemented yet.
+and reads 50 entries per page via its account worker. Schema 22 adds optional publication thumbnails. The isolated media worker protocol 2 emits fixed 192×108 RGB24 pixels; the authenticated thumbnail route is publication-bound, checks current visibility, and serves exactly 62208 SHA-256-verified bytes. Older publications without thumbnails return no thumbnail until republished.
 
-The native ONLINE screen is available from the signed-in Home account panel, with first/next pages, selected revision details, download and cancel controls. Installed maps are not playable from that screen yet.
+The native ONLINE screen is available from the signed-in Home account panel, with first/next pages, selected revision details, download and cancel controls. Verified cached revisions can launch from that screen; ordinary PLAY library integration is separate W8.3 work.
 
 The portable client can now prepare an owned extraction lease with exact
 revision identity and authoritative chart bounds. The desktop activation
 adapter compares decoder duration before committing chart/audio state.
-The ONLINE screen uses both for gameplay, with explicit retry of ambiguous issuance. Results are not submitted or saved to local history yet.
+The ONLINE screen uses both for gameplay, with explicit retry of ambiguous issuance. Online results are submitted through the durable replay outbox; local-only history remains a separate identity domain.
 
 The client attempt issue contract now supports authenticated bounded JSON PUT,
 cryptographic request IDs and strict immutable receipt validation. An issued
