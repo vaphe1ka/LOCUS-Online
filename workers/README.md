@@ -39,7 +39,7 @@ CPU, memory, process, disk and wall-time budgets.
 Do not pass worker error text directly to public HTTP clients.
 
 - `inspect`: extracts store-only archive, validates all charts against
-  shared timing, returns authoring IDs, titles, asset SHA-256/size and
+  shared timing, returns authoring IDs, titles, mapper, tags, asset SHA-256/size and
   each difficulty's effective gameplay digest, physical stars and key
   count. `kind: "packageInspection"`, `mediaValidated: false`. No full
   media decode in this process, duration verification, ownership or publication.

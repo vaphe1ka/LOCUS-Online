@@ -540,10 +540,21 @@ No public score approval workflow or web frontend yet.
 Private filesystem blob storage is implemented; production S3-compatible
 storage and lifecycle controls remain pending.
 GET /api/v1/maps/downloadable is available with delivery opt-in and active
-player authorization. It uses the existing keyset pagination and map DTO,
-but excludes synthetic and non-deliverable publications. Catalog pages do
-not guarantee storage availability; exact download rechecks it. The
-client validates and reads 50 entries per page via its account worker.
+player authorization. Both map-list endpoints accept `q` (literal Unicode
+substring, max 128 code points), `status=all|ranked|unranked`,
+`minStars`/`maxStars`, `sort=id|stars-asc|stars-desc`, `setId`,
+`limit` and `after`. The latter is the last returned revision UUID.
+The anchor must still match the filter; an obsolete anchor gives an empty
+page. Schema 20 adds indexed NFC/lowercase search across title, artist,
+mapper and tags. Mapper/tags come from the validated worker protocol 2
+manifest and are empty for old publications until republished. The
+downloadable endpoint excludes synthetic and non-deliverable publications.
+`GET /api/v1/maps/sets/{id}` returns common set metadata and at most
+254 current deliverable difficulties, sorted by stars and UUID. No per-map
+queries or unbounded catalog responses. Catalog pages do not guarantee
+storage availability; exact download rechecks it. The client validates
+and reads 50 entries per page via its account worker. Safe thumbnail
+delivery is not implemented yet.
 
 The native ONLINE screen is available from the signed-in Home account panel, with first/next pages, selected revision details, download and cancel controls. Installed maps are not playable from that screen yet.
 

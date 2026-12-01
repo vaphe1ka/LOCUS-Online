@@ -171,7 +171,7 @@ bash infra/dev/stand.sh status
 curl --fail https://127.0.0.1:5445/api/v1/maps
 ```
 
-Expect schemaVersion 15 and a catalog containing LOCUS Test Pulse. Do not
+Expect schemaVersion 21 and a catalog containing LOCUS Test Pulse. Do not
 use `curl -k`. On Windows, the same HTTPS readiness URL must be trusted
 and reachable before launching the game.
 
@@ -282,3 +282,12 @@ has a pending intent/replay, and back to A; neither account may see or mutate
 the other's pending work. Repeated abandoned unused attempts must not exhaust
 the active-attempt quota. Accepted score history must remain unchanged after
 retry, cancellation or restart. Record the real Windows/WSL results separately.
+
+For W8.1, publish a set with several difficulties, mapper and Unicode tags.
+Search by title/artist/mapper/tag, including Cyrillic and decomposed accents;
+verify literal percent/underscore matching, rank and star filters, star
+ordering and NEXT with the same query. VIEW SONG SET shows all current
+difficulties, mapper, publisher, tags and download size. Rapidly issue a
+new search while a previous one loads; old results must not reappear.
+Withdraw the set and verify another account cannot find or open it.
+Thumbnail acceptance is pending. The 10k-set fixture is isolated in backend CI.

@@ -560,7 +560,7 @@ paths:
   /api/v1/rankings/players:
     get:
       operationId: globalPlayerRanking
-      description: Ranking V1 snapshot, best positive approved Performance V2 score per active ranked competition, weighted top 100 (0.95 decay, no bonus), rounded to six decimals. Descending total PP then player UUID. Inactive players excluded on read.
+      description: Ranking V1 snapshot, best positive approved Performance V4 score per active ranked competition, weighted top 100 (0.95 decay, no bonus), rounded to six decimals. Descending total PP then player UUID. Inactive players excluded on read.
       parameters:
         - $ref: '#/components/parameters/Limit'
       responses:
@@ -573,7 +573,7 @@ paths:
                 required: [rankingVersion, performanceVersion, refreshedAt, items]
                 properties:
                   rankingVersion: {const: 1}
-                  performanceVersion: {const: 2}
+                  performanceVersion: {const: 4}
                   refreshedAt: {type: string, format: date-time}
                   items:
                     type: array
@@ -609,7 +609,7 @@ paths:
   /api/v1/players/{id}/profile:
     get:
       operationId: playerProfile
-      description: Public active player, count of active ranked competitions with an approved Performance V2 score, and top 10 best results (one per competition, PP then accuracy then attempt ID). No private history or aggregate PP.
+      description: Public active player, count of active ranked competitions with an approved Performance V4 score, and top 10 best results (one per competition, PP then accuracy then attempt ID). No private history or aggregate PP.
       parameters:
         - $ref: '#/components/parameters/Id'
       responses:
@@ -624,7 +624,7 @@ paths:
                   id: {type: string, format: uuid}
                   displayName: {type: string}
                   createdAt: {type: string, format: date-time}
-                  performanceVersion: {const: 2}
+                  performanceVersion: {const: 4}
                   rankedRevisions: {type: integer, minimum: 0, format: int64}
                   items:
                     type: array
@@ -705,7 +705,7 @@ paths:
                 required: [revisionId, performanceVersion, items]
                 properties:
                   revisionId: {type: string, format: uuid}
-                  performanceVersion: {const: 2}
+                  performanceVersion: {const: 4}
                   items:
                     type: array
                     items: {$ref: '#/components/schemas/Score'}

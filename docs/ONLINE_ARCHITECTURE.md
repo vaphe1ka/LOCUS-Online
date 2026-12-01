@@ -301,16 +301,31 @@ files are cleaned; a commit already in progress may leave verified
 shared cache content. HTTP authorization errors and rate limits
 surface without an automatic retry. Offline local play is unchanged.
 The authenticated downloadable catalog uses the same publication visibility
-predicate as archive delivery, with keyset UUID pagination. The native
-worker reads bounded pages of 50 entries, validates exact schema, UUID
-ordering and advancing cursors, and publishes immutable shared page
-snapshots. One content operation is admitted at a time; cancellation or
-failure preserves the previous page, logout clears it. Selection binds
-the visible page generation and revision UUID rather than a mutable row
-index. Pages are live, not a cross-request database snapshot; fresh
-metadata is still required before downloading.
+predicate as archive delivery. Schema 20 stores validated mapper and tags
+on immutable publications and the current set projection; older snapshots
+have empty credits/tags until republished. A maintained NFC-normalized,
+case-folded-by-database-lower search projection has a partial PostgreSQL
+trigram GIN index. Literal substring matching escapes SQL LIKE wildcard
+characters; filter/sort fragments are allowlisted and input values bound.
+Rank and star filters use indexed current rows. Sorting uses revision UUID,
+or stars plus UUID as a unique tie breaker. The next cursor is the final
+revision ID, resolved against the same filtered query in one statement;
+a vanished or no-longer-matching anchor returns an empty page. Pages are
+live, not a cross-request database snapshot.
 
-The native ONLINE RmlUi screen is accessible from the signed-in Home account panel. It shows the current page, revision details, first/next navigation, download status and cancellation.
+The native worker reads bounded pages of 50 entries, validates exact schema,
+ordering, filters and advancing cursors, and publishes immutable shared
+page snapshots. New searches clear previous results and supersede active
+requests without blocking the render thread or resetting a cancellation
+token still in use. Next-page requests preserve their query. Logout clears
+the query and page. Selection binds the visible page generation and revision
+UUID rather than a mutable row index. Authenticated set detail returns all
+current deliverable difficulties (bounded to 254), publication identity,
+size, mapper, publisher and tags in one response; common metadata is not
+duplicated per difficulty. Fresh metadata is still required before download
+or attempt issuance. Safe thumbnail support remains pending.
+
+The native ONLINE RmlUi screen is accessible from the signed-in Home account panel. It shows search, status and star filters, ordering, first/next navigation, selected revision and full set details, download status and cancellation.
 
 The presenter uses immutable page snapshots, escapes remote text, and binds selection to revision UUID and page generation. Leaving the screen cancels pending operations.
 
