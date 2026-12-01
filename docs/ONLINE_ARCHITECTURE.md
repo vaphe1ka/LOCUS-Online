@@ -390,7 +390,7 @@ An API crash can still leave uploading until all API writers are stopped and an 
 
 No automatic retry occurs in the transport.
 
-Abandoned issued server attempts still consume quota until expiry; durable issuance retry journal and server abandonment are not implemented.
+Before issuing an attempt the account worker atomically persists `outbox/<owner>/attempt.json` in the API-origin-specific store. The versioned journal binds the exact UUID, revision, gameplay digest, duration, rate and mods. An exclusive file lease protects the journal across processes and live play. Explicit retry reuses the same request; a new request first reconciles the previous journal. On restart or return to an account, recovery prefers a valid durable replay over cancellation. A corrupt replay or journal is retained and reported, never silently replaced. Otherwise recovery sends the same issuance settings to `PUT /api/v1/attempts/{requestId}/abandon`: 200 confirms abandonment of an issued unused attempt, 204 records an opaque pre-issuance tombstone, and 409 triggers receipt reconciliation without deleting accepted replay data. Late issuance of a tombstoned UUID conflicts. Unused abandoned/expired/revoked attempts release admission capacity; daily admission caps apply. Terminal receipts remain retained for idempotency; storage retention is W11. QUEUE reports recovery status. A crash before replay persistence can still lose an unsaved trace.
 
 The native online catalog now offers fixed 50–150% rates and all non-assisted modifiers via the shared PlayMods registry, conflict rules and rate helpers.
 

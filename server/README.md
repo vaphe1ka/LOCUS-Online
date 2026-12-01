@@ -402,12 +402,19 @@ the upload fails. Exact retries return state without another write.
 No worker is run in the HTTP process.
 
 The initial private budgets are four active attempts per account,
-32 retained attempts per account and 1024 globally; 32 pending replay
+32 retained attempts with replay data per account and 1024 globally;
+128 new attempt identities per account and 4096 globally per rolling 24 hours
+(including pre-issuance abandonment tombstones); 32 pending replay
 jobs globally, two per account; retained replay references are capped
 at 2 GiB globally and 128 MiB per account. Both map and replay uploads
 share the same two global / one per-account simultaneous upload slots.
-Expired or terminal attempts remain retained until a proper lifecycle
-policy exists. A crashed upload can be explicitly marked failed only
+Unused attempts stop consuming admission capacity after abandonment,
+expiry or revocation; immutable receipts and tombstones remain stored for
+idempotency until a proper lifecycle policy exists. An authenticated
+`PUT /api/v1/attempts/{requestId}/abandon` with the original issuance JSON
+returns 200 for an abandoned issued attempt, 204 for a pre-issuance tombstone,
+or 409 for conflicting settings or reserved/accepted replay. Tombstones are
+owner-scoped and do not resolve hidden revision identities. A crashed upload can be explicitly marked failed only
 after stopping all API writers and reconciling the store:
 
 ```sh
@@ -550,8 +557,12 @@ cryptographic request IDs and strict immutable receipt validation. An issued
 receipt is required for launch; expired or consumed attempts cannot restart.
 The account worker now prepares the revision, refreshes when due, issues
 an attempt, and offers a one-shot owner-bound launch lease. Explicit retry
-retains the exact request UUID in memory after ambiguous issue errors.
-No automatic retry, durable request journal or server abandonment is implemented yet.
+retains the exact request UUID after ambiguous issue errors. The worker
+persists the immutable owner/origin attempt journal before issuance, with an
+exclusive lease during playback. Recovery reconciles an unfinished request
+on restart or account return, preferring durable local replay data; otherwise
+it abandons the unused attempt idempotently. QUEUE reports recovery errors.
+No transport-level automatic retry is performed.
 
 Portable replay outbox records now persist the issued attempt and exact LOCREP04 bytes with SHA-256, separated by API origin and owner. Reopening validates the envelope; only a matching durable server receipt permits removal. Authenticated binary PUT and GET-before-upload reconciliation are implemented in the native transport and Windows backend adapters. Gameplay capture and worker scheduling now save completed live traces on the account worker and resume owner-scoped uploads after login. Result presentation distinguishes local persistence, server acceptance and verification. While Results is open, the account worker reconciles the accepted attempt and replay digest, then retrieves the verified score and presents authoritative PP, grades and timing statistics with separate rank approval. Leaving Results stops that watch; historical online results are available through the native ONLINE / SCORES tab. The native QUEUE tab shows pending replay UUIDs and last observed status, supports manual reconciliation and confirmed local discard without mutating server scores. Interrupted or invalid upload bodies now consume one of three reservations; before expiry the same immutable digest and length can be retried. Retained bytes are counted once, and the original attempt remains the only score identity. Terminal verifier failures and exhausted upload budgets remain terminal. After an API crash, operator reconciliation with all API writers stopped is still required.
 

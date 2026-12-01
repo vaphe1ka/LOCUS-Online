@@ -273,3 +273,12 @@ Then use RESTORE ONLINE as A. The same published package is available,
 but is unranked; previously approved scores remain historical. Check the
 owner list while withdrawn and repeat with a queued upload or replay.
 Individual difficulty removal is a full saved snapshot update for now.
+
+For W7.5, disconnect before and immediately after attempt issuance, then retry
+with the same UUID or quit and reconnect. Repeat quitting mid-play and restarting
+before replay upload; verify QUEUE reconciles the old attempt before a new launch.
+A durable replay must be uploaded rather than abandoned. Switch to B while A
+has a pending intent/replay, and back to A; neither account may see or mutate
+the other's pending work. Repeated abandoned unused attempts must not exhaust
+the active-attempt quota. Accepted score history must remain unchanged after
+retry, cancellation or restart. Record the real Windows/WSL results separately.
