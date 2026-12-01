@@ -69,10 +69,19 @@ def generate(root):
     username = "playtester"
     password = secrets.token_urlsafe(24)
     realm = json.loads((REPO / "infra/identity/locus-realm.json").read_text(encoding="utf-8"))
-    realm["users"] = [{"id": subject, "username": username, "enabled": True,
-                       "firstName": "LOCUS", "lastName": "Tester",
-                       "email": "playtester@example.test", "emailVerified": True,
-                       "credentials": [{"type": "password", "value": password, "temporary": False}]}]
+    second_subject = str(uuid.uuid4())
+    second_username = "playtester2"
+    second_password = secrets.token_urlsafe(24)
+    realm["users"] = [
+        {"id": account_subject, "username": account_name, "enabled": True,
+         "firstName": "LOCUS", "lastName": "Tester",
+         "email": account_name + "@example.test", "emailVerified": True,
+         "credentials": [{"type": "password", "value": account_password, "temporary": False}]}
+        for account_subject, account_name, account_password in (
+            (subject, username, password),
+            (second_subject, second_username, second_password),
+        )
+    ]
     write(identity / "realm.json", json.dumps(realm))
     values = {
         "LOCUS_DEV_DB_PASSWORD": secrets.token_hex(24),
@@ -83,11 +92,13 @@ def generate(root):
         "LOCUS_DEV_API_CERT": str(api / "tls.crt"),
         "LOCUS_DEV_API_KEY": str(api / "tls.key"),
         "LOCUS_DEV_SUBJECT": subject,
+        "LOCUS_DEV_SECOND_SUBJECT": second_subject,
         "LOCUS_DEV_DEMO_REQUEST": str(uuid.uuid4()),
     }
     write(target / "env.sh", "".join("export " + k + "=" + shlex.quote(v) + "\n"
                                       for k, v in values.items()))
     write(target / "login.txt", "Username: " + username + "\nPassword: " + password + "\n")
+    write(target / "login2.txt", "Username: " + second_username + "\nPassword: " + second_password + "\n")
     write(target / "generated", "1\n")
     return target
 

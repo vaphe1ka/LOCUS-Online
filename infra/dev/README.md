@@ -21,7 +21,7 @@ bash infra/dev/stand.sh build
 bash infra/dev/stand.sh prepare
 ```
 
-`init` creates unique DB/admin/test-user credentials, a 90-day private CA,
+`init` creates unique DB/admin/two test-user credentials, a 90-day private CA,
 two separate loopback TLS certificates and an imported invite-only realm.
 The CA signing key is discarded after issuance. No committed credentials,
 password grant, certificate bypass or public listener is introduced.
@@ -44,12 +44,16 @@ Import-Certificate -FilePath C:\\path\\to\\ca.crt -CertStoreLocation Cert:\\Curr
 ```
 
 `prepare` starts the private database/identity, mounts the bounded stage,
-migrates, provisions the generated subject, creates the original demo
+migrates, provisions both generated subjects, creates the original demo
 pack and enqueues it using a persistent request UUID. It is safe to rerun
 against the same intact bootstrap and volumes. The credentials and all
 private keys remain under the private bootstrap directory. Read the
-locally generated `bootstrap/login.txt` for the test user's password.
-Do not share or commit that file or `bootstrap/env.sh`. The identity
+locally generated `bootstrap/login.txt` (player A, TestPlayer) and
+`bootstrap/login2.txt` (player B, TestPlayer2). Only A owns the initial demo.
+Do not share or commit either login file or `bootstrap/env.sh`.
+Existing generated single-account stands remain usable: do not regenerate
+their realm or credentials. Create B via the manual Keycloak/provision
+procedure in section 2; use a different immutable subject and handle. The identity
 container gets only its own TLS material and imported realm. Start the
 API and scheduler as described in step 3, then use `test_online.bat`.
 CI exercises the same generated realm and separate identity/API TLS leaves through real Keycloak browser-code/PKCE, refresh rotation and authenticated HTTPS /me. The first boot still requires a functioning Linux Docker Engine and
@@ -161,7 +165,7 @@ reconciles the same request if a transport error occurs. The first UI supports
 one publication in the active login; no crash/restart recovery yet. Check:
 
 ```sh
-curl --fail https://127.0.0.1:5445/health/ready
+bash infra/dev/stand.sh status
 curl --fail https://127.0.0.1:5445/api/v1/maps
 ```
 
@@ -197,7 +201,10 @@ The first physical Windows/WSL playtest succeeded: sign-in, catalog/download,
 HD gameplay, replay submission and a server-verified result (10.7 PP).
 The following broader scenarios have not all been confirmed manually.
 
-- Sign in from HOME using the test user's browser login, not the admin.
+- Sign in from HOME as A, not the admin. Save and publish a disposable
+  editor set, wait for PUBLISHED, then sign out. Sign in as B (switch the
+  browser identity if necessary), find and download A's publication.
+  Verify B's profile has a distinct server player UUID.
 - Open ONLINE MAPS; select Test Pulse, download and play NM. Complete the
   chart; Results should progress from saving/pending to accepted and
   SERVER VERIFIED, with PP and NOT RANK APPROVED.
@@ -232,9 +239,20 @@ bash infra/dev/stand.sh stop-services
 bash infra/dev/stand.sh unmount --scheduler-stopped
 ```
 
-Next session: services, storage, scheduler and api. Rebuild after updating
-source and migrate before starting the API/scheduler. Do not re-provision
-or publish the sample on every start. If a worker or upload crashed, use
+Next session, from the same Linux checkout and with the same private root:
+```sh
+bash infra/dev/stand.sh services
+bash infra/dev/stand.sh storage
+```
+For an update, stop both foreground processes first, run
+`git pull --ff-only`, then `bash infra/dev/stand.sh build` and
+`bash infra/dev/stand.sh migrate` with the database running. Start the
+scheduler and API in separate terminals as in section 3; run
+`bash infra/dev/stand.sh status` in a third terminal to inspect containers,
+stage and trusted HTTPS readiness. Status exits nonzero if identity or API
+HTTPS checks fail; scheduler health is checked in its own terminal.
+Verify after restart that both accounts, A's publication and B's verified
+history remain accessible. Do not re-provision or publish the sample on every start. If a worker or upload crashed, use
 the documented explicit reconciliation procedures in [server README](../../server/README.md).
 No script clears a dirty workspace, deletes volumes, changes OS trust or
 automatically grants Docker access. This is a private integration harness;

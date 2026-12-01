@@ -58,6 +58,10 @@ def provision(sub, name, success=True):
     return str(uuid.UUID(r.stdout.strip())) if success else None
 
 player = provision(subject, "KeycloakCI")
+second_user = realm["users"][1]
+second_subject = str(uuid.UUID(second_user["id"]))
+second_player = provision(second_subject, "KeycloakCI2")
+assert second_player != player and second_subject != subject
 provision(subject, "DuplicateSubject", False)
 provision(str(uuid.uuid4()), "keycloakci", False)
 provision("bad subject", "InvalidSubject", False)
@@ -87,7 +91,7 @@ def form(values):
 def b64(raw):
     return base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
 
-def authorize(challenge=True, oidc=True):
+def authorize(challenge=True, oidc=True, account=None):
     browser = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()),
                                           StopAtCallback())
     verifier = secrets.token_urlsafe(48)
@@ -107,7 +111,9 @@ def authorize(challenge=True, oidc=True):
             action = urllib.parse.urljoin(url, parser.action or "")
             assert parser.action and action.startswith(issuer + "/")
         assert challenge, "Authorization without mandatory PKCE reached login"
-        browser.open(action, form(dict(username=username, password=password)), timeout=15)
+        login_name = username if account is None else account["username"]
+        login_password = password if account is None else account["credentials"][0]["value"]
+        browser.open(action, form(dict(username=login_name, password=login_password)), timeout=15)
         raise AssertionError("Expected authorization callback")
     except urllib.error.HTTPError as e:
         if not challenge:
@@ -148,7 +154,7 @@ token_request(dict(grant_type="refresh_token",
 # A separate fresh session is required to test normal refresh rotation.
 code, verifier = authorize()
 tokens = exchange(code, verifier)
-def assert_access_contract(access):
+def assert_access_contract(access, expected_subject=subject):
     # Test-only decoding, never a substitute for the API signature validation.
     # Diagnostic messages deliberately contain no token or personal claim values.
     def segment(index):
@@ -157,7 +163,7 @@ def assert_access_contract(access):
     header, claims = segment(0), segment(1)
     assert header.get("typ", "").lower() == "at+jwt" and header.get("alg") == "RS256", "Unexpected token type or algorithm"
     assert claims.get("iss") == issuer, "Issuer claim mismatch"
-    assert claims.get("sub") == subject, "Missing or incorrect immutable subject mapping"
+    assert claims.get("sub") == expected_subject, "Missing or incorrect immutable subject mapping"
     audiences = claims.get("aud", [])
     if isinstance(audiences, str):
         audiences = [audiences]
@@ -204,6 +210,11 @@ with (root / "api.log").open("w+") as log:
         code, verifier = authorize(oidc=False)
         native = exchange(code, verifier)
         assert_access_contract(native["access_token"])
+        assert request("/api/v1/me", native["access_token"])["id"] == player
+        code, verifier = authorize(oidc=False, account=second_user)
+        other = exchange(code, verifier)
+        assert_access_contract(other["access_token"], second_subject)
+        assert request("/api/v1/me", other["access_token"])["id"] == second_player
         assert request("/api/v1/me", native["access_token"])["id"] == player
     finally:
         process.terminate()

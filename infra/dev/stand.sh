@@ -113,15 +113,31 @@ case "${1:-help}" in
         # Only in the generated disposable DB. Match exact immutable
         # subject, issuer, active account and expected handle. A duplicate
         # or disabled user fails via the existing strict provision command.
-        player="$(db_compose exec -T postgres psql -X -qAt -v ON_ERROR_STOP=1 -U locus -d locus -c "
-            SELECT p.id FROM player_identities i JOIN players p ON p.id=i.player_id
-            WHERE i.issuer='https://127.0.0.1:5444/realms/locus'
-              AND i.subject='$LOCUS_DEV_SUBJECT' AND p.active AND p.display_name='TestPlayer'")"
-        if [[ -z "$player" ]]; then
-            player="$(bash "$self" provision "$LOCUS_DEV_SUBJECT" TestPlayer)"
+        ensure_player(){
+            local subject="$1" name="$2" found
+            [[ "$subject" =~ ^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$ ]] ||
+                die "Invalid generated subject."
+            [[ "$name" == TestPlayer || "$name" == TestPlayer2 ]] || die "Invalid generated name."
+            found="$(db_compose exec -T postgres psql -X -qAt -v ON_ERROR_STOP=1 -U locus -d locus -c "
+                SELECT p.id FROM player_identities i JOIN players p ON p.id=i.player_id
+                WHERE i.issuer='https://127.0.0.1:5444/realms/locus'
+                  AND i.subject='$subject' AND p.active AND p.display_name='$name'")"
+            if [[ -z "$found" ]]; then
+                found="$(bash "$self" provision "$subject" "$name")"
+            fi
+            [[ "$found" =~ ^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$ ]] ||
+                die "Unexpected provisioning result."
+            printf '%s\n' "$found"
+        }
+        player="$(ensure_player "$LOCUS_DEV_SUBJECT" TestPlayer)"
+        if [[ -n "${LOCUS_DEV_SECOND_SUBJECT:-}" ]]; then
+            [[ "$LOCUS_DEV_SECOND_SUBJECT" != "$LOCUS_DEV_SUBJECT" ]] || die "Duplicate generated subject."
+            second_player="$(ensure_player "$LOCUS_DEV_SECOND_SUBJECT" TestPlayer2)"
+            [[ "$second_player" != "$player" ]] || die "Duplicate generated player."
+            printf 'Second player UUID: %s\nSecond login file: %s\n' "$second_player" "$bootstrap/login2.txt"
+        else
+            printf '%s\n' "Existing single-account bootstrap: provision a second identity manually (see README)."
         fi
-        [[ "$player" =~ ^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$ ]] ||
-            die "Unexpected provisioning result."
         demo="$bootstrap/demo"
         archive="$demo/online-test.locuspack"
         if [[ ! -e "$demo" ]]; then
@@ -230,6 +246,31 @@ case "${1:-help}" in
         esac
         exec dotnet "$dll" queues run "$stage" "$input"
         ;;
+    status)
+        db_env
+        local_docker
+        db_compose ps -a
+        id_compose ps -a
+        if mountpoint -q "$stage"; then
+            printf '%s\n' "Stage mounted: $stage"
+        else
+            printf '%s\n' "Stage not mounted: $stage"
+        fi
+        failed=0
+        if curl --fail --silent --show-error --max-time 5 "$Auth__Issuer/.well-known/openid-configuration" >/dev/null; then
+            printf '%s\n' "Identity HTTPS discovery: OK"
+        else
+            failed=1
+        fi
+        printf '%s\n' "API readiness (including schema):"
+        if curl --fail --silent --show-error --max-time 5 https://127.0.0.1:5445/health/ready; then
+            printf '\n'
+        else
+            failed=1
+        fi
+        printf '%s\n' "Scheduler: inspect its foreground terminal for job results/errors."
+        exit "$failed"
+        ;;
     stop-services)
         db_env
         local_docker
@@ -244,7 +285,7 @@ case "${1:-help}" in
         if mountpoint -q "$stage"; then sudo umount "$stage"; fi
         ;;
     help)
-        printf '%s\n' "init | trust-linux | build | prepare | api | scheduler | stop-services | unmount --scheduler-stopped" "Manual setup: services | storage | migrate | refresh-ranking | ranking revision UUID rank|unrank | ranking score UUID approve|revoke | provision SUBJECT NAME | demo PLAYER_UUID"
+        printf '%s\n' "init | trust-linux | build | prepare | api | scheduler | status | stop-services | unmount --scheduler-stopped" "Manual setup: services | storage | migrate | refresh-ranking | ranking revision UUID rank|unrank | ranking score UUID approve|revoke | provision SUBJECT NAME | demo PLAYER_UUID"
         ;;
     *) die "Unknown command; use help." ;;
 esac

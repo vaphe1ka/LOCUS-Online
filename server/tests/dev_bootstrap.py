@@ -38,7 +38,16 @@ with tempfile.TemporaryDirectory() as tmp:
     assert realm["users"][0]["id"] == subject
     password = realm["users"][0]["credentials"][0]["value"]
     assert password in (setup / "login.txt").read_text() and len(password) >= 24
-    for file in ("env.sh", "login.txt", "api/tls.key", "identity/tls.key", "identity/realm.json"):
+    assert len(realm["users"]) == 2
+    second = realm["users"][1]
+    assert second["id"] == str(uuid.UUID(env["LOCUS_DEV_SECOND_SUBJECT"])) != subject
+    assert second["username"] != realm["users"][0]["username"]
+    second_password = second["credentials"][0]["value"]
+    assert second_password != password and len(second_password) >= 24
+    assert second_password in (setup / "login2.txt").read_text()
+    assert second_password not in (setup / "login.txt").read_text()
+    assert password not in (setup / "login2.txt").read_text()
+    for file in ("env.sh", "login.txt", "login2.txt", "api/tls.key", "identity/tls.key", "identity/realm.json"):
         assert stat.S_IMODE((setup / file).stat().st_mode) == 0o600
     assert not list(setup.rglob("ca.key")) and not list(setup.glob("signing-*"))
     for service in ("identity", "api"):
