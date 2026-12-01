@@ -75,6 +75,7 @@ int main(int argc,char** argv) {
     fs::create_directory(source);
     app::SongSetManifest manifest;
     manifest.id="worker-fixture"; manifest.title="Test"; manifest.artist="Fixture";
+    manifest.mapper="Mapper"; manifest.tags={"tech","stream"};
     manifest.audioFile="music.wav"; manifest.bpm=120.0; manifest.offsetMs=0;
     manifest.tempoMap={{0,120.0}};
     core::LoadedChart chart;

@@ -14,7 +14,7 @@ function(run_worker expected)
     endif()
     string(JSON version GET "${response}" protocolVersion)
     string(JSON ok GET "${response}" ok)
-    if(NOT version EQUAL 1 OR (expected EQUAL 0 AND NOT ok) OR
+    if(NOT version EQUAL 2 OR (expected EQUAL 0 AND NOT ok) OR
         (NOT expected EQUAL 0 AND ok))
         message(FATAL_ERROR "Unexpected worker response: ${response}")
     endif()

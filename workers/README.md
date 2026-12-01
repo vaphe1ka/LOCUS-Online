@@ -1,4 +1,4 @@
-# Internal verification worker — protocol 1
+# Internal verification worker — protocol 2
 
 This executable is the first implemented backend process boundary, not a
 network server. It links the portable production package and scoring code.
@@ -28,7 +28,7 @@ untrusted filesystem access. Reopened stages enforce the same total
 byte/count budgets as archive extraction.
 
 Each invocation emits one UTF-8 JSON object on stdout with
-`protocolVersion: 1` and `ok`. Exit codes: 0 success, 2 rejected job/input,
+`protocolVersion: 2` and `ok`. Exit codes: 0 success, 2 rejected job/input,
 64 invalid command, 1 internal exception. Treat unexpected exit,
 malformed/oversized stdout or timeout as an internal failure. The
 server adapter validates the exact typed schema, field bounds, versions

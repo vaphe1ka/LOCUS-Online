@@ -14,7 +14,7 @@ namespace fs=std::filesystem;
 using Json=nlohmann::json;
 using namespace locus;
 namespace {
-constexpr int kProtocolVersion=1;
+constexpr int kProtocolVersion=2;
 template<class T> bool Number(const std::string& s,T& value) {
     const auto parsed=std::from_chars(s.data(),s.data()+s.size(),value);
     return parsed.ec==std::errc{} && parsed.ptr==s.data()+s.size();
@@ -66,7 +66,8 @@ Json InspectStage(const fs::path& stage, std::string& error,
         if (revision.background) art=Digest(*revision.background);
         return {{"protocolVersion",kProtocolVersion},{"ok",true},{"kind","packageInspection"},{"mediaValidated",false},
             {"setId",package.manifest.id},{"title",package.manifest.title},
-            {"artist",package.manifest.artist},{"manifest",Digest(revision.manifest)},
+            {"artist",package.manifest.artist},{"mapper",package.manifest.mapper},{"tags",package.manifest.tags},
+            {"manifest",Digest(revision.manifest)},
             {"audio",Digest(revision.audio)},{"background",art},
             {"difficultyVersion",core::kChartDifficultyVersion},{"difficulties",charts}};
 }

@@ -21,7 +21,7 @@ def worker(*args, expected=0):
                           capture_output=True, text=True, timeout=70)
     assert proc.returncode == expected, (proc.returncode, proc.stdout, proc.stderr)
     value = json.loads(proc.stdout)
-    assert value["protocolVersion"] == 1 and value["ok"] == (expected == 0), value
+    assert value["protocolVersion"] == 2 and value["ok"] == (expected == 0), value
     return value
 
 inspection = worker("inspect", root / "fixture.locuspack", stage)
@@ -62,7 +62,7 @@ with (root / "server.log").open("w+") as log:
                 time.sleep(0.5)
         else:
             raise RuntimeError("Server did not start")
-        assert request("/health/ready")["schemaVersion"] == 19
+        assert request("/health/ready")["schemaVersion"] == 20
         first = request("/api/v1/maps?limit=1")
         assert len(first["items"]) == 1 and first["next"]
         second = request("/api/v1/maps?limit=1&after=" + first["next"])

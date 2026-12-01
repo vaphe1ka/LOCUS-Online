@@ -4,12 +4,12 @@ using System.Text.Json;
 
 namespace Locus.Server;
 
-// Protocol 1 is deliberately strict. These are transport acceptance limits,
+// Protocol 2 is deliberately strict. These are transport acceptance limits,
 // not a second difficulty/PP calculator. Bump the contract when a worker
 // changes fields, rules or calculation versions.
 internal static class WorkerContract
 {
-    internal const int ProtocolVersion = 1;
+    internal const int ProtocolVersion = 2;
     internal const int JudgementVersion = 1;
     internal const int DifficultyVersion = 6;
     internal const int PerformanceVersion = 3;
@@ -33,7 +33,7 @@ internal static class WorkerContract
     internal sealed record Digest(long Bytes, string Sha256);
     internal sealed record Difficulty(string DifficultyId, string Title, Digest Content,
         string GameplaySha256, double Stars, int KeyPresses);
-    internal sealed record Inspection(string SetId, string Title, string Artist, Digest Manifest,
+    internal sealed record Inspection(string SetId, string Title, string Artist, string Mapper, IReadOnlyList<string> Tags, Digest Manifest,
         Digest Audio, Digest? Background, int DifficultyVersion,
         IReadOnlyList<Difficulty> Difficulties) : Response
     {
@@ -98,12 +98,24 @@ internal static class WorkerContract
     internal static Inspection ParseInspection(JsonElement root)
     {
         Shape(root, "protocolVersion", "ok", "kind", "mediaValidated", "setId", "title",
-            "artist", "manifest", "audio", "background", "difficultyVersion", "difficulties");
+            "artist", "mapper", "tags", "manifest", "audio", "background", "difficultyVersion", "difficulties");
+        Require(Int(root,"protocolVersion",ProtocolVersion,ProtocolVersion)==ProtocolVersion);
         Require(root.GetProperty("kind").GetString() == "packageInspection" &&
             !root.GetProperty("mediaValidated").GetBoolean());
         var set = Text(root, "setId", 128);
         var title = Text(root, "title", 1024, maxScalars: 256);
         var artist = Text(root, "artist", 1024, allowEmpty: true, maxScalars: 256);
+        var mapper = Text(root,"mapper",1024,allowEmpty:true,maxScalars:256);
+        var tagArray=root.GetProperty("tags");
+        Require(tagArray.ValueKind==JsonValueKind.Array && tagArray.GetArrayLength()<=64);
+        var tags=new List<string>();
+        var uniqueTags=new HashSet<string>(StringComparer.Ordinal);
+        foreach(var tag in tagArray.EnumerateArray())
+        {
+            var value=tag.GetString() ?? throw new InvalidOperationException("Invalid tag.");
+            Require(ValidText(value,256,64) && uniqueTags.Add(value));
+            tags.Add(value);
+        }
         var version = Int(root, "difficultyVersion", DifficultyVersion, DifficultyVersion);
         var manifest = ReadDigest(root.GetProperty("manifest"), 64 * 1024);
         var audio = ReadDigest(root.GetProperty("audio"), MaxAssetBytes);
@@ -127,7 +139,7 @@ internal static class WorkerContract
                 Hash(entry, "gameplaySha256", 64), Number(entry, "stars", 0, 100000),
                 Int(entry, "keyPresses", 1, MaxKeys)));
         }
-        return new(set, title, artist, manifest, audio, background, version, charts.AsReadOnly());
+        return new(set, title, artist, mapper, tags.AsReadOnly(), manifest, audio, background, version, charts.AsReadOnly());
     }
 
     private static Score ParseScore(JsonElement root, ScoreRequest request)
@@ -218,10 +230,15 @@ internal static class WorkerContract
         var value = element.GetProperty(name).GetString() ?? throw new InvalidOperationException("Invalid worker text.");
         Require(Utf8.GetByteCount(value) <= maxBytes);
         if (allowEmpty && value.Length == 0) return value;
-        var scalars = 0;
-        foreach (var rune in value.EnumerateRunes()) { _ = rune; ++scalars; }
-        Require(!string.IsNullOrWhiteSpace(value) && scalars <= maxScalars && !value.Any(char.IsControl));
+        Require(ValidText(value,maxBytes,maxScalars));
         return value;
+    }
+    private static bool ValidText(string value,int maxBytes,int maxScalars)
+    {
+        if(Utf8.GetByteCount(value)>maxBytes)return false;
+        var scalars=0;
+        foreach(var rune in value.EnumerateRunes()){ _=rune; ++scalars; }
+        return !string.IsNullOrWhiteSpace(value)&&scalars<=maxScalars&&!value.Any(char.IsControl);
     }
     private static int Int(JsonElement element, string name, int min, int max)
     {

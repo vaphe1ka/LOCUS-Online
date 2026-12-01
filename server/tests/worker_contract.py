@@ -37,7 +37,7 @@ with tempfile.TemporaryDirectory() as tmp:
 
     assert json.loads(check(inspection, inspect, 0)) == inspection
     assert json.loads(check(score, verify, 0)) == score
-    rejected = json.loads(check({"protocolVersion": 1, "ok": False,
+    rejected = json.loads(check({"protocolVersion": 2, "ok": False,
                                  "error": "/private/secret"}, inspect, 2, 2))
     assert rejected["error"] == "Worker rejected input."
     check(inspection, verify)
@@ -61,7 +61,8 @@ with tempfile.TemporaryDirectory() as tmp:
     bad = copy.deepcopy(score); del bad["pp"]; check(bad, verify)
     for key, value in [("mediaValidated", True), ("setId", ""), ("title", " "),
                        ("difficultyVersion", 3), ("background", {"bytes": 0, "sha256": "a"*64}),
-                       ("difficulties", []), ("audio", {"bytes": 1, "sha256": "G"*64})]:
+                       ("difficulties", []), ("mapper", "bad\nname"), ("tags", ["x"]*65),
+                       ("tags", ["dup","dup"]), ("tags", ["a"*65]), ("audio", {"bytes": 1, "sha256": "G"*64})]:
         bad = copy.deepcopy(inspection); bad[key] = value; check(bad, inspect)
     bad = copy.deepcopy(inspection); bad["difficulties"].append(copy.deepcopy(chart)); check(bad, inspect)
     bad = copy.deepcopy(inspection); bad["audio"]["bytes"] = 256*1024*1024

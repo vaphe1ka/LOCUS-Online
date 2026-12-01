@@ -119,12 +119,12 @@ internal static class MapPublication
         {
             publicationId = Guid.NewGuid();
             await Execute("""
-                INSERT INTO map_publications(id,set_id,archive_sha256,archive_bytes,title,artist,
+                INSERT INTO map_publications(id,set_id,archive_sha256,archive_bytes,title,artist,mapper,tags,
                     audio_sample_frames,audio_sample_rate,audio_channels,difficulty_version)
-                VALUES (@id,@set,@hash,@bytes,@title,@artist,@frames,@rate,@channels,@version)
+                VALUES (@id,@set,@hash,@bytes,@title,@artist,@mapper,@tags,@frames,@rate,@channels,@version)
                 """, ("id", publicationId), ("set", setId), ("hash", package.Archive.Sha256),
                 ("bytes", package.Archive.Bytes), ("title", inspection.Title), ("artist", inspection.Artist),
-                ("frames", audio.SampleFrames), ("rate", audio.SampleRate), ("channels", audio.Channels),
+                ("mapper",inspection.Mapper),("tags",inspection.Tags.ToArray()),("frames", audio.SampleFrames), ("rate", audio.SampleRate), ("channels", audio.Channels),
                 ("version", inspection.DifficultyVersion));
             foreach (var file in package.Files)
                 await Execute("""
@@ -167,8 +167,9 @@ internal static class MapPublication
                 UPDATE revisions r SET is_current=false FROM difficulties d
                 WHERE r.difficulty_id=d.id AND d.set_id=@set AND r.is_current
                 """, ("set", setId));
-            await Execute("UPDATE song_sets SET title=@title, artist=@artist WHERE id=@set",
-                ("title", inspection.Title), ("artist", inspection.Artist), ("set", setId));
+            await Execute("UPDATE song_sets SET title=@title, artist=@artist, mapper=@mapper,tags=@tags WHERE id=@set",
+                ("title", inspection.Title), ("artist", inspection.Artist), ("mapper",inspection.Mapper),
+                ("tags",inspection.Tags.ToArray()),("set", setId));
 
             foreach (var chart in inspection.Difficulties)
             {
