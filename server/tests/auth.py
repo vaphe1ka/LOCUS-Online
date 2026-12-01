@@ -121,10 +121,15 @@ def publication_tests(env, valid):
     mismatch = route()
     wrong = hashlib.sha256(b"not the transmitted bytes").hexdigest()
     upload(mismatch, good, expected=400, digest=wrong)
-    assert request(mismatch, valid)["state"] == "failed"
+    retry = request(mismatch, valid)
+    assert retry["state"] == "retryable" and retry["uploadRuns"] == 1
     assert not (store / wrong[:2] / wrong).exists()
-    upload(mismatch, good, expected=200, digest=wrong)
     upload(mismatch, good, expected=409)
+    upload(mismatch, good, expected=400, digest=wrong)
+    assert request(mismatch, valid)["uploadRuns"] == 2
+    upload(mismatch, good, expected=400, digest=wrong)
+    assert request(mismatch, valid)["state"] == "failed"
+    assert upload(mismatch, good, expected=200, digest=wrong)["uploadRuns"] == 3
 
     # Hold a real request open after sending one byte. Admission must be
     # visible before body completion, and another upload by this account
@@ -151,14 +156,22 @@ def publication_tests(env, valid):
             raise AssertionError("Upload reservation was not visible")
         upload(route(), good, expected=429)
         request(path, beta_token, 404)
-        stream.send(good[1:])
-        with stream.getresponse() as response:
-            assert response.status == 202, (response.status, response.read())
-            assert response.getheader("Location") == path
-            queued = json.load(response)
+        # Drop the connection mid-body. The same request may resume only
+        # after the original writer has concluded its reservation.
     finally:
         stream.close()
-    assert queued["state"] == "queued" and queued["archiveSha256"] == good_hash
+    for _ in range(100):
+        interrupted = request(path, valid)
+        if interrupted["state"] == "retryable":
+            break
+        assert interrupted["state"] == "uploading"
+        time.sleep(.1)
+    else:
+        raise AssertionError("Interrupted publication did not become retryable")
+    assert interrupted["uploadRuns"] == 1
+    upload(path, b"different content", expected=409)
+    queued = upload(path, good)
+    assert queued["state"] == "queued" and queued["archiveSha256"] == good_hash and queued["uploadRuns"] == 2
     assert "ownerId" not in queued and queued["publicationId"] is None
     assert request(path, valid) == queued
     request(path, beta_token, 404)

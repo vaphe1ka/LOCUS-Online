@@ -22,13 +22,13 @@ internal static class PublicationApi
 
     private static object View(PublicationQueue.Job job) => new
     {
-        job.Id, job.RequestId, job.ArchiveSha256, job.ArchiveBytes, job.State, job.Runs, job.PublicationId
+        job.Id, job.RequestId, job.ArchiveSha256, job.ArchiveBytes, job.State, job.Runs, job.PublicationId, job.UploadRuns
     };
 
     private static string Location(Guid request) => "/api/v1/map-publications/" + request.ToString("D");
 
     private static IResult Receipt(PublicationQueue.Job job) =>
-        job.State is "uploading" or "queued" or "running"
+        job.State is "uploading" or "retryable" or "queued" or "running"
             ? Results.Accepted(Location(job.RequestId), View(job)) : Results.Ok(View(job));
 
     private static async Task<IResult> StatusAsync(Guid requestId, CurrentPlayer player,
@@ -53,8 +53,8 @@ internal static class PublicationApi
         catch (PublicationQueue.CapacityExceeded) { return Results.StatusCode(429); }
         catch (UnauthorizedAccessException) { return Results.Forbid(); }
 
-        // A retry with identical declared identity returns existing state;
-        // it never starts another writer or overwrites a reservation.
+        // A retry with identical declared identity returns existing state
+        // unless the prior writer closed as retryable; only one writer at a time.
         if (!admission.Created) return Receipt(admission.Job);
 
         var failure = await BinaryIngress.StoreAsync(store, http.Request.Body, expected, token);

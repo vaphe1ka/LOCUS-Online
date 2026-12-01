@@ -20,13 +20,13 @@ internal static class PublicationQueue
     internal sealed record Admission(Job Job, bool Created);
 
     internal sealed record Job(Guid Id, Guid OwnerId, Guid RequestId,
-        string ArchiveSha256, long ArchiveBytes, string State, int Runs, Guid? PublicationId);
+        string ArchiveSha256, long ArchiveBytes, string State, int Runs, Guid? PublicationId, int UploadRuns);
 
-    private const string Columns = "id,owner_id,request_id,archive_sha256,archive_bytes,state,runs,publication_id";
+    private const string Columns = "id,owner_id,request_id,archive_sha256,archive_bytes,state,runs,publication_id,upload_runs";
 
     private static Job Read(NpgsqlDataReader row) => new(row.GetGuid(0), row.GetGuid(1),
         row.GetGuid(2), row.GetString(3), row.GetInt64(4), row.GetString(5), row.GetInt32(6),
-        row.IsDBNull(7) ? null : row.GetGuid(7));
+        row.IsDBNull(7) ? null : row.GetGuid(7), row.GetInt32(8));
 
     private static NpgsqlCommand Command(NpgsqlConnection connection, NpgsqlTransaction? tx,
         string sql, params (string Name, object Value)[] values)
@@ -71,8 +71,13 @@ internal static class PublicationQueue
         {
             if (existing.ArchiveSha256 != blob.Sha256 || existing.ArchiveBytes != blob.Bytes)
                 throw new RequestConflict();
-            await tx.CommitAsync(ct);
-            return new(existing, false);
+            if (existing.State != "retryable" || !uploading)
+            {
+                await tx.CommitAsync(ct);
+                return new(existing, false);
+            }
+            // The retained HTTP job already reserves its logical bytes.
+            // Recheck active player, pending budgets and shared upload slot.
         }
 
         await using (var quota = Command(connection, tx, """
@@ -93,6 +98,17 @@ internal static class PublicationQueue
         {
             if (!await IngressAdmission.HasUploadSlotAsync(connection, tx, owner, ct))
                 throw new CapacityExceeded();
+            if (existing is not null)
+            {
+                await using var retry = Command(connection, tx, """
+                    UPDATE publication_jobs SET state='uploading',upload_runs=upload_runs+1
+                    WHERE id=@id AND state='retryable' AND upload_runs<3
+                    RETURNING
+                    """ + " " + Columns, ("id", existing.Id));
+                var reserved = await OneAsync(retry, ct) ?? throw new RequestConflict();
+                await tx.CommitAsync(ct);
+                return new(reserved, true);
+            }
             await using var retained = Command(connection, tx, """
                 SELECT count(*), count(*) FILTER (WHERE owner_id=@owner),
                        COALESCE(sum(archive_bytes),0)::bigint,
@@ -107,11 +123,11 @@ internal static class PublicationQueue
         }
         Job job;
         await using (var insert = Command(connection, tx, """
-            INSERT INTO publication_jobs(id,owner_id,request_id,archive_sha256,archive_bytes,state,http_ingress)
-            VALUES (@id,@owner,@request,@hash,@bytes,@state,@http) RETURNING
+            INSERT INTO publication_jobs(id,owner_id,request_id,archive_sha256,archive_bytes,state,http_ingress,upload_runs)
+            VALUES (@id,@owner,@request,@hash,@bytes,@state,@http,@uploadRuns) RETURNING
             """ + " " + Columns, ("id", Guid.NewGuid()), ("owner", owner), ("request", request),
             ("hash", blob.Sha256), ("bytes", blob.Bytes),
-            ("state", uploading ? "uploading" : "queued"), ("http", uploading)))
+            ("state", uploading ? "uploading" : "queued"), ("http", uploading), ("uploadRuns", uploading ? 1 : 0)))
             job = await OneAsync(insert, ct) ?? throw new InvalidOperationException("Missing admitted job.");
         await tx.CommitAsync(ct);
         return new(job, true);
@@ -133,8 +149,9 @@ internal static class PublicationQueue
     {
         await using var connection = await db.OpenConnectionAsync(ct);
         await using var command = Command(connection, null, """
-            UPDATE publication_jobs SET state=CASE WHEN @committed THEN 'queued' ELSE 'failed' END,
-                finished_at=CASE WHEN @committed THEN NULL ELSE now() END
+            UPDATE publication_jobs SET state=CASE WHEN @committed THEN 'queued'
+                    WHEN upload_runs<3 THEN 'retryable' ELSE 'failed' END,
+                finished_at=CASE WHEN @committed OR upload_runs<3 THEN NULL ELSE now() END
             WHERE id=@id AND state='uploading' AND http_ingress RETURNING
             """ + " " + Columns, ("id", id), ("committed", committed));
         return await OneAsync(command, ct) ?? throw new InvalidOperationException("Upload reservation not available.");

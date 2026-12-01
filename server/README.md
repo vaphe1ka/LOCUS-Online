@@ -31,7 +31,7 @@ dotnet run --project server
 Default URL: http://127.0.0.1:5080. Do not expose externally. The migration
 is explicit, transactionally applied under an advisory lock, and records
 a checksum. Re-running it is safe; an incompatible migration history
-fails. The schema is now version 10. Numbered embedded migrations are append-only;
+fails. The schema is now version 11. Numbered embedded migrations are append-only;
 a valid older prefix is upgraded atomically. Gaps, unknown versions and
 checksum mismatches are rejected. Readiness checks the complete history,
 not just its largest version. Production will require distinct migration
@@ -318,7 +318,7 @@ publicly.
 
 A crash or unavailable DB during upload finalization may leave a durable
 uploading reservation. Stop all API writers, reconcile pending files
-and committed objects, then explicitly mark the publication upload failed:
+and committed objects, then explicitly close the publication upload reservation (retryable until the third run):
 
 ```sh
 dotnet run --project server -- publication-queue abort-upload JOB_UUID --api-stopped

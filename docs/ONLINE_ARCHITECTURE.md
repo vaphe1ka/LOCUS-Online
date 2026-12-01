@@ -417,7 +417,19 @@ file-backed binary PUT up to the 320 MiB archive limit. It opens a regular
 non-reparse file with read-only sharing, checks its exact size and SHA-256
 before transmission, rewinds the same handle, and sends 64 KiB chunks
 through the existing authenticated TLS request path. Replay buffer limits
-are unchanged. The editor uses this transport for publication; the server has durable admission, but the client has no persistent publication outbox. The portable publication receipt parser now validates exact request UUID, archive digest/size, job identity, state, run count and publication identity. The account worker exposes one owner-scoped publication operation and explicit status refresh/retry; it reconciles with GET before any PUT and preserves the last known receipt on failure. The native editor SET panel now exposes PUBLISH for a saved managed set, rejects dirty workspaces, captures the set identity and exports on a separate background task using the same locked disk-only export path as local package export. It hashes the private staging archive, binds it to the initiating login, submits through the account worker and polls pending status every three seconds. RETRY preserves the UUID and known receipt. Terminal state or logout releases the staging file after network operations drain. One publication per active login; no persistent restart recovery, orphan staging GC, or live upload progress yet. HTTP ingress remains opt-in on the private loopback stand.
+are unchanged. Publication receipt parsing binds the request UUID, archive
+digest/length, job identity, state, verification runs, upload runs and publication
+identity. The account worker reconciles GET before PUT and never overwrites
+an ambiguous reservation. SET exports only a saved managed set on a background
+worker. A pending archive is committed before the first network request and
+reopened on sign-in, even after restart. Status is owner scoped; PAUSE stores
+a durable local marker before cancelling the transport, RESUME reconciles the
+same UUID, and a terminal receipt retires the disk record. Pausing does not
+withdraw server work. Schema 11 freezes the digest and permits at most three
+HTTP upload runs; failed body transfers close the previous writer before any
+new reservation. Actual API-process crashes still require operator reconciliation.
+The UI exposes transfer/validation states, not per-byte progress. HTTP ingress
+remains opt-in on the private loopback stand.
 
 Owner-scoped current publication reads are implemented at
 `GET /api/v1/me/sets` and `GET /api/v1/me/sets/{id}`: keyset list by
@@ -432,7 +444,8 @@ remains in the owner-scoped view. Refresh is bounded and does not perform
 network I/O on the UI thread. Portable publication outbox storage now exists with one pending archive per
 origin/owner, version-1 JSON request/base identity, exact digest/size checks,
 atomic staging and retirement, an exclusive per-owner disk lock and a persistent
-pause marker. Native editor queue wiring and server base precondition remain pending.
+pause marker. The editor uses this store; local state survives logout and restart.
+The base identity is persisted but server enforcement remains W7.3 work.
 
 ## 7. Foundation status and active roadmap
 

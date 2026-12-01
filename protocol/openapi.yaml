@@ -133,7 +133,7 @@ paths:
       operationId: uploadMapPublication
       security:
         - PlayerBearer: []
-      description: Opt-in private endpoint. Raw archive only; no parsing in HTTP. Identical declared digest and length return existing status without another upload. Failed jobs require a new request UUID.
+      description: Opt-in private endpoint. Raw archive only; no parsing in HTTP. Identical digest and length return existing status, except retryable jobs can obtain another bounded upload reservation (up to three). Terminal failed jobs require a new request UUID.
       parameters:
         - name: X-Content-SHA256
           in: header
@@ -663,15 +663,16 @@ components:
         replayBytes: {type: [integer, 'null'], minimum: 1, maximum: 18000036}
     PublicationJob:
       type: object
-      required: [id, requestId, archiveSha256, archiveBytes, state, runs, publicationId]
+      required: [id, requestId, archiveSha256, archiveBytes, state, runs, publicationId, uploadRuns]
       properties:
         id: {type: string, format: uuid}
         requestId: {type: string, format: uuid}
         archiveSha256: {type: string, pattern: '^[0-9a-f]{64}$'}
         archiveBytes: {type: integer, minimum: 1, maximum: 335544320}
-        state: {type: string, enum: [uploading, queued, running, succeeded, rejected, failed]}
+        state: {type: string, enum: [uploading, retryable, queued, running, succeeded, rejected, failed]}
         runs: {type: integer, minimum: 0, maximum: 3}
         publicationId: {type: [string, 'null'], format: uuid}
+        uploadRuns: {type: integer, minimum: 1, maximum: 3}
     Map:
       type: object
       required: [revisionId, difficultyId, setId, title, artist, difficulty, stars, difficultyVersion, keyPresses, audioDurationMs, ranked]

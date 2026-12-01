@@ -161,15 +161,17 @@ publication testing, start only the API with
 no database reset or worker rebuild). Never expose this stand publicly.
 In the signed-in Windows editor SET tab, save all difficulties, click PUBLISH,
 wait for PUBLISHED, then open ONLINE MAPS and refresh the catalog. RETRY
-reconciles the same request if a transport error occurs. The first UI supports
-one publication in the active login; no crash/restart recovery yet. Check:
+reconciles the same request if a transport error occurs. The editor retains
+one immutable pending publication per API origin/player, resumes after a
+restart, and offers local PAUSE/RESUME. Pausing cannot undo server work.
+Interrupted uploads retry the same UUID and bytes up to three upload runs. Check:
 
 ```sh
 bash infra/dev/stand.sh status
 curl --fail https://127.0.0.1:5445/api/v1/maps
 ```
 
-Expect schemaVersion 10 and a catalog containing LOCUS Test Pulse. Do not
+Expect schemaVersion 11 and a catalog containing LOCUS Test Pulse. Do not
 use `curl -k`. On Windows, the same HTTPS readiness URL must be trusted
 and reachable before launching the game.
 
@@ -223,9 +225,11 @@ The current test service has conservative quotas (32 retained attempts
 per player, four active); use a fresh disposable account when exhausted.
 No automated reset or deletion of server records is supplied. Private ranking approval, online score history, profiles, revision leaderboards
 and global ranking are implemented. Also test editor SET publication, download by a second account, and the
-ranking/profile updates after explicit operator approval. Publication recovery
-after client restart is a known missing feature, tracked in W7.2; do not mark
-it passed until the durable publication outbox is implemented and tested. Public hosting is
+ranking/profile updates after explicit operator approval. For W7.2, interrupt a publication during upload and again during validation,
+restart and sign in as the same owner; it must recover the original UUID.
+Switch to B and confirm no A queue/status appears; return to A, resume, and
+verify the catalog has no duplicate. Pause during transfer and restart: it
+must stay paused until RESUME. Physical acceptance remains pending. Public hosting is
 not part of this playtest.
 
 ## 5. Stop and resume
