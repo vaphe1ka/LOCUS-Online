@@ -130,7 +130,10 @@ ranked status and refreshes global PP. Restore reopens only those revisions
 withdrawn by the set operation, unranked. Old attempts and admitted publication
 updates cannot survive a visibility generation change. A held set is never
 restorable by its owner. Owner mutations are audited; the moderator workflow
-and individual difficulty withdrawal remain separate tasks.
+and physical acceptance remain separate tasks. Schema 16 withdraws omitted
+difficulties atomically with a full set update and records the owner and
+replacement publication in difficulty_removal_audit. Old mixed archives are
+blocked from delivery; private verified history remains available.
 
 ## Operator worker commands
 

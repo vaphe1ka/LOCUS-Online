@@ -471,7 +471,11 @@ attempts and admitted publication updates freeze the set visibility epoch
 and cannot commit after withdrawal/restoration. Audit records actor, base,
 state transition and reason. Held sets cannot be restored by owners.
 The native SET panel confirms online withdrawal/restoration separately
-from local trash operations. Individual difficulty withdrawal remains open.
+from local trash operations. Schema 16 withdraws omitted difficulties and
+their historical public revisions atomically with a full replacement snapshot;
+the editor confirms this before packaging. Mixed historical archives containing
+withdrawn charts are not deliverable. Reintroducing a chart creates a new,
+unranked competition. Existing verified scores and replay inputs remain stored.
 
 ## 7. Foundation status and active roadmap
 
