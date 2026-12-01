@@ -103,7 +103,7 @@ internal static class ReadApi
                 JOIN revisions r ON r.id=a.revision_id
                 JOIN revisions active ON active.difficulty_id=r.difficulty_id AND active.is_current
                     AND active.competition_id=r.competition_id AND active.publication='published' AND active.ranked
-                WHERE v.rank_approved AND v.performance_version=2 AND v.difficulty_version=5
+                WHERE v.rank_approved AND v.performance_version=3 AND v.difficulty_version=6
                     AND r.publication='published' AND r.ranked
                 ORDER BY r.competition_id, v.pp DESC, v.accuracy_percent DESC, a.id
             ), top_scores AS (
@@ -163,7 +163,7 @@ internal static class ReadApi
                 JOIN revisions scored ON scored.id=a.revision_id
                 WHERE scored.competition_id=@competition AND scored.publication='published' AND scored.ranked
                   AND v.rank_approved AND p.active
-                  AND v.performance_version=2 AND v.difficulty_version=5
+                  AND v.performance_version=3 AND v.difficulty_version=6
                 ORDER BY a.player_id, v.pp DESC, v.accuracy_percent DESC, a.id
             ) best ORDER BY pp DESC, accuracy_percent DESC, attempt_id LIMIT @limit
             """, connection, tx);

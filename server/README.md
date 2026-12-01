@@ -31,7 +31,7 @@ dotnet run --project server
 Default URL: http://127.0.0.1:5080. Do not expose externally. The migration
 is explicit, transactionally applied under an advisory lock, and records
 a checksum. Re-running it is safe; an incompatible migration history
-fails. The schema is now version 15. Numbered embedded migrations are append-only;
+fails. The schema is now version 19. Numbered embedded migrations are append-only;
 a valid older prefix is upgraded atomically. Gaps, unknown versions and
 checksum mismatches are rejected. Readiness checks the complete history,
 not just its largest version. Production will require distinct migration
@@ -46,7 +46,7 @@ An empty catalog is expected until the operator publishes a validated package.
 See [HTTP contract](../protocol/openapi.yaml). Only current published
 revisions appear in the catalog; only active users have visible profiles.
 Leaderboards resolve a published ranked package revision to its competition,
-with one best approved Performance V2 score per active player across equivalent
+with one best approved Performance V3 score per active player across equivalent
 package revisions. Attempts/replays still refer to exact immutable packages. The provisional ordering is PP, then accuracy, then attempt
 ID. The revision response is a bounded top-N. Global rankings are available separately at `GET /api/v1/rankings/players`.
 
