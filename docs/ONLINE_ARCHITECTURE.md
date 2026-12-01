@@ -424,8 +424,12 @@ Owner-scoped current publication reads are implemented at
 stable authoring ID, server set/package IDs, and a single-snapshot detail
 with all current difficulty/revision and authoring IDs. Active player
 authorization and no-store apply independently of upload opt-in. No
-historical or synthetic rows; foreign set detail is 404. Native editor
-consumption and persistent publication outbox remain pending.
+historical or synthetic rows; foreign set detail is 404. Native SET uses
+the exact authoring-ID filter on the account worker, displays current
+server set/publication short IDs or no current publication, and rejects
+late identity results after selection/account changes. The full identity
+remains in the owner-scoped view. Refresh is bounded and does not perform
+network I/O on the UI thread. Persistent publication outbox remains pending.
 
 ## 7. Foundation status and active roadmap
 
