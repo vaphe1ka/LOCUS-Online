@@ -429,7 +429,10 @@ the exact authoring-ID filter on the account worker, displays current
 server set/publication short IDs or no current publication, and rejects
 late identity results after selection/account changes. The full identity
 remains in the owner-scoped view. Refresh is bounded and does not perform
-network I/O on the UI thread. Persistent publication outbox remains pending.
+network I/O on the UI thread. Portable publication outbox storage now exists with one pending archive per
+origin/owner, version-1 JSON request/base identity, exact digest/size checks,
+atomic staging and retirement, an exclusive per-owner disk lock and a persistent
+pause marker. Native editor queue wiring and server base precondition remain pending.
 
 ## 7. Foundation status and active roadmap
 
