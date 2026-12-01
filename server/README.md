@@ -513,7 +513,7 @@ Next: aggregate online profile and leaderboards; server attempt
 issuance before gameplay, and durable account-scoped submission retries.
 
 CI builds the actual C++ executable and .NET service, exercises concurrent
-fresh migrations, a v1-to-v8 upgrade, invalid history rejection and identity
+fresh migrations, a v1-to-v10 upgrade, invalid history rejection and identity
 constraints on PostgreSQL, and checks the operator process bridge and HTTP
 visibility/ranking/pagination, real TLS discovery, invalid JWT rejection and
 active-player authorization. Authenticated ingress tests cover streaming,

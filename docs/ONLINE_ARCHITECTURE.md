@@ -5,7 +5,7 @@ local-first. There is a local read API for published maps, player identities and
 document defines preparation and acceptance gates; implementation details
 remain subject to design review. It is not an API specification.
 
-## 1. Current reusable foundation and gaps
+## 1. Shared core and trust boundaries
 
 | Existing contract | Reuse | Gap before online use |
 | --- | --- | --- |
@@ -45,18 +45,18 @@ process boundary for the C++ worker first; benchmark before adopting FFI,
 a new service or another language. No Redis, Kubernetes, microservices or
 persistent socket connection are necessary for the first vertical slice.
 
-Suggested repository boundaries when needed:
+Repository boundaries (a web frontend is not implemented):
 
 - `src/core/`: portable deterministic rules and validation, no HTTP, OS
   UI, account or storage dependencies.
 - `src/app/`: local desktop state, transport, storage, network adapter.
 - `server/`: API and persistent server-domain model.
-- `web/`: browser UI consuming the API, not a second scoring implementation.
+- Future browser UI would consume the same API, not implement a second scoring engine.
 - `protocol/`: versioned OpenAPI contracts and generated/validated DTOs.
 - `infra/`: reproducible local and deployed configuration; no secrets.
 - `workers/`: isolated validation/calculation entry points.
 
-The first concrete worker is implemented: [internal protocol 1](../workers/README.md) builds `locus_worker` in core-only CI, inspects a staged package and derives a score from an exact expected gameplay digest and replay. It requires independently decoded audio duration and expected attempt settings from the future orchestrator. The [private backend](../server/README.md) now provides explicit SQL migration, a versioned HTTP API and operator-only C# process adapter. The optional JWT bearer resource-server boundary authenticates pre-provisioned players; a private Keycloak realm and operator provisioning command are implemented; isolated media preparation, durable private object storage and operator-only transactional publication are implemented. Private authenticated map/replay ingestion and server-issued attempts are implemented; scheduled verification and atomic score persistence implemented; production deployment and ranking approval workflow are pending.
+The production private worker uses [internal protocol 1](../workers/README.md) builds `locus_worker` in core-only CI, inspects a staged package and derives a score from an exact expected gameplay digest and replay. It requires independently decoded audio duration and expected attempt settings from the server orchestrator. The [private backend](../server/README.md) now provides explicit SQL migration, a versioned HTTP API and operator-only C# process adapter. The optional JWT bearer resource-server boundary authenticates pre-provisioned players; a private Keycloak realm and operator provisioning command are implemented; isolated media preparation, durable private object storage and operator-only transactional publication are implemented. Private authenticated map/replay ingestion and server-issued attempts are implemented; scheduled verification and atomic score persistence implemented; production deployment and ranking approval workflow are pending.
 
 Do not create empty directories or abstract repositories for hypothetical
 consumers. Extract actual boundaries as the first vertical slice requires.
@@ -69,7 +69,7 @@ difficulty ID survives rename; a copied difficulty has a new identity.
 Server ownership comes from the authenticated account and permissions, not
 an uploaded manifest's mapper string.
 
-Proposed relational model:
+Conceptual relational model (actual schema is in `server/Migrations/`; moderation audit and some aggregate projections are planned, not current tables):
 
 | Entity | Important fields / constraints |
 | --- | --- |
@@ -99,10 +99,10 @@ recalculation. No file paths or mutable array indexes in server IDs.
 
 ## 4. Scores, verification and PP
 
-A completed scored run is saved locally independently of network state. The portable
+A completed eligible offline PLAY run is saved locally independently of network state. An online run instead uses the original authenticated owner's replay outbox; it never creates an offline result. The portable
 `BuildCompletedRun` constructs an eligible local attempt snapshot; `RunResultsStore`
 assigns local persistence identity and time. `locus_result_model` has no filesystem
-dependency. Its local IDs and historical fields are not the future API schema.
+dependency. Its local IDs and historical fields are not online API identities.
 The private authenticated attempt API binds an owner-scoped request UUID to
 an immutable published revision, rate and flags before play; the server issues
 its own attempt ID, random seed where applicable, rule versions and a deadline.
@@ -290,8 +290,7 @@ difficulty before returning validated chart objects. Normal failed
 installations leave no new receipt; a complete unreferenced blob or
 crash-leftover staging directory can remain. This is not protection
 against an attacker controlling the local account/filesystem, and no
-power-loss durability or physical disk quota is claimed. Media decoding,
-cache GC remains pending; native replay submission is implemented. The
+power-loss durability or physical disk quota is claimed. Client cache GC and broad desktop/server decoder parity remain unverified; activation checks the selected audio duration. The
 account worker now accepts a single typed map-fetch operation for
 its active player. It prioritizes due credential refresh before
 starting a queued fetch; a long download can defer refresh until
@@ -312,11 +311,103 @@ snapshots. One content operation is admitted at a time; cancellation or
 failure preserves the previous page, logout clears it. Selection binds
 the visible page generation and revision UUID rather than a mutable row
 index. Pages are live, not a cross-request database snapshot; fresh
-metadata is still required before downloading. The native ONLINE RmlUi screen is accessible from the signed-in Home account panel. It shows the current page, revision details, first/next navigation, download status and cancellation. The presenter uses immutable page snapshots, escapes remote text, and binds selection to revision UUID and page generation. Leaving the screen cancels pending operations. Local Songs and editor remain separate. The ONLINE screen can launch a verified attempt; a fallback online browser is not implemented. The authenticated preparation pipeline can now retain a move-only lease of the validated extraction during installation, instead of extracting the archive again. Only the selected effective chart and immutable revision identity survive in memory; stage ownership is explicit, and normal destruction removes the stage. Preparation validates chart bounds against server milliseconds. The existing library activation transaction is shared with the online adapter, which rejects desktop decoder duration mismatch greater than 1 ms and checks actual note coverage before changing the current chart/audio. This is a conservative decoder parity gate, not a claim that all MP3 decoders agree. Device calls remain on the device owner thread. The application takes the authenticated launch lease before asynchronous encoded-audio and pitch-decoder preparation. Only the current authorized preparation can commit on the device owner thread. Cancellation/logout retain the lease until its reader drains; active gameplay returns it for cleanup after stopping audio and clearing artwork paths. The client attempt protocol now constructs a bounded authenticated JSON PUT with a CNG UUID v4 idempotency key and immutable request settings. It validates all 16 receipt fields, canonical UUIDs, exact revision/gameplay hash/duration/rate/flags, current rule versions, UTC lifetime and server seed, and accepts only an issued receipt without replay for launch. Consumed/expired receipts are never launchable. Requests do not retry automatically; callers must retain the same request identity across ambiguous failures and prevent local reuse after gameplay begins. The account worker now orchestrates a two-stage launch: prepare verified content, then issue an immutable attempt, allowing due credential refresh between stages. One operation/lease is admitted at a time. Explicit retry after an ambiguous issue failure retains the same UUID, configuration and lease in memory; cancel/logout discard unpublished resources on the worker. A successful receipt produces a single-use OnlineLaunch bound to the player and selected revision. It can be taken within 60 seconds while signed in, and must be returned to the worker after stopping resource consumers, even after logout. A taken lease cannot be revoked by deleting its files under gameplay. The app retains the original owner, uses server-issued settings, redirects retries to the online catalog, and excludes online runs from local results. Online completion moves the completed live trace to the account worker exactly once, without copying its event vector or mixing local scores. The worker persists against the original taken lease owner even after logout, and the result screen distinguishes saving, saved/pending and server accepted (not verified). The portable replay outbox store is implemented separately: one immutable LOCOUT01 envelope per request UUID, original LOCREP04 bytes and SHA-256, issued receipt and chart offset, owner and trusted API origin scope. It atomically creates complete records without overwriting conflicts, validates bounded metadata and replay identity on reopen, and removes only against a matching queued/running/verified server receipt. Limits are 64 pending records / 256 MiB per owner and 256 scanned directory entries; corrupt records fail closed, no automatic deletion or migration. This is a private local queue, not proof of score authenticity. A bounded binary PUT now checks length and SHA-256 with Windows CNG, sends the immutable replay buffer in 64 KiB chunks, and reuses the TLS/redirect/cancellation policy. Submission reconciles the owner-scoped attempt via authenticated GET before uploading; an already queued/running/verified receipt removes the record without retransmission, uploading waits, conflicts and terminal failures retain it. The Windows account backend implements save/list/submit adapters. Account-worker scheduling and completion capture are implemented. One in-memory save job is retained until written, with five-second retry and new launches blocked while unsaved. Normal shutdown attempts to drain local persistence before joining; a crash before persistence or a permanently unavailable disk can still lose that in-memory trace. The worker scans the signed-in owner's disk queue on login, serves one record at a time round-robin, pauses between requests (1 second after acceptance, 15 seconds after other results, 30 seconds when empty or unavailable), and prioritizes due refresh and user map operations. Logout cancels network activity and clears the visible queue; the original owner's files survive. A pending upload may delay a newly requested map operation by the bounded transfer time. The live result watcher starts after the outbox has received matching durable acceptance. It binds owner/request UUID, frozen attempt, exact replay SHA-256/length and scorable count. The account worker polls attempt status (3 seconds pending, 15 seconds after transient errors), fetches the score only when verified, strictly validates all 16 score fields, and stops on terminal status, logout or lease return. Native Results displays server grades, accuracy, PP, combo, timing statistics and histogram, separately labels rank approval, and never persists these as local scores. The watcher is deliberately scoped to the open result; historical browsing uses the separate ONLINE / SCORES API and UI. The online catalog includes a QUEUE tab with bounded immutable per-record snapshots (request UUID, last observed submission status, terminal state). Manual refresh/retry/discard commands are owner- and generation-bound and run on the account worker. Discard requires explicit confirmation, deletes only the selected canonical regular local record, including corrupt payloads, and never mutates server scores or attempts. Oversize records remain visible while byte accounting saturates at the storage limit. Terminal/conflict entries are skipped during automatic retries within a login; manual retry reconciles the original identity. Statuses are session-local and refreshed after login. Invalid paths or excessive directory entries fail closed; operator repair may be necessary. An unsaved in-memory trace is not a disk queue entry and cannot yet be discarded through this UI. Server upload admission now freezes the first digest and size across up to three upload runs. Failed body transfers return to retryable while unexpired; retries recheck active owner, map visibility, rule versions, slots and quotas, without double-counting the retained replay reference. Retryable attempts cannot authorize gameplay. Expiry may carry a frozen replay reference. The client reconciles and retransmits only the matching immutable bytes. An API crash can still leave uploading until all API writers are stopped and an operator reconciles the reservation; exhausted and verifier-terminal failures are not reopened. No automatic retry occurs in the transport. Abandoned issued server attempts still consume quota until expiry; durable issuance retry journal and server abandonment are not implemented. The native online catalog now offers fixed 50–150% rates and all non-assisted modifiers via the shared PlayMods registry, conflict rules and rate helpers. The draft is separate from offline play settings, retained across catalog reentry for the same owner, and reset on observed owner change. During preparation/issuance/retry the controls show the frozen request and cannot mutate it. Catalog stars remain NM values; Random seed comes only from the server. Each new play obtains a new attempt, while an ambiguous issuance retry reuses the same configuration and UUID. The server transfer budget is process-local;
+metadata is still required before downloading.
+
+The native ONLINE RmlUi screen is accessible from the signed-in Home account panel. It shows the current page, revision details, first/next navigation, download status and cancellation.
+
+The presenter uses immutable page snapshots, escapes remote text, and binds selection to revision UUID and page generation. Leaving the screen cancels pending operations.
+
+Local Songs and editor remain separate.
+
+The ONLINE screen can launch a verified attempt; a fallback online browser is not implemented.
+
+The authenticated preparation pipeline can now retain a move-only lease of the validated extraction during installation, instead of extracting the archive again.
+
+Only the selected effective chart and immutable revision identity survive in memory; stage ownership is explicit, and normal destruction removes the stage. Preparation validates chart bounds against server milliseconds.
+
+The existing library activation transaction is shared with the online adapter, which rejects desktop decoder duration mismatch greater than 1 ms and checks actual note coverage before changing the current chart/audio.
+
+This is a conservative decoder parity gate, not a claim that all MP3 decoders agree. Device calls remain on the device owner thread.
+
+The application takes the authenticated launch lease before asynchronous encoded-audio and pitch-decoder preparation.
+
+Only the current authorized preparation can commit on the device owner thread. Cancellation/logout retain the lease until its reader drains; active gameplay returns it for cleanup after stopping audio and clearing artwork paths.
+
+The client attempt protocol now constructs a bounded authenticated JSON PUT with a CNG UUID v4 idempotency key and immutable request settings. It validates all 16 receipt fields, canonical UUIDs, exact revision/gameplay hash/duration/rate/flags, current rule versions, UTC lifetime and server seed, and accepts only an issued receipt without replay for launch. Consumed/expired receipts are never launchable.
+
+Requests do not retry automatically; callers must retain the same request identity across ambiguous failures and prevent local reuse after gameplay begins.
+
+The account worker now orchestrates a two-stage launch: prepare verified content, then issue an immutable attempt, allowing due credential refresh between stages.
+
+One operation/lease is admitted at a time.
+
+Explicit retry after an ambiguous issue failure retains the same UUID, configuration and lease in memory; cancel/logout discard unpublished resources on the worker.
+
+A successful receipt produces a single-use OnlineLaunch bound to the player and selected revision. It can be taken within 60 seconds while signed in, and must be returned to the worker after stopping resource consumers, even after logout.
+
+A taken lease cannot be revoked by deleting its files under gameplay.
+
+The app retains the original owner, uses server-issued settings, redirects retries to the online catalog, and excludes online runs from local results.
+
+Online completion moves the completed live trace to the account worker exactly once, without copying its event vector or mixing local scores.
+
+The worker persists against the original taken lease owner even after logout, and the result screen distinguishes saving, saved/pending and server accepted (not verified).
+
+The portable replay outbox store is implemented separately: one immutable LOCOUT01 envelope per request UUID, original LOCREP04 bytes and SHA-256, issued receipt and chart offset, owner and trusted API origin scope. It atomically creates complete records without overwriting conflicts, validates bounded metadata and replay identity on reopen, and removes only against a matching queued/running/verified server receipt. Limits are 64 pending records / 256 MiB per owner and 256 scanned directory entries; corrupt records fail closed, no automatic deletion or migration.
+
+This is a private local queue, not proof of score authenticity.
+
+A bounded binary PUT now checks length and SHA-256 with Windows CNG, sends the immutable replay buffer in 64 KiB chunks, and reuses the TLS/redirect/cancellation policy.
+
+Submission reconciles the owner-scoped attempt via authenticated GET before uploading; an already queued/running/verified receipt removes the record without retransmission, uploading waits, conflicts and terminal failures retain it.
+
+The Windows account backend implements save/list/submit adapters. Account-worker scheduling and completion capture are implemented.
+
+One in-memory save job is retained until written, with five-second retry and new launches blocked while unsaved. Normal shutdown attempts to drain local persistence before joining; a crash before persistence or a permanently unavailable disk can still lose that in-memory trace.
+
+The worker scans the signed-in owner's disk queue on login, serves one record at a time round-robin, pauses between requests (1 second after acceptance, 15 seconds after other results, 30 seconds when empty or unavailable), and prioritizes due refresh and user map operations. Logout cancels network activity and clears the visible queue; the original owner's files survive.
+
+A pending upload may delay a newly requested map operation by the bounded transfer time.
+
+The live result watcher starts after the outbox has received matching durable acceptance. It binds owner/request UUID, frozen attempt, exact replay SHA-256/length and scorable count.
+
+The account worker polls attempt status (3 seconds pending, 15 seconds after transient errors), fetches the score only when verified, strictly validates all 16 score fields, and stops on terminal status, logout or lease return.
+
+Native Results displays server grades, accuracy, PP, combo, timing statistics and histogram, separately labels rank approval, and never persists these as local scores.
+
+The watcher is deliberately scoped to the open result; historical browsing uses the separate ONLINE / SCORES API and UI.
+
+The online catalog includes a QUEUE tab with bounded immutable per-record snapshots (request UUID, last observed submission status, terminal state).
+
+Manual refresh/retry/discard commands are owner- and generation-bound and run on the account worker. Discard requires explicit confirmation, deletes only the selected canonical regular local record, including corrupt payloads, and never mutates server scores or attempts. Oversize records remain visible while byte accounting saturates at the storage limit. Terminal/conflict entries are skipped during automatic retries within a login; manual retry reconciles the original identity. Statuses are session-local and refreshed after login.
+
+Invalid paths or excessive directory entries fail closed; operator repair may be necessary.
+
+An unsaved in-memory trace is not a disk queue entry and cannot yet be discarded through this UI.
+
+Server upload admission now freezes the first digest and size across up to three upload runs. Failed body transfers return to retryable while unexpired; retries recheck active owner, map visibility, rule versions, slots and quotas, without double-counting the retained replay reference. Retryable attempts cannot authorize gameplay. Expiry may carry a frozen replay reference.
+
+The client reconciles and retransmits only the matching immutable bytes.
+
+An API crash can still leave uploading until all API writers are stopped and an operator reconciles the reservation; exhausted and verifier-terminal failures are not reopened.
+
+No automatic retry occurs in the transport.
+
+Abandoned issued server attempts still consume quota until expiry; durable issuance retry journal and server abandonment are not implemented.
+
+The native online catalog now offers fixed 50–150% rates and all non-assisted modifiers via the shared PlayMods registry, conflict rules and rate helpers.
+
+The draft is separate from offline play settings, retained across catalog reentry for the same owner, and reset on observed owner change.
+
+During preparation/issuance/retry the controls show the frozen request and cannot mutate it. Catalog stars remain NM values; Random seed comes only from the server.
+
+Each new play obtains a new attempt, while an ambiguous issuance retry reuses the same configuration and UUID.
+
+The server transfer budget is process-local;
 distributed admission, moderation and revocable delivery remain production gates.
 
-Suggested publication model: draft/private, pending review, unranked,
-ranked/loved (policy to be defined), archived/disabled. Publication and
+Public publication lifecycle (planned): draft/private, pending review,
+unranked, ranked/loved (policy to be defined), archived/disabled. Publication and
 ranking eligibility are separate decisions. Only authorized owners or
 moderators may update status. Public downloads should use controlled
 object URLs/CDN delivery with revocation support. Implement uploader
@@ -329,7 +420,7 @@ file-backed binary PUT up to the 320 MiB archive limit. It opens a regular
 non-reparse file with read-only sharing, checks its exact size and SHA-256
 before transmission, rewinds the same handle, and sends 64 KiB chunks
 through the existing authenticated TLS request path. Replay buffer limits
-are unchanged. This is the transport primitive used by the editor publication action; no durable upload queue yet. The portable publication receipt parser now validates exact request UUID, archive digest/size, job identity, state, run count and publication identity. The account worker exposes one owner-scoped publication operation and explicit status refresh/retry; it reconciles with GET before any PUT and preserves the last known receipt on failure. The native editor SET panel now exposes PUBLISH for a saved managed set, rejects dirty workspaces, captures the set identity and exports on a separate background task using the same locked disk-only export path as local package export. It hashes the private staging archive, binds it to the initiating login, submits through the account worker and polls pending status every three seconds. RETRY preserves the UUID and known receipt. Terminal state or logout releases the staging file after network operations drain. One publication per active login; no persistent restart recovery, orphan staging GC, or live upload progress yet. HTTP ingress remains opt-in on the private loopback stand.
+are unchanged. The editor uses this transport for publication; the server has durable admission, but the client has no persistent publication outbox. The portable publication receipt parser now validates exact request UUID, archive digest/size, job identity, state, run count and publication identity. The account worker exposes one owner-scoped publication operation and explicit status refresh/retry; it reconciles with GET before any PUT and preserves the last known receipt on failure. The native editor SET panel now exposes PUBLISH for a saved managed set, rejects dirty workspaces, captures the set identity and exports on a separate background task using the same locked disk-only export path as local package export. It hashes the private staging archive, binds it to the initiating login, submits through the account worker and polls pending status every three seconds. RETRY preserves the UUID and known receipt. Terminal state or logout releases the staging file after network operations drain. One publication per active login; no persistent restart recovery, orphan staging GC, or live upload progress yet. HTTP ingress remains opt-in on the private loopback stand.
 
 ## 7. Implementation and acceptance gates
 
@@ -406,7 +497,7 @@ cryptography or premature optimization; benchmark the actual service.
 Native catalog and online projections are implemented. Public competition
 and hosting still require W6 acceptance.
 
-## 8. Decisions still open
+## 8. Production decisions still open
 
 - Calibration of the implemented Performance V2 / Ranking V1 and production recalculation policy.
 - Exact online eligibility for rates, transforms, calibration and visual mods.
@@ -417,12 +508,11 @@ and hosting still require W6 acceptance.
 - Web framework/API version details and deployment layout after a small
   working prototype.
 
-This plan concerns a website and online backend for the existing desktop
-game, not a browser port of the gameplay engine. Browser gameplay,
+The native game is the primary online client. A future web frontend would share its API, not replace gameplay. Browser gameplay,
 multiplayer, friends, chat and live spectator are separate future projects.
 
 
-## Private native playtest gate
+## 9. Native private playtest and ranking views
 
 The [private playtest harness](../infra/dev/README.md) combines existing HTTPS identity, PostgreSQL, object storage and isolated worker components with a separate queue supervisor and generated PCM test map. The supervisor alternates the existing job paths with per-job budgets, fails closed on infrastructure errors and does not recover running claims automatically. The Windows launcher sets only loopback origins. The first physical Windows/WSL playtest verified sign-in, download, HD gameplay and server-scored replay submission (10.7 PP). Broader manual acceptance, general decoder parity and public deployment remain unverified; same-UID private development is not a security boundary. No public hosting is enabled.
 

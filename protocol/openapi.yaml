@@ -337,7 +337,7 @@ paths:
                 required: [rankingVersion, performanceVersion, refreshedAt, items]
                 properties:
                   rankingVersion: {const: 1}
-                  performanceVersion: {const: 1}
+                  performanceVersion: {const: 2}
                   refreshedAt: {type: string, format: date-time}
                   items:
                     type: array
@@ -388,7 +388,7 @@ paths:
                   id: {type: string, format: uuid}
                   displayName: {type: string}
                   createdAt: {type: string, format: date-time}
-                  performanceVersion: {const: 1}
+                  performanceVersion: {const: 2}
                   rankedRevisions: {type: integer, minimum: 0, format: int64}
                   items:
                     type: array
@@ -469,7 +469,7 @@ paths:
                 required: [revisionId, performanceVersion, items]
                 properties:
                   revisionId: {type: string, format: uuid}
-                  performanceVersion: {const: 1}
+                  performanceVersion: {const: 2}
                   items:
                     type: array
                     items: {$ref: '#/components/schemas/Score'}
