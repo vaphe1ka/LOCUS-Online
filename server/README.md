@@ -31,7 +31,7 @@ dotnet run --project server
 Default URL: http://127.0.0.1:5080. Do not expose externally. The migration
 is explicit, transactionally applied under an advisory lock, and records
 a checksum. Re-running it is safe; an incompatible migration history
-fails. The schema is now version 13. Numbered embedded migrations are append-only;
+fails. The schema is now version 14. Numbered embedded migrations are append-only;
 a valid older prefix is upgraded atomically. Gaps, unknown versions and
 checksum mismatches are rejected. Readiness checks the complete history,
 not just its largest version. Production will require distinct migration
@@ -106,7 +106,9 @@ Publication preconditions are frozen in the job and checked under the set
 row lock at commit. A stale base or wrong owner is rejected with
 `failureCode: base_conflict`; an exact retry gets the original receipt.
 Successful job receipt and new map pointers commit atomically. Historical
-archive bytes cannot be used for an implicit rollback. Schema 12 requires
+archive bytes never reactivate old revisions. Schema 14 allows an explicit
+current-base update with historical bytes as a new publication, without
+resurrecting old competition rank status. Schema 12 requires
 the updated native client; pre-upgrade HTTP jobs cannot make new blind
 updates. Finish/reconcile old uploads before updating both processes.
 
@@ -546,7 +548,7 @@ Next: aggregate online profile and leaderboards; server attempt
 issuance before gameplay, and durable account-scoped submission retries.
 
 CI builds the actual C++ executable and .NET service, exercises concurrent
-fresh migrations, a v1-to-v10 upgrade, invalid history rejection and identity
+fresh migrations, a v1-to-current upgrade, invalid history rejection and identity
 constraints on PostgreSQL, and checks the operator process bridge and HTTP
 visibility/ranking/pagination, real TLS discovery, invalid JWT rejection and
 active-player authorization. Authenticated ingress tests cover streaming,

@@ -85,19 +85,29 @@ internal static class MapPublication
             }
         }
 
-        Guid publicationId;
-        await using (var previous = Command("""
-            SELECT id FROM map_publications
-            WHERE set_id=@set AND archive_sha256=@hash AND difficulty_version=@version
-            """, ("set", setId), ("hash", package.Archive.Sha256), ("version", inspection.DifficultyVersion)))
+        Guid publicationId = Guid.Empty;
+        // An explicit update may reuse the current publication only if
+        // its bytes are unchanged. Re-uploading historical bytes creates
+        // a new publication; it never reactivates old competition rows.
+        // Operator imports retain their historical digest-idempotent behavior.
+        if (job is not { HasPrecondition: true } || job.ExpectedBasePublicationId is not null)
         {
+            var previousSql = job is { HasPrecondition: true }
+                ? """
+                  SELECT id FROM map_publications
+                  WHERE id=@base AND set_id=@set AND archive_sha256=@hash AND difficulty_version=@version
+                  """
+                : """
+                  SELECT id FROM map_publications
+                  WHERE set_id=@set AND archive_sha256=@hash AND difficulty_version=@version
+                  ORDER BY published_at,id LIMIT 1
+                  """;
+            await using var previous = Command(previousSql, ("set", setId),
+                ("hash", package.Archive.Sha256), ("version", inspection.DifficultyVersion));
+            if (job is { HasPrecondition: true })
+                previous.Parameters.AddWithValue("base", job.ExpectedBasePublicationId!.Value);
             publicationId = await previous.ExecuteScalarAsync(ct) is Guid existing ? existing : Guid.Empty;
         }
-
-        // A new HTTP request for historical bytes is not an implicit
-        // rollback. Exact request retries are answered by the durable job.
-        if (job is { HasPrecondition: true } && publicationId != Guid.Empty &&
-            publicationId != job.ExpectedBasePublicationId) throw new BaseConflict();
 
         if (publicationId == Guid.Empty)
         {

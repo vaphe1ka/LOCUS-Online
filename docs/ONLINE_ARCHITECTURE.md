@@ -460,6 +460,9 @@ reintroduced removed difficulties start unranked competitions. Package
 revision IDs remain replay inputs. Rank moderation applies to competition
 members; a ranked active competition that changes or disappears invalidates
 global PP in the same transaction.
+Schema 14 allows explicit current-base updates with historical archive bytes
+as new publications, preserving immutable historical revisions. Only an
+unchanged current package or an exact request retry reuses its receipt.
 
 ## 7. Foundation status and active roadmap
 

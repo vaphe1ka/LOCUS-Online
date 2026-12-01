@@ -23,7 +23,8 @@ internal static class Database
         Load(10, "010_performance_v2.sql"),
         Load(11, "011_publication_upload_retries.sql"),
         Load(12, "012_publication_precondition.sql"),
-        Load(13, "013_competition_identity.sql")
+        Load(13, "013_competition_identity.sql"),
+        Load(14, "014_publication_archive_reuse.sql")
     ];
     internal static int SchemaVersion => Migrations[^1].Version;
 

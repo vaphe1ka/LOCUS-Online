@@ -795,12 +795,14 @@ def publication_updates(env, valid):
     changed_chart=json.loads(data[chart_name])
     changed_chart["turns"][0]["timeMs"]+=125
     data[chart_name]=json.dumps(changed_chart).encode()
-    output=io.BytesIO()
-    with zipfile.ZipFile(output,"w",compression=zipfile.ZIP_STORED) as archive:
-        for name,content in data.items():
-            archive.writestr(Utf8ZipInfo(name),content)
+    def pack(files):
+        output=io.BytesIO()
+        with zipfile.ZipFile(output,"w",compression=zipfile.ZIP_STORED) as archive:
+            for name,content in files.items():
+                archive.writestr(Utf8ZipInfo(name),content)
+        return output.getvalue()
     next_job=path()
-    put(next_job,output.getvalue(),updated)
+    put(next_job,pack(data),updated)
     assert run()["state"]=="succeeded"
     gameplay_chart=request(library+"/"+entry["setId"],bearer)["difficulties"][0]
     assert gameplay_chart["difficultyId"]==chart["difficultyId"]
@@ -810,7 +812,45 @@ def publication_updates(env, valid):
     verify(historical,historical_receipt)
     assert request("/api/v1/rankings/players")["items"]==before_ranking
     assert request(historical+"/score",bearer)["rankApproved"]
-    print("Owner-checked preconditions, immutable replay and competition lifecycle passed.")
+    # Full snapshot update: rename the original difficulty and add another.
+    gameplay_entry=request(library,bearer)["items"][0]
+    renamed=dict(changed_chart,title="Renamed difficulty")
+    second=dict(renamed,difficultyId="bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",title="Second difficulty")
+    multi=dict(data)
+    del multi[chart_name]
+    multi["renamed.json"]=json.dumps(renamed).encode()
+    multi["second.json"]=json.dumps(second).encode()
+    put(path(),pack(multi),gameplay_entry)
+    assert run()["state"]=="succeeded"
+    detail=request(library+"/"+entry["setId"],bearer)["difficulties"]
+    assert len(detail)==2
+    kept=next(d for d in detail if d["difficultyId"]==chart["difficultyId"])
+    added=next(d for d in detail if d["difficultyId"]!=chart["difficultyId"])
+    assert kept["competitionId"]==gameplay_chart["competitionId"]
+    assert kept["revisionId"]!=gameplay_chart["revisionId"] and not added["ranked"]
+    catalog="/api/v1/maps/downloadable?limit=100"
+    ids={d["revisionId"] for d in request(catalog,bearer)["items"]}
+    assert {kept["revisionId"],added["revisionId"]}<=ids
+    # Deliberately restore historical bytes using the current base. A new
+    # publication and competition must not resurrect old ranked scores.
+    multi_entry=request(library,bearer)["items"][0]
+    revert=path()
+    put(revert,good,multi_entry)
+    reverted=run()
+    assert reverted["state"]=="succeeded" and reverted["publicationId"]!=original["publicationId"]
+    current=request(library+"/"+entry["setId"],bearer)["difficulties"]
+    assert len(current)==1 and current[0]["difficultyId"]==chart["difficultyId"]
+    assert current[0]["competitionId"] not in (competition,kept["competitionId"])
+    assert not current[0]["ranked"]
+    ids={d["revisionId"] for d in request(catalog,bearer)["items"]}
+    assert current[0]["revisionId"] in ids and added["revisionId"] not in ids
+    request("/api/v1/attempts/"+str(uuid.uuid4()),bearer,404,"PUT",
+            json.dumps(dict(revisionId=added["revisionId"],ratePercent=100,modFlags=0)).encode(),
+            {"Content-Type":"application/json"})
+    assert request("/api/v1/rankings/players")["items"]==before_ranking
+    assert put(first,good,expected=200)==original
+    assert put(revert,good,multi_entry,200)==request(revert,bearer)
+    print("Owner-checked preconditions, immutable replay, competition and full snapshot lifecycle passed.")
 
 @contextmanager
 def running(env):
