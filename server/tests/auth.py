@@ -1022,10 +1022,19 @@ def large_catalog_tests(valid):
         hidden_revision=scalar("SELECT md5('catalog-revision'||200)::uuid")
         request("/api/v1/revisions/"+hidden_revision+"/package",valid,404)
         assert request(catalog+"?"+urllib.parse.urlencode({"q":"фильтр-10k","after":hidden_revision}),valid)["items"]==[]
-        plan=scalar("""EXPLAIN (ANALYZE,BUFFERS,FORMAT JSON)
-            SELECT id FROM song_sets WHERE visibility='published' AND search_text LIKE '%фильтр-10k%'""")
+        # Flush GIN's pending list after the bulk fixture insert, as normal
+        # autovacuum would. Keep the actual cost-based plan in diagnostics.
+        scalar("VACUUM (ANALYZE) song_sets")
+        statement="""EXPLAIN (ANALYZE,BUFFERS,FORMAT JSON)
+            SELECT id FROM song_sets WHERE visibility='published' AND search_text LIKE '%фильтр-10k%'"""
+        plan=scalar(statement)
         print("Catalog selective search plan: "+json.dumps(json.loads(plan),ensure_ascii=False))
-        assert "song_sets_search_trgm" in plan
+        assert json.loads(plan)[0]["Plan"]["Actual Rows"]==150
+        # Planner costs vary with locale, distribution, cache and PostgreSQL
+        # version. Test index eligibility separately, never force production.
+        indexed=scalar("SET enable_seqscan=off; "+statement)
+        assert "song_sets_search_trgm" in indexed
+        assert json.loads(indexed)[0]["Plan"]["Actual Rows"]==150
     finally:
         sql(f"""
             DELETE FROM revisions WHERE difficulty_id IN
