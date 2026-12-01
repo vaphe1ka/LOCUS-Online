@@ -66,6 +66,10 @@ paths:
           in: query
           description: Server set UUID returned as next by the previous page
           schema: {type: string, format: uuid}
+        - name: authoringId
+          in: query
+          description: Exact local set identity lookup; cannot be combined with after
+          schema: {type: string, minLength: 1, maxLength: 128}
       responses:
         '200':
           description: Owner-scoped live page; no-store

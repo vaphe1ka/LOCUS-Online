@@ -16,6 +16,7 @@ import sys
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 dll = Path(sys.argv[1]).resolve()
@@ -195,6 +196,11 @@ def publication_tests(env, valid):
     entry = own["items"][0]
     assert entry["publicationId"] == done["publicationId"]
     assert entry["authoringId"] and entry["title"]
+    lookup = library + "?limit=1&authoringId=" + urllib.parse.quote(entry["authoringId"], safe="")
+    assert request(lookup, valid) == own
+    assert request(lookup, beta_token) == {"items": [], "next": None}
+    assert request(library + "?authoringId=unknown", valid) == {"items": [], "next": None}
+    request(lookup + "&after=" + entry["setId"], valid, 400)
     assert request(library + "?after=" + entry["setId"], valid) == {"items": [], "next": None}
     detail_route = library + "/" + entry["setId"]
     detail = request(detail_route, valid)

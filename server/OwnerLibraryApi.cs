@@ -22,10 +22,13 @@ internal static class OwnerLibraryApi
         player.Value?.Id ?? throw new InvalidOperationException("Missing authorized player.");
 
     private static async Task<IResult> ListAsync(CurrentPlayer player, NpgsqlDataSource db,
-        Guid? after, int? limit, CancellationToken ct)
+        Guid? after, int? limit, string? authoringId, CancellationToken ct)
     {
         var count = limit ?? 50;
-        if (count is < 1 or > 100) return Results.BadRequest();
+        if (count is < 1 or > 100 || (authoringId is not null &&
+            (after is not null || string.IsNullOrWhiteSpace(authoringId) ||
+             System.Text.Encoding.UTF8.GetByteCount(authoringId) > 128 ||
+             authoringId.Any(char.IsControl)))) return Results.BadRequest();
         // The existing unique (owner_id, authoring_id) index serves the
         // keyset order. A foreign or unknown cursor yields an empty page.
         // Each real publication is a complete snapshot; all current charts
@@ -41,11 +44,13 @@ internal static class OwnerLibraryApi
                 LIMIT 1
             ) p ON true
             WHERE s.owner_id=@owner
+              AND (@authoring IS NULL OR s.authoring_id=@authoring)
               AND (@after IS NULL OR s.authoring_id > (
                   SELECT authoring_id FROM song_sets WHERE id=@after AND owner_id=@owner))
             ORDER BY s.authoring_id LIMIT @limit
             """);
         command.Parameters.AddWithValue("owner", Owner(player));
+        command.Parameters.Add("authoring", NpgsqlDbType.Text).Value = (object?)authoringId ?? DBNull.Value;
         command.Parameters.Add("after", NpgsqlDbType.Uuid).Value = (object?)after ?? DBNull.Value;
         command.Parameters.AddWithValue("limit", count + 1);
         await using var rows = await command.ExecuteReaderAsync(ct);
