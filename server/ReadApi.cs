@@ -144,7 +144,9 @@ internal static class ReadApi
             difficulties.Add(ReadMap(rows));
         }
         return Results.Ok(new {setId=id,publicationId,first.Title,first.Artist,first.Mapper,
-            first.OwnerId,first.OwnerName,tags,archiveBytes,difficulties});
+            first.OwnerId,first.OwnerName,tags,archiveBytes,difficulties=difficulties.Select(d=>new {
+            d.RevisionId,d.DifficultyId,d.Difficulty,d.Stars,d.DifficultyVersion,
+            d.KeyPresses,d.AudioDurationMs,d.Ranked})});
     }
 
     private static async Task<IResult> Player(Guid id, NpgsqlDataSource db, CancellationToken ct)

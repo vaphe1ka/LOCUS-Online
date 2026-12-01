@@ -541,7 +541,18 @@ paths:
                     type: array
                     minItems: 1
                     maxItems: 254
-                    items: {$ref: '#/components/schemas/Map'}
+                    items:
+                      type: object
+                      required: [revisionId, difficultyId, difficulty, stars, difficultyVersion, keyPresses, audioDurationMs, ranked]
+                      properties:
+                        revisionId: {type: string, format: uuid}
+                        difficultyId: {type: string, format: uuid}
+                        difficulty: {type: string}
+                        stars: {type: number, minimum: 0}
+                        difficultyVersion: {type: integer}
+                        keyPresses: {type: integer}
+                        audioDurationMs: {type: integer}
+                        ranked: {type: boolean}
         '400': {description: Invalid identity}
         '401': {description: Missing or invalid access token}
         '403': {description: Player authorization denied}

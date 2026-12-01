@@ -291,13 +291,13 @@ def delivery_tests(valid):
     detail_id=request(catalog,valid)["items"][0]["setId"]
     detail=request("/api/v1/maps/sets/"+detail_id,valid)
     assert detail["setId"]==detail_id and detail["difficulties"] and detail["archiveBytes"]>0
-    assert all(x["setId"]==detail_id for x in detail["difficulties"])
+    assert all(x["revisionId"] in all_ids for x in detail["difficulties"])
     request("/api/v1/maps/sets/"+detail_id,expected=401)
     request("/api/v1/maps/sets/"+str(uuid.uuid4()),valid,404)
     for query in ("status=invalid","sort=invalid","minStars=-1","minStars=5&maxStars=4","maxStars=NaN"):
         request(catalog+"?"+query,valid,400)
     assert request(catalog+"?q="+urllib.parse.quote("%_"),valid)["items"]==[]
-    assert request(catalog+"?setId="+detail_id,valid)["items"]==detail["difficulties"]
+    assert {x["revisionId"] for x in request(catalog+"?setId="+detail_id,valid)["items"]}=={x["revisionId"] for x in detail["difficulties"]}
     assert request(catalog+"?q="+urllib.parse.quote(detail["title"]),valid)["items"]
     sql(f"UPDATE revisions SET is_current=false,ranked=false,publication='withdrawn' WHERE id='{new}'")
     try:
