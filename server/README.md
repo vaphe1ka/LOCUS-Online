@@ -31,7 +31,7 @@ dotnet run --project server
 Default URL: http://127.0.0.1:5080. Do not expose externally. The migration
 is explicit, transactionally applied under an advisory lock, and records
 a checksum. Re-running it is safe; an incompatible migration history
-fails. The schema is now version 9. Numbered embedded migrations are append-only;
+fails. The schema is now version 10. Numbered embedded migrations are append-only;
 a valid older prefix is upgraded atomically. Gaps, unknown versions and
 checksum mismatches are rejected. Readiness checks the complete history,
 not just its largest version. Production will require distinct migration

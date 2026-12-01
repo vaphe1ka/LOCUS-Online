@@ -188,7 +188,11 @@ $env:LOCUS_ONLINE_API = 'https://127.0.0.1:5445'
 Without the two variables the client runs offline. No token or credential
 is passed on the command line.
 
-### Manual acceptance checklist (not yet completed on physical Windows)
+### Manual acceptance checklist
+
+The first physical Windows/WSL playtest succeeded: sign-in, catalog/download,
+HD gameplay, replay submission and a server-verified result (10.7 PP).
+The following broader scenarios have not all been confirmed manually.
 
 - Sign in from HOME using the test user's browser login, not the admin.
 - Open ONLINE MAPS; select Test Pulse, download and play NM. Complete the
@@ -207,9 +211,11 @@ is passed on the command line.
 
 The current test service has conservative quotas (32 retained attempts
 per player, four active); use a fresh disposable account when exhausted.
-No automated reset or deletion of server records is supplied. Ranking
-approval, historical online profile, leaderboard UI and public hosting
-are not part of this playtest.
+No automated reset or deletion of server records is supplied. Private ranking approval, online score history, profiles, revision leaderboards
+and global ranking are implemented. Also test editor SET publication,
+publication recovery after restart, download by a second account, and the
+ranking/profile updates after explicit operator approval. Public hosting is
+not part of this playtest.
 
 ## 5. Stop and resume
 
@@ -228,7 +234,7 @@ or publish the sample on every start. If a worker or upload crashed, use
 the documented explicit reconciliation procedures in [server README](../../server/README.md).
 No script clears a dirty workspace, deletes volumes, changes OS trust or
 automatically grants Docker access. This is a private integration harness;
-actual Windows/WSL networking and hardware acceptance remain to be tested.
+broader Windows/WSL and hardware acceptance remains to be tested.
 
 Supported rank moderation commands refresh the snapshot atomically. After any out-of-band eligibility edits, run `bash infra/dev/stand.sh refresh-ranking`. This rebuilds the global ranking snapshot, not score approval. No public ranking writes; private auto-approval is off by default.
 
