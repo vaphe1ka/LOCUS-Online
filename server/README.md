@@ -31,7 +31,7 @@ dotnet run --project server
 Default URL: http://127.0.0.1:5080. Do not expose externally. The migration
 is explicit, transactionally applied under an advisory lock, and records
 a checksum. Re-running it is safe; an incompatible migration history
-fails. The schema is now version 33. Numbered embedded migrations are append-only;
+fails. The schema is now version 34. Numbered embedded migrations are append-only;
 a valid older prefix is upgraded atomically. Gaps, unknown versions and
 checksum mismatches are rejected. Readiness checks the complete history,
 not just its largest version. Production will require distinct migration
@@ -673,3 +673,21 @@ reserve. Host memory below 256 MiB is an alert; host load is observational
 reported, not treated as lag when no score changes. External monitoring
 must poll this probe and route alerts; no public endpoint or notification
 service is introduced.
+
+### Closed-beta invitations (W12.1)
+
+Registration is off unless Registration__InvitesEnabled=true. Create the
+user in the configured Keycloak realm, then run `invitations issue SUBJECT
+NAME` locally. The seven-day invitation is bound to the exact issuer and
+subject, not email or a client-supplied identity. The reserved handle
+policy is 3–24 ASCII letters/digits/underscore, case-insensitive uniqueness
+at creation. A handle conflict is 409; an unconsumed invitation can be
+reissued with another name or revoked. Explicit desktop interactive PKCE
+sign-in redeems an invitation when /me and own status deny an unlinked
+identity. Refresh and restore do not create accounts. Redemption atomically
+creates the player, binds the subject and consumes the invitation. Retries
+return the same active profile; suspended or unlinked consumed identities
+cannot create a replacement. No password, email, invite secret or Keycloak
+admin credential reaches the API. Real Keycloak CI covers first login of
+the second invited user. Public self-registration, SMTP and recovery are
+not enabled by this change.

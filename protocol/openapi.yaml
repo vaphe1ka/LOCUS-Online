@@ -1437,6 +1437,27 @@ paths:
         '200': {description: Verified score evidence and review signals}
         '403': {description: Reviewer or moderator required}
         '404': {description: No verified evidence}
+  /api/v1/account/register:
+    put:
+      summary: Redeem a private closed-beta invitation for the signed provider subject
+      security: [{PlayerBearer: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [acceptInvite]
+              properties:
+                acceptInvite: {type: boolean, enum: [true]}
+      responses:
+        '200': {description: Newly created or previously redeemed active player}
+        '400': {description: Invalid acceptance body}
+        '401': {description: Missing or invalid access token}
+        '403': {description: No usable invitation or inactive/removed identity}
+        '409': {description: Handle or identity conflict}
+        '429': {description: Request admission exhausted}
   /api/v1/account/status:
     get:
       summary: Own signed identity status, including suspension reason

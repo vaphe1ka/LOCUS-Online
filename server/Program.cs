@@ -1,6 +1,16 @@
 using Locus.Server;
 using Npgsql;
 
+if (args.Length > 0 && args[0] == "invitations")
+{
+    try
+    {
+        using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        return await AccountInvitations.RunAsync(args[1..],timeout.Token);
+    }
+    catch(Exception) { Console.Error.WriteLine("Invitation operation failed."); return 1; }
+}
+
 if (args.Length > 0 && args[0] == "queues")
 {
     try { return await QueueService.RunAsync(args[1..]); }
@@ -161,6 +171,7 @@ CompetitionReview.Map(app);
 SetModerationApi.Map(app);
 ReportApi.Map(app);
 AccountModeration.Map(app);
+AccountInvitations.Map(app);
 OwnerLibraryApi.Map(app);
 PublicationApi.Map(app);
 AttemptApi.Map(app);

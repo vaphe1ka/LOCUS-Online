@@ -172,7 +172,7 @@ bash infra/dev/stand.sh status
 curl --fail https://127.0.0.1:5445/api/v1/maps
 ```
 
-Expect schemaVersion 33 and a catalog containing LOCUS Test Pulse. Do not
+Expect schemaVersion 34 and a catalog containing LOCUS Test Pulse. Do not
 use `curl -k`. On Windows, the same HTTPS readiness URL must be trusted
 and reachable before launching the game.
 
@@ -412,3 +412,11 @@ representative release-host verification benchmark.
 The ordinary stand status incorporates this check. Poll from a private
 monitoring service and route nonzero results to the operator; no alert
 delivery daemon is bundled.
+
+For closed-beta onboarding, create a Keycloak identity and use
+`stand.sh invitations issue SUBJECT NAME`. Enable
+Registration__InvitesEnabled=true in the API environment; the desktop
+creates the invited profile on explicit first sign-in. No manual SQL
+player insertion is needed. Use `stand.sh invitations revoke SUBJECT`
+before redemption to cancel. Existing generated playtest setup remains
+unchanged. This is not public registration or email recovery.

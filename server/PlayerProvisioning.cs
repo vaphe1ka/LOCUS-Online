@@ -4,6 +4,10 @@ namespace Locus.Server;
 
 internal static class PlayerProvisioning
 {
+    internal static bool ValidName(string name) =>
+        name.Length is >=3 and <=24 &&
+        name.All(c=>char.IsAsciiLetterOrDigit(c)||c=='_');
+
     // Private operator command, not an HTTP endpoint. No provider admin
     // password or management token is needed by the resource server.
     internal static async Task<Guid> CreateAsync(NpgsqlDataSource db, string? issuer,
@@ -13,8 +17,7 @@ internal static class PlayerProvisioning
             throw new ArgumentException("Invalid configured issuer or subject.");
         // Deliberate v1 public handle policy: ASCII avoids ambiguous Unicode
         // normalization. Unicode chart metadata is unaffected.
-        if (name.Length is < 3 or > 24 ||
-            name.Any(c => !(char.IsAsciiLetterOrDigit(c) || c == '_')))
+        if (!ValidName(name))
             throw new ArgumentException("Player name must be 3..24 ASCII letters, digits or underscores.");
 
         var id = Guid.NewGuid();

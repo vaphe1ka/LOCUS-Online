@@ -97,6 +97,59 @@ def request(path="/api/v1/me", bearer=None, expected=200, method="GET", data=Non
             assert response.headers["Location"] == urllib.parse.urlsplit(path).path.removesuffix("/replay")
         return json.load(response) if expected in (200, 201, 202) else None
 
+def invitation_tests(env):
+    # This isolated process enables only the signed-account invite path.
+    def operator(*args, expected=0):
+        proc=subprocess.run(["dotnet",str(dll),"invitations",*args],env=env,
+                            capture_output=True,text=True,timeout=40)
+        assert proc.returncode==expected,(proc.stdout,proc.stderr)
+        return json.loads(proc.stdout) if expected==0 else None
+    subject="ci-invite-"+uuid.uuid4().hex
+    alias="ci-other-"+uuid.uuid4().hex
+    name="Invite_"+uuid.uuid4().hex[:12]
+    path="/api/v1/account/register"
+    def join(bearer, expected=200, data=b'{"acceptInvite":true}'):
+        return request(path,bearer,expected,"PUT",data,{"Content-Type":"application/json"})
+    invite=operator("issue",subject,name)
+    assert invite["state"]=="invited" and invite["expiresAt"]
+    operator("issue","alpha","AlreadyLinked",expected=1)
+    operator("issue",alias,"Bad Name",expected=1)
+    join(None,401)
+    join(token(subject,scope=""),403)
+    join(token(alias,email="test@example.test"),403)
+    join(token(subject),400,b'{"acceptInvite":false}')
+    join(token(subject),400,b'{"acceptInvite":true,"playerId":"forged"}')
+    assert request("/api/v1/me",token(subject),403) is None
+    # Revoke/reissue before first use, then race two actual HTTP requests.
+    operator("revoke",subject)
+    join(token(subject),403)
+    operator("issue",subject,name)
+    sql(f"UPDATE account_invitations SET issued_at=now()-interval '8 days',expires_at=now()-interval '1 day' WHERE subject='{subject}'")
+    join(token(subject),403)
+    operator("issue",subject,name)
+    from concurrent.futures import ThreadPoolExecutor
+    bearer=token(subject)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        a,b=list(pool.map(lambda _:join(bearer),range(2)))
+    assert a==b and a["displayName"]==name
+    player=a["id"]
+    try:
+        assert request("/api/v1/me",bearer)==a
+        operator("issue",subject,"NewName",expected=1)
+        operator("revoke",subject,expected=1)
+        assert scalar(f"SELECT count(*) FROM players WHERE normalized_name='{name.lower()}'")=="1"
+        sql(f"UPDATE players SET active=false WHERE id='{player}'")
+        join(bearer,403)
+        request("/api/v1/me",bearer,403)
+        sql(f"UPDATE players SET active=true WHERE id='{player}'")
+        assert join(bearer)==a
+        sql(f"DELETE FROM player_identities WHERE player_id='{player}'")
+        join(bearer,403)
+        operator("issue",subject,"NewName",expected=1)
+    finally:
+        sql(f"DELETE FROM account_invitations WHERE subject='{subject}'; DELETE FROM player_identities WHERE player_id='{player}'; DELETE FROM players WHERE id='{player}'")
+    print("Signed subject-bound invitations, expiry, races and suspension passed.")
+
 def publication_tests(env, valid):
     work = Path(sys.argv[3]).resolve()
     stage, inputs = work / "stage", work / "queue-input"
@@ -1572,6 +1625,8 @@ try:
     assert any(e["Route"] == "(unmatched)" and e["StatusCode"] == 401 for e in events)
     assert any(e["Route"] == "(unmatched)" and e["StatusCode"] == 404 for e in events)
     assert all(e["ElapsedMs"] >= 0 and e["RequestId"] for e in events)
+    with running(dict(env,Registration__InvitesEnabled="true")):
+        invitation_tests(env)
     # A separate constrained API process exercises pre-auth concurrency
     # without changing the budgets or data of the preceding full suite.
     limited = dict(env, Limits__ConcurrentRequests="1", Limits__RequestsPerSecond="512",

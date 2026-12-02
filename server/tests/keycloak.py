@@ -60,8 +60,11 @@ def provision(sub, name, success=True):
 player = provision(subject, "KeycloakCI")
 second_user = realm["users"][1]
 second_subject = str(uuid.UUID(second_user["id"]))
-second_player = provision(second_subject, "KeycloakCI2")
-assert second_player != player and second_subject != subject
+assert second_subject != subject
+invite=subprocess.run(["dotnet",str(dll),"invitations","issue",second_subject,"KeycloakCI2"],
+                      env=env,capture_output=True,text=True,timeout=40)
+assert invite.returncode==0,invite.stderr
+env["Registration__InvitesEnabled"]="true"
 provision(subject, "DuplicateSubject", False)
 provision(str(uuid.uuid4()), "keycloakci", False)
 provision("bad subject", "InvalidSubject", False)
@@ -173,8 +176,9 @@ def assert_access_contract(access, expected_subject=subject):
 
 assert_access_contract(tokens["access_token"])
 
-def request(path, bearer=None, expected=200):
-    req = urllib.request.Request(api + path)
+def request(path, bearer=None, expected=200, data=None):
+    req = urllib.request.Request(api + path,data=data,method="PUT" if data is not None else "GET",
+        headers={"Content-Type":"application/json"} if data is not None else {})
     if bearer:
         req.add_header("Authorization", "Bearer " + bearer)
     try:
@@ -214,7 +218,11 @@ with (root / "api.log").open("w+") as log:
         code, verifier = authorize(oidc=False, account=second_user)
         other = exchange(code, verifier)
         assert_access_contract(other["access_token"], second_subject)
-        assert request("/api/v1/me", other["access_token"])["id"] == second_player
+        request("/api/v1/me",other["access_token"],403)
+        joined=request("/api/v1/account/register",other["access_token"],data=b'{"acceptInvite":true}')
+        assert joined["displayName"]=="KeycloakCI2" and joined["id"]!=player
+        assert request("/api/v1/account/register",other["access_token"],data=b'{"acceptInvite":true}')==joined
+        assert request("/api/v1/me",other["access_token"])==joined
         assert request("/api/v1/me", native["access_token"])["id"] == player
     finally:
         process.terminate()
