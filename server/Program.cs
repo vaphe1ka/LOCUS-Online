@@ -1,5 +1,14 @@
 using Locus.Server;
 using Npgsql;
+using System.Reflection;
+
+// Release identity is available without DB, broker or worker configuration.
+if (args is ["build-info"])
+{
+    var info=typeof(Database).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>();
+    WorkerProcess.Write(new{schemaVersion=Database.SchemaVersion,targetFramework="net10.0",informationalVersion=info?.InformationalVersion??""});
+    return 0;
+}
 
 if (args is ["blob-broker"])
 {

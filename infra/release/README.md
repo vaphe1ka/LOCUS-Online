@@ -453,3 +453,34 @@ loopback HTTP behind Nginx, bounded resources and an internal readiness
 probe that includes DB health. Actual SMTP verification/recovery,
 private admin access, provider storage and host backup remain acceptance
 tasks. See Keycloak's production, container and reverse-proxy guides.
+
+## Immutable Linux backend candidate
+
+A successful full backend CI packages a framework-dependent linux-x64
+.NET 10 publish, with its compiled migration schema version, exact
+assembly commit, bounded ZIP inventory and SHA-256 manifest. The archive
+includes only runtime assemblies/config metadata and the monitoring
+helper, not provider/server secrets, symbols or host configuration.
+Download the artifact from a trusted CI run, independently choose the
+expected full commit and schema, and verify without executing its binary:
+
+    python3 infra/release/backend_candidate.py verify LOCUS-backend-linux-x64.manifest.json LOCUS-backend-linux-x64.zip --commit FULL_COMMIT --schema 37
+
+For deployment, provision /opt/locus/releases as a root-owned
+non-group-writable directory and stage into a new commit-named directory:
+
+    sudo python3 infra/release/backend_candidate.py stage LOCUS-backend-linux-x64.manifest.json LOCUS-backend-linux-x64.zip --commit FULL_COMMIT --schema 37 --destination /opt/locus/releases/FULL_COMMIT
+
+Staging validates paths/types/budgets, rehashes the same archive descriptor,
+extracts regular files only, fsyncs and atomically publishes without
+overwriting an existing release. Files/directories are immutable to the
+service accounts (0444/0555). No service is activated by this command.
+Use the trusted operator's existing offline backup/migration procedure,
+then atomically switch /opt/locus/current to the selected verified
+directory while the service target is stopped. Keep worker/media image
+IDs, provider version, environment files and DB migration identity in
+the deployment record; the backend ZIP does not contain those images.
+Do not rollback across an incompatible DB/schema or scoring/protocol
+change: a same-schema rollback is an explicit operator decision after
+review; otherwise restore the verified matching backup. A manifest is
+not a signature, malware scan or permission to expose the service.

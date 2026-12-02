@@ -68,6 +68,7 @@ jobs:
           python3 server/tests/release_preflight.py
           python3 server/tests/release_identity.py
           python3 server/tests/release_candidate.py
+          python3 server/tests/backend_candidate.py
           python3 server/tests/service_units.py
           python3 server/tests/publish_metrics.py
           python3 -m venv build/protocol-check
@@ -182,3 +183,16 @@ jobs:
           trap 'docker compose -p locus-keycloak-ci -f infra/identity/compose.yaml down -v >/dev/null 2>&1 || true; rm -rf "$setup"' EXIT
           docker compose -p locus-keycloak-ci -f infra/identity/compose.yaml up -d
           python3 server/tests/keycloak.py server/bin/Release/net10.0/Locus.Server.dll build/keycloak-smoke
+      - name: Package verified Linux backend candidate
+        run: |
+          set -euo pipefail
+          dotnet publish server/Locus.Server.csproj -c Release -r linux-x64 --self-contained false \
+            -p:UseAppHost=false -p:ContinuousIntegrationBuild=true -p:SourceRevisionId="$GITHUB_SHA" \
+            -o build/backend-publish
+          python3 infra/release/backend_candidate.py create build/backend-publish build/backend-release --commit "$GITHUB_SHA"
+      - name: Upload Linux backend candidate
+        uses: actions/upload-artifact@v4
+        with:
+          name: locus-backend-linux-x64
+          path: build/backend-release/
+          if-no-files-found: error
