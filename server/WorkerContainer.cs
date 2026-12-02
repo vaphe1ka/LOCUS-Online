@@ -181,7 +181,7 @@ internal static class WorkerContainer
             throw new InvalidOperationException("Nested mounts in worker stage.");
     }
 
-    internal static void ValidateStage(string stage)
+    internal static void ValidateStage(string stage, bool requireEmpty = true)
     {
         var mounts = Mounts().ToArray();
         var exact = mounts.Where(m => m.Target == stage).ToArray();
@@ -197,7 +197,7 @@ internal static class WorkerContainer
                 CultureInfo.InvariantCulture, out var inodes) || inodes is < 1 or > 1024)
             throw new InvalidOperationException("Inspection stage inode budget missing or excessive.");
         var capacity = new DriveInfo(stage).TotalSize;
-        if (capacity <= 0 || capacity > StageLimit || Directory.EnumerateFileSystemEntries(stage).Any())
+        if (capacity <= 0 || capacity > StageLimit || (requireEmpty && Directory.EnumerateFileSystemEntries(stage).Any()))
             throw new InvalidOperationException("Inspection stage is not empty or exceeds its disk budget.");
     }
 }

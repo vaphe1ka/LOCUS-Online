@@ -2,13 +2,13 @@ namespace Locus.Server;
 
 // Private single-host supervisor. Use the exact existing claim/verify/
 // publish paths, never a second implementation or an HTTP background job.
-// Stop on infrastructure failure; no automatic recovery of running claims.
+// Recover interrupted claims only after proving exclusive, clean workspace ownership.
 internal static class QueueService
 {
     internal static async Task<int> RunAsync(string[] args)
     {
-        if (args.Length != 3 || args[0] is not ("run" or "cycle"))
-            throw new ArgumentException("Usage: queues run|cycle STAGE INPUT");
+        if (args.Length != 3 || args[0] is not ("run" or "cycle" or "reconcile"))
+            throw new ArgumentException("Usage: queues run|cycle|reconcile STAGE INPUT");
         var once = args[0] == "cycle";
         using var stopping = new CancellationTokenSource();
         ConsoleCancelEventHandler stop = (_, e) => { e.Cancel = true; stopping.Cancel(); };
@@ -19,8 +19,18 @@ internal static class QueueService
             using (var startup = new CancellationTokenSource(TimeSpan.FromSeconds(30)))
                 if (!await Database.ReadyAsync(db, startup.Token))
                     throw new InvalidOperationException("Database schema not ready.");
+            if (args[0] is "run" or "reconcile")
+            {
+                using var recoveryBudget = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+                var recovered = await WorkerScheduler.ReconcileAsync(args[1], args[2], recoveryBudget.Token);
+                if (args[0] == "reconcile") { WorkerProcess.Write(recovered); return 0; }
+                if (recovered.Count != 0) WorkerProcess.Write(recovered);
+            }
+            var consecutiveFailures = 0;
             while (!stopping.IsCancellationRequested)
             {
+                try
+                {
                 // One job of each type per cycle prevents publication traffic
                 // from starving replay verification and vice versa.
                 ReplayVerification.Result? replay;
@@ -37,10 +47,20 @@ internal static class QueueService
                     if (replay is null && publication is null) WorkerProcess.Write(new { state = "idle" });
                     break;
                 }
+                consecutiveFailures = 0;
                 if (replay is null && publication is null)
+                    await Task.Delay(TimeSpan.FromSeconds(2), stopping.Token);
+                }
+                catch (OperationCanceledException) when (stopping.IsCancellationRequested) { break; }
+                catch (Exception) when (!once && !stopping.IsCancellationRequested)
                 {
-                    try { await Task.Delay(TimeSpan.FromSeconds(2), stopping.Token); }
-                    catch (OperationCanceledException) when (stopping.IsCancellationRequested) { break; }
+                    // The run counters in the database cap per-job retries.
+                    // Infrastructure failures without a claim are also bounded.
+                    if (++consecutiveFailures > 3) throw;
+                    await Task.Delay(TimeSpan.FromSeconds(2 << consecutiveFailures), stopping.Token);
+                    using var recoveryBudget = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+                    var recovered = await WorkerScheduler.ReconcileAsync(args[1], args[2], recoveryBudget.Token);
+                    WorkerProcess.Write(recovered);
                 }
             }
             return 0;

@@ -95,3 +95,15 @@ and production image pinning remain release gates. Complete chart-duration
 validation against decoded samples is implemented by worker prepare/store and
 publish-map. The trusted operator owns immutable input; hashing before
 and after does not protect against concurrent adversarial replacement.
+
+### Supervisor recovery
+
+Run `queues run STAGE INPUT` only on the dedicated single scheduler host with
+the configured private directories. It checks for labeled containers and
+locks both workspace directory inodes before recovery. Interrupted flat files
+are removed only after validating their type, ownership and bounds; a running
+claim is then queued again (at most three runs) or marked terminal. Unexpected
+input names, links, nested files, and any remaining labeled container stop the
+supervisor. Inspect the host and remove confirmed orphan containers before
+restarting. `queues reconcile STAGE INPUT` performs one recovery pass without
+claiming a new job. This does not release HTTP upload reservations.

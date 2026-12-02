@@ -38,8 +38,46 @@ internal static class WorkerScheduler
             throw new InvalidOperationException("Interrupted job requires operator reconciliation.");
     }
 
+    internal sealed record Recovery(int Publications, int Replays)
+    {
+        internal int Count => Publications + Replays;
+    }
+
+    // Only the supervisor uses automatic recovery. The exact workspace is
+    // locked before the DB gate; no timeout or expired heartbeat steals it.
+    // Unknown files or orphan containers require operator intervention.
+    internal static async Task<Recovery> ReconcileAsync(string stage, string input, CancellationToken ct)
+    {
+        using var workspace = Workspace.Open(stage, input);
+        await using var scheduler = await OpenAsync(ct);
+        await workspace.ReconcileScratchAsync(ct);
+        await using var tx = await scheduler.BeginTransactionAsync(ct);
+        await using var publication = new NpgsqlCommand("""
+            UPDATE publication_jobs j SET
+                state=CASE WHEN NOT EXISTS(SELECT 1 FROM players p WHERE p.id=j.owner_id AND p.active
+                    AND p.account_epoch=j.account_epoch) THEN 'rejected'
+                    WHEN runs<3 THEN 'queued' ELSE 'failed' END,
+                finished_at=CASE WHEN runs<3 AND EXISTS(SELECT 1 FROM players p WHERE p.id=j.owner_id AND p.active
+                    AND p.account_epoch=j.account_epoch) THEN NULL ELSE now() END
+            WHERE state='running'
+            """, scheduler, tx);
+        var publications = await publication.ExecuteNonQueryAsync(ct);
+        await using var replay = new NpgsqlCommand("""
+            UPDATE attempts a SET state=CASE WHEN NOT EXISTS(SELECT 1 FROM players p
+                WHERE p.id=a.player_id AND p.active AND p.account_epoch=a.account_epoch) THEN 'rejected'
+                WHEN verification_runs<3 THEN 'queued' ELSE 'failed' END
+            WHERE state='running'
+            """, scheduler, tx);
+        var replays = await replay.ExecuteNonQueryAsync(ct);
+        if (publications + replays > 1)
+            throw new InvalidOperationException("Multiple interrupted claims; manual investigation required.");
+        await tx.CommitAsync(ct);
+        return new(publications, replays);
+    }
+
     internal sealed record Workspace(FileBlobStore Store, string Stage, string Input,
-        Microsoft.Win32.SafeHandles.SafeFileHandle LocalLock) : IDisposable
+        Microsoft.Win32.SafeHandles.SafeFileHandle LocalLock,
+        Microsoft.Win32.SafeHandles.SafeFileHandle StageLock) : IDisposable
     {
         internal static Workspace Open(string stagePath, string inputPath)
         {
@@ -56,10 +94,12 @@ internal static class WorkerScheduler
             if (stage == input || stage.StartsWith(input + "/", StringComparison.Ordinal) ||
                 input.StartsWith(stage + "/", StringComparison.Ordinal))
                 throw new InvalidOperationException("Scheduler input and stage must be separate.");
-            return new(store, stage, input, LinuxPrivateFiles.LockDirectory(input));
+            var localLock = LinuxPrivateFiles.LockDirectory(input);
+            try { return new(store, stage, input, localLock, LinuxPrivateFiles.LockDirectory(stage)); }
+            catch { localLock.Dispose(); throw; }
         }
 
-        public void Dispose() => LocalLock.Dispose();
+        public void Dispose() { StageLock.Dispose(); LocalLock.Dispose(); }
 
         // Invoke while holding the scheduler lock.
         internal async Task RequireCleanAsync(CancellationToken ct)
@@ -68,6 +108,29 @@ internal static class WorkerScheduler
             WorkerContainer.ValidateStage(Stage);
             if (Directory.EnumerateFileSystemEntries(Input).Any())
                 throw new InvalidOperationException("Scheduler input directory is not empty.");
+        }
+
+        internal async Task ReconcileScratchAsync(CancellationToken ct)
+        {
+            await WorkerContainer.RequireNoContainersAsync(ct);
+            WorkerContainer.ValidateStage(Stage, requireEmpty: false);
+            var stageFiles = Directory.EnumerateFileSystemEntries(Stage).Take(1025).ToArray();
+            if (stageFiles.Length > 1024) throw new IOException("Too many scratch entries.");
+            var inputFiles = Directory.EnumerateFileSystemEntries(Input).Take(3).ToArray();
+            if (inputFiles.Length > 1) throw new IOException("Unexpected scheduler inputs.");
+            // Validate the entire snapshot before deleting anything. Never
+            // recursively delete, traverse links or touch the object store.
+            foreach (var file in stageFiles)
+                LinuxPrivateFiles.RequireScratchFile(file, BlobReference.MaxBytes);
+            foreach (var file in inputFiles)
+            {
+                if (Path.GetFileName(file) is not ("input.locuspack" or "input.replay"))
+                    throw new IOException("Unexpected scheduler input name.");
+                LinuxPrivateFiles.RequireScratchFile(file, BlobReference.MaxBytes);
+            }
+            ct.ThrowIfCancellationRequested();
+            foreach (var file in stageFiles.Concat(inputFiles)) File.Delete(file);
+            await RequireCleanAsync(ct);
         }
 
         internal void CleanStage()

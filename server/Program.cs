@@ -4,7 +4,7 @@ using Npgsql;
 if (args.Length > 0 && args[0] == "queues")
 {
     try { return await QueueService.RunAsync(args[1..]); }
-    catch (Exception) { Console.Error.WriteLine("Queue supervisor stopped; inspect running claims and workspace before restarting."); return 1; }
+    catch (Exception) { Console.Error.WriteLine("Queue supervisor stopped; inspect database, labeled containers and private workspace. Reconcile only after confirming exclusive ownership."); return 1; }
 }
 if (args.Length > 0 && args[0] == "worker")
 {

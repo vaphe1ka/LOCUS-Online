@@ -141,4 +141,34 @@ result = run()
 assert result["id"] == waiting["id"] and result["state"] == "succeeded"
 assert run()["state"] == "idle"
 assert invoke("queues", "cycle", stage, inputs)["state"] == "idle"
+
+# Supervisor recovery handles an interrupted copy, even a zero-length
+# file, but cannot steal local ownership or ignore unknown input entries.
+automatic = enqueue(owner, str(uuid.uuid4()), good)
+sql(f"UPDATE publication_jobs SET state='running',runs=1 WHERE id='{automatic['id']}'")
+(inputs / "input.locuspack").touch(mode=0o600)
+(stage / "partial.json").write_bytes(b"partial")
+marker = inputs / "unknown"
+marker.write_bytes(b"keep")
+invoke("queues", "reconcile", stage, inputs, expected=1)
+assert marker.exists() and (stage / "partial.json").exists()
+assert sql(f"SELECT state FROM publication_jobs WHERE id='{automatic['id']}'") == "running"
+marker.unlink()
+fd = os.open(stage, os.O_RDONLY | os.O_DIRECTORY)
+try:
+    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    invoke("queues", "reconcile", stage, inputs, expected=1)
+finally:
+    os.close(fd)
+assert invoke("queues", "reconcile", stage, inputs)["publications"] == 1
+assert not list(stage.iterdir()) and not list(inputs.iterdir())
+assert sql(f"SELECT state||':'||runs FROM publication_jobs WHERE id='{automatic['id']}'") == "queued:1"
+assert run()["state"] == "succeeded"
+assert invoke("queues", "reconcile", stage, inputs)["publications"] == 0
+
+terminal = enqueue(owner, str(uuid.uuid4()), good)
+sql(f"UPDATE publication_jobs SET state='running',runs=3 WHERE id='{terminal['id']}'")
+assert invoke("queues", "reconcile", stage, inputs)["publications"] == 1
+assert sql(f"SELECT state FROM publication_jobs WHERE id='{terminal['id']}'") == "failed"
+assert run()["state"] == "idle"
 print("Durable publication queue passed.")
