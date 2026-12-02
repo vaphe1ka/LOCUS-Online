@@ -12,18 +12,15 @@ bool EvaluateScoreJob(const std::filesystem::path& revisionFolder,
             return (c>='0' && c<='9') || (c>='a' && c<='f');
         });
     };
+    const core::OnlineReplaySettings settings{static_cast<std::uint64_t>(job.audioDurationMs),
+        job.ratePercent,job.modFlags,job.modSeed};
     if (!core::ValidDifficultyId(job.difficultyId) || !validHash(job.gameplaySha256) ||
-        job.audioDurationMs<=0 || job.audioDurationMs>86400000 ||
-        !core::ValidModRate(job.ratePercent) || !core::ValidModFlags(job.modFlags) ||
-        core::Assisted(job.modFlags) ||
-        (!core::HasMod(job.modFlags,core::PlayMod::Random) && job.modSeed!=0)) {
+        !core::ValidOnlineReplaySettings(settings)) {
         error="Invalid trusted score job parameters."; return false;
     }
     core::ReplayTrace trace;
     if (replayBytes.size()>core::kMaxReplayBytes || !core::DecodeReplay(replayBytes,trace) ||
-        trace.events.empty() || trace.judgementVersion!=core::kJudgementRulesVersion ||
-        trace.ratePercent!=job.ratePercent || trace.modFlags!=job.modFlags ||
-        trace.modSeed!=job.modSeed) {
+        !core::OnlineReplayMatchesSettings(trace,settings)) {
         error="Replay format, rules or attempt configuration mismatch."; return false;
     }
     app::PackageRevisionContent revision;
@@ -40,18 +37,6 @@ bool EvaluateScoreJob(const std::filesystem::path& revisionFolder,
     if (!core::PrepareChartForSong(chart,duration,error)) return false;
     if (trace.offsetSeconds!=chart.offsetSeconds) {
         error="Replay offset does not match authoritative timing."; return false;
-    }
-    // Private prototype policy: require timestamped completion. Legacy
-    // Finish has no dispatch timestamp and cannot establish elapsed time.
-    // Allow the current +/-1s real calibration scaled by rate, plus a
-    // silent tail for the final judgement. Do not sort dispatch order:
-    // genuine native input can arrive with earlier captured timestamps.
-    const double margin=job.ratePercent/100.0+1.0;
-    for (const auto& event : trace.events) {
-        if (event.action==core::ReplayAction::Finish ||
-            event.songSeconds < -margin || event.songSeconds > duration+margin) {
-            error="Replay contains an untimed finish or out-of-range event."; return false;
-        }
     }
     const auto score=core::EvaluateCompletedReplay(chart.route,chart.offsetSeconds,trace);
     if (!score) { error="Replay does not reproduce an eligible completed score."; return false; }
