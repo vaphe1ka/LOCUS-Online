@@ -31,7 +31,7 @@ dotnet run --project server
 Default URL: http://127.0.0.1:5080. Do not expose externally. The migration
 is explicit, transactionally applied under an advisory lock, and records
 a checksum. Re-running it is safe; an incompatible migration history
-fails. The schema is now version 36. Numbered embedded migrations are append-only;
+fails. The schema is now version 37. Numbered embedded migrations are append-only;
 a valid older prefix is upgraded atomically. Gaps, unknown versions and
 checksum mismatches are rejected. Readiness checks the complete history,
 not just its largest version. Production will require distinct migration
@@ -784,3 +784,16 @@ ceiling and leave room for one maximum blob beyond the reserve.
 Ordinary private development may omit the setting. The filesystem
 provides the real physical quota for all object states; existing
 allocation fencing and fallocate enforce admission without scanning.
+
+Schema 37 persists the selected rootful/rootless scheduler profile.
+A mismatching profile cannot claim jobs or reconcile scratch/running
+state. Existing databases with historical claimed jobs bind rootful;
+fresh databases bind the first scheduler profile. Changing profiles
+requires the trusted operator to stop the old daemon/worker processes,
+reconcile all old labeled containers and running claims, and verify
+new clean workspace/daemon. Only then run
+`queues rebind-daemon STAGE INPUT OLD_MODE --offline` under the new
+profile. The command fences both scratch directories and database,
+refuses any running job, and checks the expected old profile.
+It does not prove old-host shutdown: --offline is an explicit operator
+attestation. Never use it to bypass interrupted-job recovery.

@@ -148,3 +148,10 @@ execution. Do not enable public uploads on this evidence alone.
 Same-UID processes still share game-data trust; this option removes
 the intentional rootful-daemon path, not the need for distinct
 API/scheduler storage/OS isolation.
+
+A scheduler database binds the selected daemon profile (schema 37);
+automatic recovery rejects a different profile before touching scratch
+or running claims. To change it, follow the explicit offline rebind
+procedure in server/README.md after reconciling and stopping the old
+daemon. Direct worker commands are outside the scheduler's durable
+claim contract; never run them concurrently on the scheduler workspace.

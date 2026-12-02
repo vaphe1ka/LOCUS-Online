@@ -438,4 +438,19 @@ with subprocess.Popen(["dotnet",str(dll),"queues","run",str(stage),str(inputs)],
     finally:
         if idle.poll() is None:
             idle.kill();idle.wait(timeout=10)
-print("Durable publication queue and SIGTERM drain passed.")
+# Simulate a persisted previous rootless profile while CI uses rootful.
+# Automatic claims/reconciliation must not cross daemon profiles.
+assert sql("SELECT mode FROM worker_daemon_binding WHERE singleton")=="rootful"
+sql("UPDATE worker_daemon_binding SET mode='rootless' WHERE singleton")
+invoke("queues","cycle",stage,inputs,expected=1)
+invoke("queues","reconcile",stage,inputs,expected=1)
+invoke("queues","rebind-daemon",stage,inputs,"rootful","--offline",expected=1)
+blocked=enqueue(owner,str(uuid.uuid4()),good)
+sql(f"UPDATE publication_jobs SET state='running',runs=1 WHERE id='{blocked['id']}'")
+invoke("queues","rebind-daemon",stage,inputs,"rootless","--offline",expected=1)
+assert sql("SELECT mode FROM worker_daemon_binding WHERE singleton")=="rootless"
+# This fixture, unlike a real interrupted claim, never launched a container.
+sql(f"UPDATE publication_jobs SET state='queued' WHERE id='{blocked['id']}'")
+assert invoke("queues","rebind-daemon",stage,inputs,"rootless","--offline")=={"previous":"rootless","mode":"rootful"}
+assert run()["id"]==blocked["id"]
+print("Durable publication queue, SIGTERM drain and daemon binding passed.")

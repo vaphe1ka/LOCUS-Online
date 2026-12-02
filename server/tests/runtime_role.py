@@ -29,7 +29,7 @@ for _ in range(2):
     subprocess.run(["psql","-X","-q","-v","ON_ERROR_STOP=1","-h","127.0.0.1",
                     "-U","locus","-d","locus","-v","runtime_role="+role,
                     "-f",str(repo/"infra/release/runtime-role.sql")],env=admin,check=True,timeout=30)
-assert sql("SELECT count(*) FROM schema_migrations",user=role)=="36"
+assert sql("SELECT count(*) FROM schema_migrations",user=role)=="37"
 for statement in ("DELETE FROM schema_migrations", "UPDATE schema_migrations SET checksum='forged'",
                   "TRUNCATE players","ALTER TABLE players ADD COLUMN forged int",
                   "CREATE TABLE public.forged(id int)","CREATE TEMP TABLE forged(id int)",

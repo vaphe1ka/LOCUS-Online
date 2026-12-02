@@ -9,7 +9,8 @@ internal static class WorkerScheduler
 {
     private const int SchedulerLock = 1279872087;
 
-    internal static async Task<NpgsqlConnection> OpenAsync(CancellationToken ct)
+    internal static Task<NpgsqlConnection> OpenAsync(CancellationToken ct)=>OpenAsync(ct,true);
+    private static async Task<NpgsqlConnection> OpenAsync(CancellationToken ct,bool requireBinding)
     {
         var settings = new NpgsqlConnectionStringBuilder(
             Environment.GetEnvironmentVariable("ConnectionStrings__Locus") ?? throw new InvalidOperationException("Database required."))
@@ -18,10 +19,32 @@ internal static class WorkerScheduler
         try
         {
             await connection.OpenAsync(ct);
-            await using var gate = new NpgsqlCommand("SELECT pg_try_advisory_lock(@key)", connection);
-            gate.Parameters.AddWithValue("key", SchedulerLock);
-            if (await gate.ExecuteScalarAsync(ct) is not true)
-                throw new InvalidOperationException("Another scheduler is active.");
+            string? mode;
+            await using(var gate=new NpgsqlCommand("""
+                SELECT pg_try_advisory_lock(@key),mode FROM worker_daemon_binding WHERE singleton
+                """,connection))
+            {
+                gate.Parameters.AddWithValue("key",SchedulerLock);
+                await using var row=await gate.ExecuteReaderAsync(ct);
+                if(!await row.ReadAsync(ct)||!row.GetBoolean(0))
+                    throw new InvalidOperationException("Missing daemon binding or another scheduler is active.");
+                mode=row.IsDBNull(1)?null:row.GetString(1);
+            }
+            if(requireBinding)
+            {
+                var selected=WorkerContainer.DaemonMode();
+                if(mode is not null&&mode!=selected)
+                    throw new InvalidOperationException("Worker daemon profile changed; offline reconciliation and explicit rebind required.");
+                if(mode is null)
+                {
+                    await using var bind=new NpgsqlCommand("""
+                        UPDATE worker_daemon_binding SET mode=@mode WHERE singleton AND mode IS NULL
+                        """,connection);
+                    bind.Parameters.AddWithValue("mode",selected);
+                    if(await bind.ExecuteNonQueryAsync(ct)!=1)
+                        throw new InvalidOperationException("Worker daemon binding changed.");
+                }
+            }
             return connection;
         }
         catch { await connection.DisposeAsync(); throw; }
@@ -46,6 +69,31 @@ internal static class WorkerScheduler
     // Only the supervisor uses automatic recovery. The exact workspace is
     // locked before the DB gate; no timeout or expired heartbeat steals it.
     // Unknown files or orphan containers require operator intervention.
+    // Trusted operator attestation: the previous daemon has been stopped
+    // and all its labeled containers reconciled on the old host. The new
+    // daemon and workspace must also be clean; never rebind a running job.
+    internal static async Task<int> RebindDaemonAsync(string stage,string input,string previous,CancellationToken ct)
+    {
+        var selected=WorkerContainer.DaemonMode();
+        if(previous is not ("rootful" or "rootless")||previous==selected)
+            throw new ArgumentException("Expected a different previous daemon profile.");
+        using var workspace=Workspace.Open(stage,input);
+        await using var scheduler=await OpenAsync(ct,false);
+        await using var tx=await scheduler.BeginTransactionAsync(ct);
+        await RequireNoRunningAsync(scheduler,tx,ct);
+        await workspace.RequireCleanAsync(ct);
+        await using var bind=new NpgsqlCommand("""
+            UPDATE worker_daemon_binding SET mode=@mode WHERE singleton AND mode=@previous
+            """,scheduler,tx);
+        bind.Parameters.AddWithValue("mode",selected);
+        bind.Parameters.AddWithValue("previous",previous);
+        if(await bind.ExecuteNonQueryAsync(ct)!=1)
+            throw new InvalidOperationException("Previous daemon profile mismatch.");
+        await tx.CommitAsync(ct);
+        WorkerProcess.Write(new{previous,mode=selected});
+        return 0;
+    }
+
     internal static async Task<Recovery> ReconcileAsync(string stage, string input, CancellationToken ct)
     {
         using var workspace = Workspace.Open(stage, input);

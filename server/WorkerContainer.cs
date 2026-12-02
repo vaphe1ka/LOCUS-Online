@@ -26,12 +26,17 @@ internal static class WorkerContainer
         internal string User => Rootless ? "0:0" : FormattableString.Invariant($"{EffectiveUid()}:{EffectiveGid()}");
     }
 
+    internal static string DaemonMode()
+    {
+        var mode=Environment.GetEnvironmentVariable("LOCUS_WORKER_DAEMON")??"rootful";
+        return mode is "rootful" or "rootless"?mode:throw new InvalidOperationException("Unknown worker daemon mode.");
+    }
+
     private static async Task<Daemon> ResolveDaemonAsync(CancellationToken ct)
     {
         EnsureOperator();
-        var mode=Environment.GetEnvironmentVariable("LOCUS_WORKER_DAEMON")??"rootful";
+        var mode=DaemonMode();
         if(mode=="rootful")return new("/var/run/docker.sock",false);
-        if(mode!="rootless")throw new InvalidOperationException("Unknown worker daemon mode.");
         // Do not accept an arbitrary socket, environment Docker context,
         // group membership in a rootful daemon, or privilege-changing UID.
         if(RealUid()!=EffectiveUid()||Access("/var/run/docker.sock",2)==0||

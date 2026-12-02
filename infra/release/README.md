@@ -12,7 +12,7 @@ From an independent client network, with the normal OS trust store:
 ```sh
 python3 infra/release/preflight.py \
   --issuer https://identity.example.net/realms/locus \
-  --api https://api.example.net --schema 36 --mode read-only
+  --api https://api.example.net --schema 37 --mode read-only
 ```
 
 Replace the example domains and expected schema with the actual deployment.
@@ -127,3 +127,10 @@ without rootful socket write access and verified cgroup v2 delegation;
 the private dev stand continues using rootful Docker. Validate the
 rootless runtime on the selected host before use. This does not yet
 separate same-UID game-data access between API and scheduler.
+
+Schema 37 fences rootful/rootless profile changes in the scheduler DB
+binding. A new rootless pilot should use a fresh database and workspace;
+for an existing deployment, reconcile the previous profile completely,
+stop its daemon and workers, verify the new workspace, and use the explicit
+offline rebind command documented in server/README.md. Never switch daemon
+profiles after a crash to bypass orphan reconciliation.

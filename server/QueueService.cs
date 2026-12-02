@@ -75,6 +75,11 @@ internal static class QueueService
             WorkerProcess.Write(check);
             return check.Ok?0:2;
         }
+        if(args is ["rebind-daemon",var stage,var input,var previous,"--offline"])
+        {
+            using var budget=new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            return await WorkerScheduler.RebindDaemonAsync(stage,input,previous,budget.Token);
+        }
         if (args.Length != 3 || args[0] is not ("run" or "cycle" or "reconcile" or "reconcile-ingress"))
             throw new ArgumentException("Usage: queues status|check | run|cycle|reconcile|reconcile-ingress STAGE INPUT");
         var once = args[0] == "cycle";
