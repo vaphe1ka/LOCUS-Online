@@ -41,7 +41,7 @@ internal static class ReplayVerification
         return id;
     }
 
-    private static async Task<Job> LoadAsync(NpgsqlConnection connection, Guid id, CancellationToken ct)
+    private static async Task<Job> LoadAsync(NpgsqlConnection connection, Guid id, CancellationToken ct, bool recalculation=false)
     {
         await using var command = Command(connection, null, """
             SELECT a.id,a.player_id,a.revision_id,p.id,d.authoring_id,r.gameplay_sha256,r.audio_duration_ms,
@@ -51,9 +51,9 @@ internal static class ReplayVerification
             FROM attempts a JOIN revisions r ON r.id=a.revision_id
             JOIN difficulties d ON d.id=r.difficulty_id
             JOIN map_publications p ON p.id=r.package_publication_id AND p.set_id=d.set_id
-            WHERE a.id=@id AND a.state='running' AND r.difficulty_version=a.difficulty_version
+            WHERE a.id=@id AND a.state=@state AND r.difficulty_version=a.difficulty_version
                 AND p.difficulty_version=a.difficulty_version
-            """, ("id", id));
+            """, ("id", id),("state",recalculation?"verified":"running"));
         await using var row = await command.ExecuteReaderAsync(ct);
         if (!await row.ReadAsync(ct)) throw new InvalidOperationException("Missing immutable verification inputs.");
         return new(row.GetGuid(0), row.GetGuid(1), row.GetGuid(2), row.GetGuid(3), row.GetString(4),
@@ -161,6 +161,22 @@ internal static class ReplayVerification
         var job = await LoadAsync(scheduler, id.Value, ct);
         if (!await EligibleAsync(scheduler, null, job, ct))
             return await FinishAsync(scheduler, job, null, ct);
+        var score=await EvaluateAsync(scheduler,workspace,job,ct);
+        return await FinishAsync(scheduler, job, score, ct);
+    }
+
+    // Reuse the exact immutable input and worker pipeline, without changing
+    // attempt state or approval. Current build supports only its own rules.
+    internal static async Task<WorkerContract.Score> RecalculateAsync(NpgsqlConnection scheduler,
+        WorkerScheduler.Workspace workspace,Guid attempt,CancellationToken ct)
+    {
+        var job=await LoadAsync(scheduler,attempt,ct,true);
+        return await EvaluateAsync(scheduler,workspace,job,ct)
+            ?? throw new InvalidOperationException("Previously verified replay no longer reproduces.");
+    }
+    private static async Task<WorkerContract.Score?> EvaluateAsync(NpgsqlConnection scheduler,
+        WorkerScheduler.Workspace workspace,Job job,CancellationToken ct)
+    {
         if (job.Judgement != WorkerContract.JudgementVersion ||
             job.Difficulty != WorkerContract.DifficultyVersion ||
             job.Performance != WorkerContract.PerformanceVersion)
@@ -188,7 +204,7 @@ internal static class ReplayVerification
         // Unexpected I/O or database failures leave the running claim held.
         workspace.CleanStage();
         File.Delete(replay);
-        return await FinishAsync(scheduler, job, score, ct);
+        return score;
     }
 
     private static async Task<Result> RecoverAsync(Guid id, string stage, string input, CancellationToken ct)
@@ -212,7 +228,7 @@ internal static class ReplayVerification
             SELECT v.attempt_id,v.perfect,v.good,v.bad,v.miss,v.max_combo,v.accuracy_percent,
                 v.difficulty_version,v.performance_version,v.pp,v.rank_approved,v.stars,
                 v.timed_hits,v.mean_error_ms,v.unstable_rate,v.histogram
-            FROM verified_scores v JOIN attempts a ON a.id=v.attempt_id
+            FROM effective_verified_scores v JOIN attempts a ON a.id=v.attempt_id
             WHERE a.player_id=@owner AND a.idempotency_key=@request AND a.state='verified'
             """);
         command.Parameters.AddWithValue("owner", owner);

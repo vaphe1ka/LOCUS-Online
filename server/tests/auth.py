@@ -838,7 +838,34 @@ def verification_tests(env, valid, path, random_path, revision):
     assert not any(x["attemptId"] in {v["attemptId"] for v in all_scores} for x in public_alpha["items"])
     assert request(f"/api/v1/players/{beta}/profile?history=true&after="+all_scores[0]["attemptId"])["items"]==[]
     request(f"/api/v1/players/{beta}/profile?after="+foreign[0]["attemptId"],expected=400)
-    print("Transactional replay verification and private/public score history passed.")
+    # Recalculate actual retained bytes using the isolated production worker.
+    generation=command("recalculate-scores","start")["generationId"]
+    command("recalculate-scores","activate",generation,expected=1)
+    original=request(score_path,valid)
+    first_calc=command("recalculate-scores","run-one",generation,stage,inputs)
+    assert first_calc["state"]=="computed"
+    assert command("recalculate-scores","status",generation)["computed"]==1
+    # Independent invocations resume at an uncomputed attempt.
+    for _ in range(32):
+        item=command("recalculate-scores","run-one",generation,stage,inputs)
+        if item["state"]=="complete": break
+    else: raise AssertionError("recalculation did not finish")
+    status=command("recalculate-scores","status",generation)
+    assert status["computed"]>=3 and status["remaining"]==0 and status["maxPpDelta"]<1e-8
+    assert request(score_path,valid)==original
+    command("recalculate-scores","activate",generation)
+    assert request(score_path,valid)==original
+    assert scalar("SELECT count(*) FROM ((SELECT * FROM global_ranking_v1 EXCEPT SELECT * FROM global_ranking_computed_v1) UNION ALL (SELECT * FROM global_ranking_computed_v1 EXCEPT SELECT * FROM global_ranking_v1)) diff")=="0"
+    command("ranking","score",foreign[0]["attemptId"],"revoke")
+    request(score_path,valid,404)
+    command("recalculate-scores","activate","original")
+    request(score_path,valid,404)
+    command("recalculate-scores","activate",generation)
+    request(score_path,valid,404)
+    command("recalculate-scores","activate","original")
+    command("recalculate-scores","discard",generation)
+    command("ranking","score",foreign[0]["attemptId"],"publish")
+    print("Transactional replay verification, public history and generation recalculation passed.")
 
 def publication_updates(env, valid):
     work = Path(sys.argv[3]).resolve()

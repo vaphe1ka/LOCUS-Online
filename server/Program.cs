@@ -36,6 +36,15 @@ if (args.Length > 0 && args[0] == "publish-map")
     try { return await MapPublication.RunAsync(args[1..], CancellationToken.None); }
     catch (Exception) { Console.Error.WriteLine("Map publication failed."); return 1; }
 }
+if (args.Length > 0 && args[0] == "recalculate-scores")
+{
+    try
+    {
+        using var timeout=new CancellationTokenSource(TimeSpan.FromMinutes(8));
+        return await ScoreRecalculation.RunAsync(args[1..],timeout.Token);
+    }
+    catch(Exception) { Console.Error.WriteLine("Score recalculation failed; inspect generation and worker workspace before retry."); return 1; }
+}
 if (args.Length > 0 && args[0] == "ranking")
 {
     try

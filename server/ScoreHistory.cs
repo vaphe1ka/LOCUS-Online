@@ -30,7 +30,7 @@ internal static class ScoreHistory
                     v.perfect, v.good, v.bad, v.miss, v.rank_approved, v.verified_at
                 FROM attempts a
                 JOIN players p ON p.id=a.player_id AND p.active
-                JOIN verified_scores v ON v.attempt_id=a.id
+                JOIN effective_verified_scores v ON v.attempt_id=a.id
                 JOIN revisions r ON r.id=a.revision_id
                 JOIN map_publications mp ON mp.id=r.package_publication_id
                 WHERE a.player_id=@owner AND a.state='verified'

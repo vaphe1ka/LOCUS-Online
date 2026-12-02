@@ -186,7 +186,7 @@ internal static class ReadApi
                 FROM ranked_best_v1 WHERE player_id=@id
             ), public_history AS MATERIALIZED (
                 SELECT a.id AS attempt_id,a.revision_id,v.pp,v.accuracy_percent,v.max_combo,a.rate_percent,a.mod_flags
-                FROM attempts a JOIN verified_scores v ON v.attempt_id=a.id
+                FROM attempts a JOIN effective_verified_scores v ON v.attempt_id=a.id
                 JOIN revisions r ON r.id=a.revision_id JOIN difficulties d ON d.id=r.difficulty_id
                 JOIN song_sets s ON s.id=d.set_id JOIN active_player p ON p.id=a.player_id
                 WHERE @history AND v.board_approved AND a.state='verified'
@@ -288,7 +288,7 @@ internal static class ReadApi
                 SELECT DISTINCT ON (a.player_id) a.id AS attempt_id, a.player_id, p.display_name,
                     v.pp, v.accuracy_percent, v.max_combo, a.rate_percent, a.mod_flags,v.rank_approved
                 FROM revisions scored JOIN attempts a ON a.revision_id=scored.id
-                JOIN verified_scores v ON v.attempt_id=a.id JOIN players p ON p.id=a.player_id
+                JOIN effective_verified_scores v ON v.attempt_id=a.id JOIN players p ON p.id=a.player_id
                 WHERE scored.competition_id=@competition AND scored.publication='published'
                   AND v.board_approved AND p.active
                   AND v.performance_version=@performanceVersion AND v.difficulty_version=@difficultyVersion

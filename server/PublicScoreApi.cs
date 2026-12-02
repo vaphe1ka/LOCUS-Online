@@ -31,7 +31,7 @@ internal static class PublicScoreApi
                 a.rate_percent,a.mod_flags,a.mod_seed,a.replay_sha256,a.replay_bytes,
                 r.key_presses,v.perfect,v.good,v.bad,v.miss,v.max_combo,v.accuracy_percent,v.pp,v.stars,
                 (v.rank_approved AND r.ranked)
-            FROM attempts a JOIN verified_scores v ON v.attempt_id=a.id
+            FROM attempts a JOIN effective_verified_scores v ON v.attempt_id=a.id
             JOIN players u ON u.id=a.player_id AND u.active
             JOIN revisions r ON r.id=a.revision_id JOIN difficulties d ON d.id=r.difficulty_id
             JOIN song_sets s ON s.id=d.set_id

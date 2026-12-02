@@ -24,3 +24,21 @@ Replay format LOCREP04; current judgement V1, difficulty V7, PP V4. The score is
 A mathematical verification alone is not public board approval, rank approval or proof of human play. Visible approved Unranked scores may enter the map board but not global PP. Global PP requires eligible Ranked competition, approved score and active player. Visibility/hold/revocation constraints apply separately.
 
 Automated regression fixtures cover the modifier/rate matrix and replay equivalence. Real player corpus, cross-platform decoder parity, formula calibration and resumable versioned projection rebuild remain W9.4 acceptance work.
+
+## Recalculation (schema 25)
+
+`recalculate-scores start` creates a generation for the running build's rules.
+`recalculate-scores run-one UUID STAGE INPUT` runs one missing retained verified
+attempt through the same isolated worker as ordinary verification. Repeating
+resumes; clean/reconcile the scheduler workspace after interrupted execution
+before retrying, as for the normal queue. `status UUID` reports computed/remaining
+and max absolute PP difference from the original. `activate UUID` refuses
+incomplete builds, seals the generation, and switches the read pointer and
+ranking projection atomically. `activate original` rolls back; a sealed
+current-rule generation may be selected again. `discard UUID` deletes only
+an inactive generation. Newly verified scores use their original same-rule
+calculation until the next generation. Approval and visibility remain live;
+rollback cannot republish a revoked score. No raw inputs or initial verifier
+outputs are overwritten. Only V1/V7/V4 is currently executable: next-formula
+support requires a version-aware worker and coordinated API/client change;
+no uncalibrated formula is invented here.
