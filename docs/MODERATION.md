@@ -94,3 +94,9 @@ remain forbidden. No private investigation details should enter the reason.
 
 Moderator report detail remains readable after disposition, and suspended accounts
 have a private keyset-paginated list for reinstatement.
+
+The ONLINE review pane also opens HELD SETS, SUSPENDED, CASES and SCORE REVIEW.
+Selected maps expose MODERATE SET and other player profiles expose MODERATE.
+Use the reason field and the authorized actions. A server rejection always
+wins over local button visibility (for example map-owner score review or
+privileged-account suspension). Refresh after an ambiguous response.
