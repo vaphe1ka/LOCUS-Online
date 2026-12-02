@@ -1,4 +1,5 @@
 using Npgsql;
+using System.Runtime.InteropServices;
 
 namespace Locus.Server;
 
@@ -80,6 +81,14 @@ internal static class QueueService
         using var stopping = new CancellationTokenSource();
         ConsoleCancelEventHandler stop = (_, e) => { e.Cancel = true; stopping.Cancel(); };
         Console.CancelKeyPress += stop;
+        // A service manager normally stops us with SIGTERM, not Ctrl+C.
+        // Drain the currently admitted operation; keep its original deadline.
+        using var terminate=OperatingSystem.IsLinux()
+            ? PosixSignalRegistration.Create(PosixSignal.SIGTERM,context=>
+            {
+                context.Cancel=true;
+                stopping.Cancel();
+            }):null;
         try
         {
             await using var db = Database.Connect(Environment.GetEnvironmentVariable("ConnectionStrings__Locus"));
@@ -106,6 +115,8 @@ internal static class QueueService
                 if (args[0] == "reconcile") { WorkerProcess.Write(recovered); return 0; }
                 if (recovered.Count != 0) WorkerProcess.Write(recovered);
             }
+            if(stopping.IsCancellationRequested)return 0;
+            if(!once)WorkerProcess.Write(new{state="supervisor-ready"});
             var consecutiveFailures = 0;
             var nextIngressCheck = 0L;
             var nextRetentionCheck = 0L;
@@ -121,6 +132,7 @@ internal static class QueueService
                     if (ingress.Publications + ingress.Replays != 0) WorkerProcess.Write(ingress);
                     nextIngressCheck = Environment.TickCount64 + 30000;
                 }
+                if(stopping.IsCancellationRequested)break;
                 if (!once && Environment.TickCount64>=nextRetentionCheck)
                 {
                     using var retentionBudget=new CancellationTokenSource(TimeSpan.FromSeconds(30));
@@ -133,6 +145,7 @@ internal static class QueueService
                 }
                 // One job of each type per cycle prevents publication traffic
                 // from starving replay verification and vice versa.
+                if(stopping.IsCancellationRequested)break;
                 ReplayVerification.Result? replay;
                 using (var budget = new CancellationTokenSource(TimeSpan.FromMinutes(8)))
                     replay = await ReplayVerification.RunOneAsync(args[1], args[2], budget.Token);
@@ -158,6 +171,7 @@ internal static class QueueService
                     // Infrastructure failures without a claim are also bounded.
                     if (++consecutiveFailures > 3) throw;
                     await Task.Delay(TimeSpan.FromSeconds(2 << consecutiveFailures), stopping.Token);
+                    if(stopping.IsCancellationRequested)break;
                     using var recoveryBudget = new CancellationTokenSource(TimeSpan.FromSeconds(30));
                     var recovered = await WorkerScheduler.ReconcileAsync(args[1], args[2], recoveryBudget.Token);
                     WorkerProcess.Write(recovered);
@@ -165,6 +179,7 @@ internal static class QueueService
             }
             return 0;
         }
+        catch(OperationCanceledException) when(stopping.IsCancellationRequested){return 0;}
         finally { Console.CancelKeyPress -= stop; }
     }
 }

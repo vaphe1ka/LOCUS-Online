@@ -4,6 +4,7 @@ import fcntl
 import hashlib
 import json
 import os
+import signal
 from pathlib import Path
 import subprocess
 import sys
@@ -384,4 +385,57 @@ try:
     assert (store / raw_hash[:2] / raw_hash).exists()
 finally:
     sql(f"DELETE FROM attempts WHERE id='{attempt_id}'")
-print("Durable publication queue passed.")
+# SIGTERM is the normal systemd stop signal. Hold the ranking transaction
+# lock while the first real publication reaches running. The signal must
+# drain that claim, leave the second queued, and release all scratch locks.
+draining = enqueue(owner,str(uuid.uuid4()),good)
+next_job = enqueue(owner,str(uuid.uuid4()),good)
+locker = subprocess.Popen(["psql","-X","-qAt","-v","ON_ERROR_STOP=1",
+    "-h","127.0.0.1","-U","locus","-d","locus"],stdin=subprocess.PIPE,
+    stdout=subprocess.PIPE,text=True)
+supervisor=None
+try:
+    locker.stdin.write("SELECT pg_advisory_lock(1279872086); SELECT 'held';\n")
+    locker.stdin.flush()
+    assert locker.stdout.readline().strip()==""
+    assert locker.stdout.readline().strip()=="held"
+    supervisor=subprocess.Popen(["dotnet",str(dll),"queues","run",str(stage),str(inputs)],
+        env=env,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
+    deadline=time.monotonic()+50
+    while time.monotonic()<deadline:
+        assert supervisor.poll() is None
+        if sql(f"SELECT state FROM publication_jobs WHERE id='{draining['id']}'")=="running":
+            break
+        time.sleep(.15)
+    else:
+        raise AssertionError("Supervisor did not claim first job")
+    supervisor.send_signal(signal.SIGTERM)
+    time.sleep(.5)
+    assert supervisor.poll() is None
+    locker.stdin.write("SELECT pg_advisory_unlock(1279872086);\n")
+    locker.stdin.flush()
+    assert locker.stdout.readline().strip()=="t"
+    out,err=supervisor.communicate(timeout=90)
+    assert supervisor.returncode==0,(out,err)
+    assert any(json.loads(line).get("state")=="supervisor-ready" for line in out.splitlines())
+    assert sql(f"SELECT state FROM publication_jobs WHERE id='{draining['id']}'")=="succeeded"
+    assert sql(f"SELECT state||':'||runs FROM publication_jobs WHERE id='{next_job['id']}'")=="queued:0"
+    assert not list(stage.iterdir()) and not list(inputs.iterdir())
+finally:
+    if locker.poll() is None:
+        locker.terminate();locker.wait(timeout=10)
+    if supervisor is not None and supervisor.poll() is None:
+        supervisor.kill();supervisor.wait(timeout=10)
+assert run()["id"]==next_job["id"]
+# Idle stop must also be successful and release the supervisor promptly.
+with subprocess.Popen(["dotnet",str(dll),"queues","run",str(stage),str(inputs)],
+        env=env,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True) as idle:
+    try:
+        assert json.loads(idle.stdout.readline())["state"]=="supervisor-ready"
+        idle.send_signal(signal.SIGTERM)
+        out,err=idle.communicate(timeout=15)
+        assert idle.returncode==0,(out,err)
+    finally:
+        if idle.poll() is None:
+            idle.kill();idle.wait(timeout=10)
+print("Durable publication queue and SIGTERM drain passed.")

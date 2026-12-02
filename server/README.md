@@ -766,3 +766,12 @@ users see maintenance if registration is paused. The gate is startup
 configuration, not a transactional quiescence guarantee: drain/stop API
 and scheduler before offline backups or migrations. Worker commits,
 operator CLI and deadlines are unaffected. No public admin toggle.
+
+The foreground `queues run STAGE INPUT` supervisor handles Linux SIGTERM
+and Ctrl+C as drain requests. It stops admitting new work after the current
+operation and preserves the existing eight-minute job deadline and cleanup
+budget. The startup event {"state":"supervisor-ready"} follows workspace
+reconciliation. A forced kill is still recoverable by the next supervisor
+under the existing exclusive workspace/database fences; no running claim
+is cleared merely because a signal arrived. A service manager must allow
+at least nine minutes for stop before escalating to SIGKILL.
