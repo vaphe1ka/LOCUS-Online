@@ -1,0 +1,7 @@
+[Unit]
+Description=LOCUS private online service group
+Wants=locus-blob-broker.service locus-scheduler.service locus-api.service
+After=locus-blob-broker.service locus-scheduler.service locus-api.service
+
+[Install]
+WantedBy=multi-user.target

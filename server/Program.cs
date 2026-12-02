@@ -161,7 +161,8 @@ builder.Services.AddHttpContextAccessor();
 PlayerAuth.Configure(builder);
 builder.Services.AddSingleton<NpgsqlDataSource>(_ => Database.Connect(builder.Configuration.GetConnectionString("Locus")));
 builder.Services.AddSingleton<IIngressBlobStore>(_=>BrokerBlobStore.OpenApi(builder.Configuration));
-var app = builder.Build();
+builder.Services.Configure<HostOptions>(options=>options.ShutdownTimeout=TimeSpan.FromMinutes(4));
+await using var app = builder.Build();
 // Resolve configuration immediately, not on the first public request.
 var runtimeDb=app.Services.GetRequiredService<NpgsqlDataSource>();
 var separatedDatabase=builder.Configuration.GetValue<bool>("Deployment:SeparatedDatabaseRoles");
@@ -224,5 +225,7 @@ OwnerLibraryApi.Map(app);
 PublicationApi.Map(app);
 AttemptApi.Map(app);
 MapDelivery.Map(app);
-await app.RunAsync();
+await app.StartAsync();
+ServiceNotify.Ready();
+await app.WaitForShutdownAsync();
 return 0;

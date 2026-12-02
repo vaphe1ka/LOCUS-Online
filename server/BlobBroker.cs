@@ -37,6 +37,7 @@ internal static class BlobBroker
         builder.Configuration["Limits:Connections"]="32";
         ApiLimits.Configure(builder);
         builder.WebHost.ConfigureKestrel(options=>options.ListenUnixSocket(socket,listen=>listen.Protocols=HttpProtocols.Http1));
+        builder.Services.Configure<HostOptions>(options=>options.ShutdownTimeout=TimeSpan.FromMinutes(4));
         await using var app=builder.Build();
         app.UseRateLimiter();
         app.Use(async (http,next)=>
@@ -87,6 +88,7 @@ internal static class BlobBroker
             await app.StartAsync();
             File.SetUnixFileMode(socket,UnixFileMode.UserRead|UnixFileMode.UserWrite|UnixFileMode.GroupRead|UnixFileMode.GroupWrite);
             LinuxPrivateFiles.RequireBrokerSocket(socket,owner,group);
+            ServiceNotify.Ready();
             WorkerProcess.Write(new{state="broker-ready"});
             await app.WaitForShutdownAsync();
             return 0;

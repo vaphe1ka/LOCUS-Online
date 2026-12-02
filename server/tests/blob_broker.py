@@ -70,9 +70,20 @@ class Boundary:
         # The broker has no SQL connection string or worker configuration.
         env = {k: v for k, v in self.env.items() if k.startswith("LOCUS_OBJECT_")
                or k in ("PATH", "HOME", "DOTNET_ROOT")}
-        self.broker = subprocess.Popen([self.dotnet, str(self.dll), "blob-broker"],
-                                       env=env, stdout=subprocess.PIPE,
-                                       stderr=subprocess.PIPE, text=True)
+        # A local datagram receiver emulates systemd's notify socket.
+        import socket
+        notify_path=str(self.root/"notify.sock")
+        with socket.socket(socket.AF_UNIX,socket.SOCK_DGRAM) as notify:
+            notify.bind(notify_path)
+            notify.settimeout(20)
+            env["NOTIFY_SOCKET"]=notify_path
+            self.broker = subprocess.Popen([self.dotnet, str(self.dll), "blob-broker"],
+                                           env=env, stdout=subprocess.PIPE,
+                                           stderr=subprocess.PIPE, text=True)
+            try:
+                assert notify.recv(128)==b"READY=1"
+            finally:
+                Path(notify_path).unlink()
         ready, _, _ = select.select([self.broker.stdout], [], [], 20)
         assert ready, "Broker did not start"
         line = self.broker.stdout.readline()

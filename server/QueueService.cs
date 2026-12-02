@@ -133,11 +133,15 @@ internal static class QueueService
                 if (recovered.Count != 0) WorkerProcess.Write(recovered);
             }
             if(stopping.IsCancellationRequested)return 0;
-            if(!once)WorkerProcess.Write(new{state="supervisor-ready"});
+            var store=FileBlobStore.Open(Environment.GetEnvironmentVariable("LOCUS_OBJECT_ROOT"));
+            if(!once)
+            {
+                ServiceNotify.Ready();
+                WorkerProcess.Write(new{state="supervisor-ready"});
+            }
             var consecutiveFailures = 0;
             var nextIngressCheck = 0L;
             var nextRetentionCheck = 0L;
-            var store=FileBlobStore.Open(Environment.GetEnvironmentVariable("LOCUS_OBJECT_ROOT"));
             while (!stopping.IsCancellationRequested)
             {
                 try

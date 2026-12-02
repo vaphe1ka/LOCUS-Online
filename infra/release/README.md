@@ -228,3 +228,44 @@ have fixed kind/state labels and missing oldest timestamps are omitted,
 not zero. Ranking age is diagnostic, not automatically a failure on an
 idle service. This does not install an exporter, an alert manager or
 external notification routes; configure and exercise those on the host.
+
+## Systemd deployment units
+
+The versioned templates in systemd/ target Ubuntu 24.04 or an equivalent
+systemd Linux host. They assume an operator-installed, root-owned immutable
+backend publish directory at /opt/locus/current, dedicated locus-storage
+and locus-api users, locus-object group, /var/lib/locus/{objects,stage,input}
+with the documented mount/owner modes, and a working persistent rootless
+Docker user service for locus-storage. Provision the group/UIDs and mount
+first; do not run the app as root. The scheduler and broker deliberately
+avoid service-manager mount namespace remapping of the validated worker
+and object volumes. The API has a read-only filesystem sandbox and private
+temporary/device namespaces. No service is granted Linux capabilities.
+
+Copy the three .service files and locus-online.target into
+/etc/systemd/system, install locus.conf under /etc/tmpfiles.d, and copy
+the .env.example files to /etc/locus/{storage,scheduler,api}.env (root-owned
+0600), supplying actual IDs, limits, secrets and pinned image IDs.
+The API uses the local loopback upstream; terminate external HTTPS at a
+trusted separately configured edge. Never expose port 5080 externally.
+Storage.env intentionally has no DB credentials. Keep the environment
+files private and don't copy them to release artifacts; the storage-owner
+UID still trusts the scheduler and broker as documented.
+
+    sudo systemd-tmpfiles --create /etc/tmpfiles.d/locus.conf
+    sudo systemctl daemon-reload
+    sudo systemctl start locus-online.target
+    systemctl status locus-blob-broker locus-scheduler locus-api
+
+All services use native systemd READY=1, after broker socket validation,
+scheduler reconciliation, or API startup checks/listener start. Start
+failure retries are bounded, not infinite. API readiness separately checks
+DB and broker; check each unit plus /health/ready before opening traffic.
+Stop the entire target before migration/backup/mount maintenance:
+`sudo systemctl stop locus-online.target`. Ordering drains API first,
+scheduler second, broker last. API and broker have four-minute graceful
+host shutdown and five-minute service stop budget; scheduler has ten
+minutes. A forced kill still requires the existing recovery path. Rootless
+Docker is independently managed; stop/reconcile it before daemon/mount
+changes. These are templates and static/notification tests, not evidence
+that the selected host, proxy or backup is already accepted.

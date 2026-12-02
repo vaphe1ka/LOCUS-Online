@@ -1,0 +1,41 @@
+[Unit]
+Description=LOCUS private API upstream
+Wants=network-online.target locus-blob-broker.service
+After=network-online.target locus-blob-broker.service locus-scheduler.service
+RequiresMountsFor=/var/lib/locus/objects
+PartOf=locus-online.target
+StartLimitIntervalSec=120
+StartLimitBurst=4
+
+[Service]
+Type=notify
+NotifyAccess=main
+WorkingDirectory=/opt/locus/current
+Restart=on-failure
+RestartSec=5s
+TimeoutStartSec=90s
+UMask=0077
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictSUIDSGID=yes
+SystemCallArchitectures=native
+Environment=PATH=/usr/share/dotnet:/usr/bin:/bin
+Environment=DOTNET_CLI_TELEMETRY_OPTOUT=1
+Environment=DOTNET_NOLOGO=1
+User=locus-api
+Group=locus-api
+SupplementaryGroups=locus-object
+EnvironmentFile=/etc/locus/api.env
+Environment=LOCUS_OBJECT_ROOT=/var/lib/locus/objects
+Environment=LOCUS_OBJECT_BROKER_SOCKET=/run/locus/blob/blob.sock
+Environment=Deployment__SeparatedDatabaseRoles=true
+Environment=Deployment__SeparatedObjectStore=true
+ExecStart=/usr/bin/env dotnet /opt/locus/current/Locus.Server.dll --urls http://127.0.0.1:5080
+TimeoutStopSec=5min
+KillMode=mixed
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK

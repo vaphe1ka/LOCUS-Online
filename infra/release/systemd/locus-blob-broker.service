@@ -1,0 +1,32 @@
+[Unit]
+Description=LOCUS immutable object broker
+After=local-fs.target
+RequiresMountsFor=/var/lib/locus/objects
+PartOf=locus-online.target
+StartLimitIntervalSec=120
+StartLimitBurst=4
+
+[Service]
+Type=notify
+NotifyAccess=main
+WorkingDirectory=/opt/locus/current
+Restart=on-failure
+RestartSec=5s
+TimeoutStartSec=90s
+UMask=0077
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictSUIDSGID=yes
+SystemCallArchitectures=native
+Environment=PATH=/usr/share/dotnet:/usr/bin:/bin
+Environment=DOTNET_CLI_TELEMETRY_OPTOUT=1
+Environment=DOTNET_NOLOGO=1
+User=locus-storage
+Group=locus-storage
+EnvironmentFile=/etc/locus/storage.env
+Environment=LOCUS_OBJECT_BROKER_SOCKET=/run/locus/blob/blob.sock
+ExecStart=/usr/bin/env dotnet /opt/locus/current/Locus.Server.dll blob-broker
+TimeoutStopSec=5min
+KillMode=mixed
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
