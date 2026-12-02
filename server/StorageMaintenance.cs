@@ -156,4 +156,72 @@ internal static class StorageMaintenance
             refs.Where(entry => entry.Value.Required).Take(32).Select(entry => entry.Key).ToArray(),
             unreferencedSample.AsReadOnly());
     }
+
+    internal sealed record ScrubPage(bool Busy, string Shard, string? Next,
+        int Checked, long CheckedBytes, IReadOnlyList<string> Failed);
+
+    // One shard, bounded selection and bounded hashing. The shared writer
+    // lease permits ordinary puts but excludes exclusive maintenance. New
+    // objects below a cursor may appear between pages; repeat periodically.
+    internal static async Task<ScrubPage> ScrubAsync(FileBlobStore store, string prefix,
+        string? after, CancellationToken ct)
+    {
+        if (!Hex(prefix, 2) || (after is not null &&
+            (!Hex(after, 64) || !after.StartsWith(prefix, StringComparison.Ordinal))))
+            throw new ArgumentException("Invalid scrub shard or cursor.");
+        using var lease = store.TryLockIngress(exclusive: false);
+        if (lease is null) return new(true, prefix, after, 0, 0, []);
+        const int pageSize = 64;
+        const long byteBudget = 512L * 1024 * 1024;
+        var shard = Path.Combine(store.Root, prefix);
+        if (!Directory.Exists(shard))
+        {
+            // A missing shard is normal; a dangling link or non-directory
+            // is not. Enumerate the parent instead of following the entry.
+            if (Directory.EnumerateFileSystemEntries(store.Root, prefix).Any())
+                throw new IOException("Invalid object shard.");
+            return new(false, prefix, null, 0, 0, []);
+        }
+        LinuxPrivateFiles.RequirePrivateDirectory(shard);
+        var candidates = new SortedSet<string>(StringComparer.Ordinal);
+        var entries = 0;
+        foreach (var path in Directory.EnumerateFileSystemEntries(shard))
+        {
+            ct.ThrowIfCancellationRequested();
+            if (++entries > MaxEntries) throw new IOException("Scrub entry budget exceeded.");
+            var name = Path.GetFileName(path);
+            // Writers may create/remove a pending name during this scan.
+            if (name.StartsWith(".pending-", StringComparison.Ordinal) && Hex(name[9..], 32))
+                continue;
+            if (!Hex(name, 64) || !name.StartsWith(prefix, StringComparison.Ordinal))
+                throw new IOException("Unexpected object store entry.");
+            if (after is not null && string.CompareOrdinal(name, after) <= 0) continue;
+            candidates.Add(name);
+            if (candidates.Count > pageSize + 1) candidates.Remove(candidates.Max!);
+        }
+        var failed = new List<string>();
+        var checkedCount = 0;
+        long checkedBytes = 0;
+        string? last = null;
+        foreach (var digest in candidates)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (checkedCount == pageSize)
+                return new(false, prefix, last, checkedCount, checkedBytes, failed.AsReadOnly());
+            try
+            {
+                var size = LinuxPrivateFiles.RegularSize(Path.Combine(shard, digest),
+                    BlobReference.MaxBytes, stored: true);
+                if (size > byteBudget - checkedBytes)
+                    return new(false, prefix, last, checkedCount, checkedBytes, failed.AsReadOnly());
+                checkedBytes += size;
+                await using var verified = await store.OpenVerifiedAsync(new WorkerContract.Digest(size, digest), ct);
+            }
+            catch (IOException) { failed.Add(digest); }
+            catch (UnauthorizedAccessException) { failed.Add(digest); }
+            checkedCount++;
+            last = digest;
+        }
+        return new(false, prefix, null, checkedCount, checkedBytes, failed.AsReadOnly());
+    }
 }
