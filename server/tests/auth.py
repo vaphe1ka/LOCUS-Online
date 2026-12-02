@@ -20,7 +20,7 @@ import urllib.parse
 import urllib.request
 import zipfile
 import io
-from read_load import report as read_load_report
+from read_load import report as read_load_report, percentile
 
 dll = Path(sys.argv[1]).resolve()
 root = Path(sys.argv[2]).resolve()
@@ -666,6 +666,7 @@ def verification_tests(env, valid, path, random_path, revision):
         return subprocess.check_output(
             ["psql", "-X", "-qAt", "-v", "ON_ERROR_STOP=1", "-h", "127.0.0.1",
              "-U", "locus", "-d", "locus", "-c", statement], text=True, timeout=30).strip()
+    measured_replays = []
     def command(*args, expected=0):
         proc = subprocess.run(["dotnet", str(dll), *map(str, args)], env=env,
                               capture_output=True, text=True, timeout=500)
@@ -673,7 +674,23 @@ def verification_tests(env, valid, path, random_path, revision):
         if expected:
             assert not proc.stdout
             return None
-        return json.loads(proc.stdout)
+        result=json.loads(proc.stdout)
+        if args[:2]==("replay-queue","run-one") and result["state"]!="idle":
+            events=[]
+            for line in proc.stderr.splitlines():
+                try:
+                    event=json.loads(line)
+                except ValueError:
+                    continue
+                if event.get("eventName")=="jobCompleted":
+                    events.append(event)
+            assert len(events)==1
+            e=events[0]
+            assert e["kind"]=="replay" and e["jobId"]==result["attemptId"] and e["state"]==result["state"]
+            assert e["executionMs"]>=0 and e["queueWaitMs"] is not None and e["queueWaitMs"]>=0
+            if result["state"]=="verified":
+                measured_replays.append(e)
+        return result
     def run(expected=0):
         return command("replay-queue", "run-one", stage, inputs, expected=expected)
     def recover(attempt, expected=0):
@@ -1022,6 +1039,16 @@ def verification_tests(env, valid, path, random_path, revision):
     assert request(moderation+"/capabilities",beta_token)=={"items":[]}
     command("moderation","revoke",alpha,"administrator","CI cleanup")
     print("Transactional replay verification, generation recalculation and moderation authorization passed.")
+    assert measured_replays
+    execution=[e["executionMs"] for e in measured_replays]
+    queue=[e["queueWaitMs"] for e in measured_replays]
+    metrics={"samples":len(execution),"chart":"existing short integration fixture",
+             "executionP50Ms":percentile(execution,.5),"executionP95Ms":percentile(execution,.95),
+             "queueWaitP95Ms":percentile(queue,.95),"targetExecutionP95Ms":10000,
+             "withinTarget":percentile(execution,.95)<=10000}
+    print("W11 replay integration timing: "+json.dumps(metrics))
+    (root/"replay-timing.json").write_text(json.dumps(metrics,indent=2),encoding="utf-8")
+
 
 def publication_updates(env, valid):
     work = Path(sys.argv[3]).resolve()

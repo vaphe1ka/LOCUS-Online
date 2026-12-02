@@ -118,6 +118,7 @@ internal static class PublicationQueue
                 await using var retry = Command(connection, tx, """
                     UPDATE publication_jobs SET state='uploading',upload_runs=upload_runs+1
                     WHERE id=@id AND state='retryable' AND upload_runs<3
+                        AND created_at>now()-interval '72 hours'
                         AND account_epoch=(SELECT account_epoch FROM players WHERE id=owner_id AND active)
                     RETURNING
                     """ + " " + Columns, ("id", existing.Id));
@@ -203,19 +204,22 @@ internal static class PublicationQueue
         await tx.CommitAsync(ct);return result;
     }
 
-    private static async Task<Job?> ClaimAsync(NpgsqlConnection connection, CancellationToken ct)
+    private sealed record Claim(Job Job,double? QueueWaitMs);
+
+    private static async Task<Claim?> ClaimAsync(NpgsqlConnection connection, CancellationToken ct)
     {
         await using var tx = await connection.BeginTransactionAsync(ct);
         await WorkerScheduler.RequireNoRunningAsync(connection, tx, ct);
-        Job? job;
+        Claim? result;
         await using (var claim = Command(connection, tx, """
             UPDATE publication_jobs SET state='running', runs=runs+1
             WHERE id=(SELECT id FROM publication_jobs WHERE state='queued' ORDER BY sequence LIMIT 1 FOR UPDATE)
             RETURNING
-            """ + " " + Columns))
-            job = await OneAsync(claim, ct);
+            """ + " " + Columns + ", (extract(epoch FROM running_at-queued_at)*1000)::double precision"))
+        await using (var row=await claim.ExecuteReaderAsync(ct))
+            result=await row.ReadAsync(ct) ? new(Read(row),row.IsDBNull(14)?null:row.GetDouble(14)) : null;
         await tx.CommitAsync(ct);
-        return job;
+        return result;
     }
 
     private static async Task<Job> RejectAsync(NpgsqlConnection connection, Guid id,
@@ -239,8 +243,17 @@ internal static class PublicationQueue
         // publication references are committed. Protect the entire interval.
         using var references = workspace.Store.TryLockIngress(exclusive: false) ??
             throw new IOException("Object store maintenance active.");
-        var job = await ClaimAsync(scheduler, ct);
-        if (job is null) return null;
+        var claim = await ClaimAsync(scheduler, ct);
+        if (claim is null) return null;
+        var job=claim.Job;
+        using var telemetry=new JobTelemetry("publication",job.Id,claim.QueueWaitMs);
+        var result=await ExecuteClaimAsync(db,workspace,scheduler,job,ct);
+        return telemetry.Complete(result,result.State);
+    }
+
+    private static async Task<Job> ExecuteClaimAsync(NpgsqlDataSource db,WorkerScheduler.Workspace workspace,
+        NpgsqlConnection scheduler,Job job,CancellationToken ct)
+    {
         // No cleanup on unexpected infrastructure errors: an orphan may
         // still hold the mount. Reconciliation is deliberately fail closed.
         await using (var active = db.CreateCommand("SELECT p.id FROM players p WHERE p.id=@owner AND p.active AND EXISTS(SELECT 1 FROM publication_jobs j WHERE j.id=@job AND j.owner_id=p.id AND j.account_epoch=p.account_epoch)"))

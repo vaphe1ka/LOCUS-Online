@@ -31,7 +31,7 @@ dotnet run --project server
 Default URL: http://127.0.0.1:5080. Do not expose externally. The migration
 is explicit, transactionally applied under an advisory lock, and records
 a checksum. Re-running it is safe; an incompatible migration history
-fails. The schema is now version 32. Numbered embedded migrations are append-only;
+fails. The schema is now version 33. Numbered embedded migrations are append-only;
 a valid older prefix is upgraded atomically. Gaps, unknown versions and
 checksum mismatches are rejected. Readiness checks the complete history,
 not just its largest version. Production will require distinct migration
@@ -632,3 +632,14 @@ rows (including legacy), successful publications and all package assets
 remain protected. Release only changes raw quota/reference accounting;
 ordinary quarantine/sweep separately checks all remaining references.
 No public legal/account erasure policy is implied.
+
+The scheduler runs bounded raw expiry/release on startup and hourly between
+jobs (busy root retries after 30 seconds). It never moves/deletes objects.
+Map retries older than 72 hours cannot reserve a new writer even before
+maintenance runs. Queue timing schema 33 records actual queued/running
+transitions, resets queue timing on recovery, and leaves pre-migration
+timing unknown. Worker stderr emits a jobCompleted JSON event with kind,
+job ID, terminal state or interrupted, executionMs (including input,
+worker and commit), and queueWaitMs (nullable). CLI stdout receipts are
+unchanged. Queue status uses actual queued/running transition timestamps;
+other state timestamps are receipt age rather than exact transition age.

@@ -172,7 +172,7 @@ bash infra/dev/stand.sh status
 curl --fail https://127.0.0.1:5445/api/v1/maps
 ```
 
-Expect schemaVersion 32 and a catalog containing LOCUS Test Pulse. Do not
+Expect schemaVersion 33 and a catalog containing LOCUS Test Pulse. Do not
 use `curl -k`. On Windows, the same HTTPS readiness URL must be trusted
 and reachable before launching the game.
 
@@ -401,3 +401,9 @@ on a release host. This synthetic fixture must never run on player data.
 `stand.sh object release-raw` previews expired retries and old failed raw
 reference batches; append `--apply` to commit. It never removes files or
 receipts. Then use reference audit, quarantine and sweep separately.
+
+Scheduler automatically processes bounded raw retention batches hourly;
+physical object cleanup remains explicit. The load artifact also includes
+replay-timing.json from real short-chart integration cases: execution and
+queue-wait p95 are separate. This small-sample CI diagnostic is not the
+representative release-host verification benchmark.

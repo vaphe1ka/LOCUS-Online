@@ -22,10 +22,12 @@ internal static class QueueService
         await using var command = new NpgsqlCommand("""
             WITH states(state) AS (VALUES ('uploading'),('retryable'),('queued'),('running')),
             work AS (
-                SELECT 'publication' AS kind,state,archive_bytes AS bytes,created_at AS activity
+                SELECT 'publication' AS kind,state,archive_bytes AS bytes,
+                    CASE state WHEN 'queued' THEN queued_at WHEN 'running' THEN running_at ELSE created_at END AS activity
                 FROM publication_jobs WHERE state IN ('uploading','retryable','queued','running')
                 UNION ALL
-                SELECT 'replay',state,replay_bytes,COALESCE(received_at,issued_at)
+                SELECT 'replay',state,replay_bytes,
+                    CASE state WHEN 'queued' THEN queued_at WHEN 'running' THEN running_at ELSE COALESCE(received_at,issued_at) END
                 FROM attempts WHERE state IN ('uploading','retryable','queued','running')
             ),
             kinds(kind) AS (VALUES ('publication'),('replay')),
@@ -91,6 +93,8 @@ internal static class QueueService
             }
             var consecutiveFailures = 0;
             var nextIngressCheck = 0L;
+            var nextRetentionCheck = 0L;
+            var store=FileBlobStore.Open(Environment.GetEnvironmentVariable("LOCUS_OBJECT_ROOT"));
             while (!stopping.IsCancellationRequested)
             {
                 try
@@ -101,6 +105,16 @@ internal static class QueueService
                     var ingress = await IngressAdmission.ReconcileAsync(db, ingressBudget.Token);
                     if (ingress.Publications + ingress.Replays != 0) WorkerProcess.Write(ingress);
                     nextIngressCheck = Environment.TickCount64 + 30000;
+                }
+                if (!once && Environment.TickCount64>=nextRetentionCheck)
+                {
+                    using var retentionBudget=new CancellationTokenSource(TimeSpan.FromSeconds(30));
+                    var retained=await RawRetention.RunAsync(store,db,true,retentionBudget.Token);
+                    if (retained.ExpirePublications.Count+retained.ExpireReplays.Count+
+                        retained.ReleasePublications.Count+retained.ReleaseReplays.Count!=0)
+                        WorkerProcess.Write(retained);
+                    // No filesystem scanning or physical deletion here.
+                    nextRetentionCheck=Environment.TickCount64+(retained.Busy ? 30000 : 3600000);
                 }
                 // One job of each type per cycle prevents publication traffic
                 // from starving replay verification and vice versa.

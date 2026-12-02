@@ -27,18 +27,22 @@ internal static class ReplayVerification
         return command;
     }
 
-    private static async Task<Guid?> ClaimAsync(NpgsqlConnection connection, CancellationToken ct)
+    private sealed record Claim(Guid Id,double? QueueWaitMs);
+
+    private static async Task<Claim?> ClaimAsync(NpgsqlConnection connection, CancellationToken ct)
     {
         await using var tx = await connection.BeginTransactionAsync(ct);
         await WorkerScheduler.RequireNoRunningAsync(connection, tx, ct);
         await using var command = Command(connection, tx, """
             UPDATE attempts SET state='running', verification_runs=verification_runs+1
             WHERE id=(SELECT id FROM attempts WHERE state='queued' ORDER BY received_at,id LIMIT 1 FOR UPDATE)
-            RETURNING id
+            RETURNING id, (extract(epoch FROM running_at-queued_at)*1000)::double precision
             """);
-        var id = await command.ExecuteScalarAsync(ct) as Guid?;
+        Claim? claim;
+        await using(var rows=await command.ExecuteReaderAsync(ct))
+            claim=await rows.ReadAsync(ct) ? new(rows.GetGuid(0),rows.IsDBNull(1)?null:rows.GetDouble(1)) : null;
         await tx.CommitAsync(ct);
-        return id;
+        return claim;
     }
 
     private static async Task<Job> LoadAsync(NpgsqlConnection connection, Guid id, CancellationToken ct, bool recalculation=false)
@@ -156,13 +160,14 @@ internal static class ReplayVerification
         using var workspace = WorkerScheduler.Workspace.Open(stage, input);
         await using var scheduler = await WorkerScheduler.OpenAsync(ct);
         await workspace.RequireCleanAsync(ct);
-        var id = await ClaimAsync(scheduler, ct);
-        if (id is null) return null;
-        var job = await LoadAsync(scheduler, id.Value, ct);
-        if (!await EligibleAsync(scheduler, null, job, ct))
-            return await FinishAsync(scheduler, job, null, ct);
-        var score=await EvaluateAsync(scheduler,workspace,job,ct);
-        return await FinishAsync(scheduler, job, score, ct);
+        var claim = await ClaimAsync(scheduler, ct);
+        if (claim is null) return null;
+        using var telemetry=new JobTelemetry("replay",claim.Id,claim.QueueWaitMs);
+        var job = await LoadAsync(scheduler, claim.Id, ct);
+        var score = await EligibleAsync(scheduler,null,job,ct)
+            ? await EvaluateAsync(scheduler,workspace,job,ct) : null;
+        var result=await FinishAsync(scheduler,job,score,ct);
+        return telemetry.Complete(result,result.State);
     }
 
     // Reuse the exact immutable input and worker pipeline, without changing
