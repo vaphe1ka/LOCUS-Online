@@ -61,6 +61,11 @@ BEGIN
             ('player_identities','account_invitations','privacy_requests','privacy_requests_sequence_seq',
              'player_capabilities','moderation_audit','moderation_audit_id_seq')) THEN
             CONTINUE;
+        ELSIF profile='api' AND rel.relname='moderation_audit' THEN
+            EXECUTE format('GRANT SELECT, INSERT ON TABLE public.moderation_audit TO %I',runtime_name);
+        ELSIF profile='api' AND rel.relname='account_invitations' THEN
+            -- HTTP may redeem existing invitations but cannot issue/revoke them.
+            EXECUTE format('GRANT SELECT, UPDATE(player_id,consumed_at) ON TABLE public.account_invitations TO %I',runtime_name);
         ELSIF rel.relname='worker_daemon_binding' THEN
             EXECUTE format('GRANT SELECT, UPDATE(mode) ON TABLE public.worker_daemon_binding TO %I',runtime_name);
         ELSIF rel.relkind='S' THEN
