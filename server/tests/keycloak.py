@@ -189,8 +189,12 @@ def request(path, bearer=None, expected=200, data=None):
         assert response.code == expected, (path, response.code, expected)
         return json.load(response) if expected == 200 else None
 
+api_env = env
+if "LOCUS_TEST_API_CONNECTION" in env:
+    api_env = dict(env,ConnectionStrings__Locus=env["LOCUS_TEST_API_CONNECTION"],
+                   Deployment__SeparatedDatabaseRoles="true")
 with (root / "api.log").open("w+") as log:
-    process = subprocess.Popen(["dotnet", str(dll), "--urls", api], env=env,
+    process = subprocess.Popen(["dotnet", str(dll), "--urls", api], env=api_env,
                                stdout=log, stderr=subprocess.STDOUT)
     try:
         for _ in range(80):
