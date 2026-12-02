@@ -1,0 +1,209 @@
+diff --git a/.github/workflows/server_ci.yml b/.github/workflows/server_ci.yml
+index c9e9f3c..7dcad91 100644
+--- a/.github/workflows/server_ci.yml
++++ b/.github/workflows/server_ci.yml
+@@ -6,7 +6,6 @@ on:
+       - "infra/**"
+       - "protocol/**"
+       - "workers/**"
+-      - "src/**"
+       - "cmake/**"
+       - "CMakeLists.txt"
+       - "tests/worker_fixture.cpp"
+@@ -17,7 +16,6 @@ on:
+       - "infra/**"
+       - "protocol/**"
+       - "workers/**"
+-      - "src/**"
+       - "cmake/**"
+       - "CMakeLists.txt"
+       - "tests/worker_fixture.cpp"
+@@ -67,7 +65,6 @@ jobs:
+           python3 server/tests/separated_backup.py
+           python3 server/tests/release_preflight.py
+           python3 server/tests/release_identity.py
+-          python3 server/tests/release_candidate.py
+           python3 server/tests/backend_candidate.py
+           python3 server/tests/service_units.py
+           python3 server/tests/publish_metrics.py
+@@ -118,13 +115,14 @@ jobs:
+         run: psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -U locus -d locus -f server/tests/seed.sql
+       - name: Build real worker
+         run: |
+-          cmake -S . -B build/server-worker -G Ninja -DCMAKE_BUILD_TYPE=Release -DLOCUS_BUILD_APP=OFF -DLOCUS_BUILD_TESTS=ON
++          cmake -S . -B build/server-worker -G Ninja -DCMAKE_BUILD_TYPE=Release -DLOCUS_BUILD_TESTS=ON
+           cmake --build build/server-worker --target locus_worker locus_worker_fixture --parallel 2
+       - name: HTTP and isolated worker smoke
+         run: |
+           set -euo pipefail
+           mkdir -p build/backend-smoke/stage build/worker-image
+           cp build/server-worker/locus_worker build/worker-image/
++          ctest --test-dir build/server-worker --output-on-failure --no-tests=error
+           docker build -t locus-worker-ci -f infra/worker/Dockerfile build/worker-image
+           export LOCUS_WORKER_IMAGE="$(docker image inspect --format '{{.Id}}' locus-worker-ci)"
+           sudo mount -t tmpfs -o size=384m,nr_inodes=1024,nosuid,nodev,noexec,mode=0700,uid="$(id -u)",gid="$(id -g)" tmpfs "$PWD/build/backend-smoke/stage"
+diff --git a/AGENTS.md b/AGENTS.md
+new file mode 100644
+index 0000000..93b4c56
+--- /dev/null
++++ b/AGENTS.md
+@@ -0,0 +1,5 @@
++# LOCUS-Online contributor instructions
++
++Keep the native client and gameplay math in LOCUS. Update the OpenAPI contract and server checks alongside intentional HTTP changes. Native package parsing, judgement, replay verification, Difficulty and PP use the pinned LOCUS SDK.
++
++Use the commands in README.md, run the relevant server workflow and report outstanding manual acceptance. Preserve existing database, object-store, identity and Compose configuration during migrations.
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+new file mode 100644
+index 0000000..c817d16
+--- /dev/null
++++ b/CMakeLists.txt
+@@ -0,0 +1,23 @@
++cmake_minimum_required(VERSION 3.25)
++project(LocusOnline LANGUAGES C CXX)
++
++option(LOCUS_BUILD_TESTS "Build and test the worker protocol fixture" OFF)
++include(cmake/locus_sdk.cmake)
++
++add_library(locus_verification_job STATIC workers/verification_job.cpp)
++target_link_libraries(locus_verification_job PUBLIC LOCUS::Package)
++target_include_directories(locus_verification_job PUBLIC "${PROJECT_SOURCE_DIR}/workers")
++add_executable(locus_worker workers/main.cpp)
++target_link_libraries(locus_worker PRIVATE locus_verification_job LOCUS::Json)
++set_target_properties(locus_worker locus_verification_job PROPERTIES CXX_EXTENSIONS OFF)
++
++if(LOCUS_BUILD_TESTS)
++    enable_testing()
++    add_executable(locus_worker_fixture tests/worker_fixture.cpp)
++    target_link_libraries(locus_worker_fixture PRIVATE LOCUS::Package)
++    add_test(NAME locus_worker_protocol_v1 COMMAND "${CMAKE_COMMAND}"
++        "-DWORKER=$<TARGET_FILE:locus_worker>"
++        "-DFIXTURE=$<TARGET_FILE:locus_worker_fixture>"
++        "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/worker-protocol-test"
++        -P "${PROJECT_SOURCE_DIR}/tests/worker_protocol_test.cmake")
++endif()
+diff --git a/MIGRATION_STATUS.md b/MIGRATION_STATUS.md
+new file mode 100644
+index 0000000..999d541
+--- /dev/null
++++ b/MIGRATION_STATUS.md
+@@ -0,0 +1,8 @@
++# Migration status
++
++Source baseline: `vaphe1ka/LOCUS@1c2add18846405f561b157a9160f7f9ec83b8445`.
++Worker SDK: `vaphe1ka/LOCUS@dee28e27397cf47cc09a4fb06c27401fe6545f24`.
++
++Backend, worker protocol, OpenAPI and deployment have been ported with their
++original schema and data layout. The application still needs the coordinated
++product playtest described by the game acceptance document.
+diff --git a/README.md b/README.md
+new file mode 100644
+index 0000000..11f90cf
+--- /dev/null
++++ b/README.md
+@@ -0,0 +1,37 @@
++# LOCUS-Online
++
++ASP.NET Core backend, OpenAPI, PostgreSQL, Keycloak, worker processes and deployment for [LOCUS](https://github.com/vaphe1ka/LOCUS). The game owns the native client, charts, package codec and gameplay rules. This repository owns the online HTTP contract and server-side policies.
++
++- [Architecture](docs/ONLINE_ARCHITECTURE.md)
++- [OpenAPI](protocol/openapi.yaml)
++- [Backend and tests](server/README.md)
++- [C++ worker](workers/README.md)
++- [Local WSL playtest](infra/dev/README.md)
++- [Linux deployment and recovery](infra/release/README.md)
++
++## Build
++
++On Linux or WSL2, with .NET 10, CMake 3.25 and a C++17 compiler:
++
++```sh
++dotnet build server/Locus.Server.csproj -c Release
++cmake -S . -B build/worker -DCMAKE_BUILD_TYPE=Release -DLOCUS_BUILD_TESTS=ON
++cmake --build build/worker --parallel 2
++ctest --test-dir build/worker --output-on-failure --no-tests=error
++```
++
++The server workflow runs the PostgreSQL, identity, worker, storage, policy and release checks. The SDK SHA lives in `cmake/locus_sdk.cmake`. Bump it in a dedicated commit after testing the worker protocol and backend workflows. Use `-DFETCHCONTENT_SOURCE_DIR_LOCUS_SDK=/absolute/path/to/LOCUS` to test local changes.
++
++## Existing WSL environments
++
++Clone this repository beside `~/LOCUS` and stop the old foreground API and scheduler. Before switching, use the existing stand's documented backup command while the services are stopped. Keep the existing private root, credentials, Docker daemon, bootstrap files and volumes.
++
++```sh
++git clone https://github.com/vaphe1ka/LOCUS-Online.git ~/LOCUS-Online
++cd ~/LOCUS-Online
++export LOCUS_DEV_ROOT="$HOME/.local/share/locus-dev"
++bash infra/dev/stand.sh build
++bash infra/dev/stand.sh services
++```
++
++Use the same manual environment variables if the existing stand was provisioned manually. The generated stand derives Compose project names from the existing subject under `$LOCUS_DEV_ROOT/bootstrap`. The manual stand uses `locus-dev-db` and `locus-dev-identity`. Start `stand.sh api` and `stand.sh scheduler` in separate WSL terminals using the existing playtest instructions. On Windows, from `C:\Projects\LOCUS`, run `test_online.bat`.
+diff --git a/cmake/locus_sdk.cmake b/cmake/locus_sdk.cmake
+new file mode 100644
+index 0000000..948334e
+--- /dev/null
++++ b/cmake/locus_sdk.cmake
+@@ -0,0 +1,7 @@
++include(FetchContent)
++# Set FETCHCONTENT_SOURCE_DIR_LOCUS_SDK to an absolute LOCUS checkout for local development.
++FetchContent_Declare(locus_sdk
++    GIT_REPOSITORY https://github.com/vaphe1ka/LOCUS.git
++    GIT_TAG dee28e27397cf47cc09a4fb06c27401fe6545f24
++    SOURCE_SUBDIR sdk)
++FetchContent_MakeAvailable(locus_sdk)
+diff --git a/infra/dev/README.md b/infra/dev/README.md
+index 7c52ceb..923d83c 100644
+--- a/infra/dev/README.md
++++ b/infra/dev/README.md
+@@ -183,6 +183,7 @@ Command Prompt:
+ 
+ ```bat
+ git pull --ff-only
++cd C:\Projects\LOCUS
+ test_online.bat
+ ```
+ 
+diff --git a/infra/dev/stand.sh b/infra/dev/stand.sh
+index 79f2746..8a1f545 100644
+--- a/infra/dev/stand.sh
++++ b/infra/dev/stand.sh
+@@ -168,7 +168,11 @@ case "${1:-help}" in
+ 
+     build)
+         local_docker
+-        cmake -S "$repo" -B "$build" -DCMAKE_BUILD_TYPE=Release -DLOCUS_BUILD_APP=OFF -DLOCUS_BUILD_TESTS=ON
++        sdk=()
++        if [[ -n "${LOCUS_SDK_CHECKOUT:-}" ]]; then
++            sdk+=("-DFETCHCONTENT_SOURCE_DIR_LOCUS_SDK=$(realpath -- "$LOCUS_SDK_CHECKOUT")")
++        fi
++        cmake -S "$repo" -B "$build" -DCMAKE_BUILD_TYPE=Release -DLOCUS_BUILD_TESTS=ON "${sdk[@]}"
+         cmake --build "$build" --target locus_worker locus_worker_fixture --parallel "${LOCUS_DEV_BUILD_JOBS:-2}"
+         dotnet build "$repo/server/Locus.Server.csproj" -c Release
+         mkdir -p "$build/image"
+diff --git a/infra/release/README.md b/infra/release/README.md
+index 282f0db..da674b8 100644
+--- a/infra/release/README.md
++++ b/infra/release/README.md
+@@ -60,7 +60,7 @@ is added. Verify the manifest and ZIP downloaded from the trusted CI run before
+ extracting or publishing. Supply the expected commit/version independently
+ of the manifest, and either the expected deployment origins or --offline:
+ 
+-    python3 infra/release/verify_candidate.py LOCUS-windows-x64.manifest.json LOCUS-windows-x64.zip --commit FULL_COMMIT --version X.Y.Z --offline
++    python3 ../LOCUS/tools/verify_candidate.py LOCUS-windows-x64.manifest.json LOCUS-windows-x64.zip --commit FULL_COMMIT --version X.Y.Z --offline
+ 
+ For an online candidate replace --offline with --issuer and --api using
+ the approved HTTPS deployment values. The verifier checks exact identity,
+diff --git a/workers/README.md b/workers/README.md
+index ccf9d7e..e9e9b0d 100644
+--- a/workers/README.md
++++ b/workers/README.md
+@@ -5,7 +5,7 @@ network server. It links the portable production package and scoring code.
+ Build on Linux (or Windows) without desktop dependencies:
+ 
+ ```sh
+-cmake -S . -B build-worker -DLOCUS_BUILD_APP=OFF -DLOCUS_BUILD_TESTS=ON -DCMAKE_BUILD_TYPE=Release
++cmake -S . -B build-worker -DLOCUS_BUILD_TESTS=ON -DCMAKE_BUILD_TYPE=Release
+ cmake --build build-worker --config Release --target locus_worker locus_worker_fixture
+ ctest --test-dir build-worker -C Release -R locus_worker_protocol_v1 --output-on-failure
+ ```
