@@ -586,3 +586,6 @@ subject. Deliver the final outcome through the approved private support
 channel, then use privacy resolve REQUEST_UUID fulfilled (or declined
 if appropriate). The command never sends email or marks fulfillment
 automatically. Never use live accounts for destructive acceptance.
+
+Use [the integrated acceptance checklist](../../docs/ACCEPTANCE.md) to
+record one candidate's complete Windows, W7–W12 and deployment results.

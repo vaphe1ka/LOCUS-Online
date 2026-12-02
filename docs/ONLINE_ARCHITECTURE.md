@@ -1,6 +1,6 @@
 # LOCUS — Online architecture and preparation
 
-**Status: private online product slice; public service remains planned.** The desktop game remains local-first. The private stand implements native sign-in, publication, catalog/download, verified play, score history, profiles, ranked and unranked map leaderboards and global Ranking V1. Public registration, public deployment and production acceptance are not implemented. This document describes architecture and current boundaries; [ROADMAP.md](ROADMAP.md) is the single active plan, and [OpenAPI](../protocol/openapi.yaml) defines HTTP contracts.
+**Status: private online product slice; public service remains planned.** The desktop game remains local-first. The private stand implements native sign-in, publication, catalog/download, verified play, score history, profiles, ranked and unranked map leaderboards and global Ranking V1. Public self-registration is intentionally disabled. Versioned production identity, edge, runtime isolation, backup and candidate configuration exist; a public deployment and production acceptance are not yet completed. This document describes architecture and current boundaries; [ROADMAP.md](ROADMAP.md) is the single active plan, and [OpenAPI](../protocol/openapi.yaml) defines HTTP contracts.
 
 ## 1. Shared core and trust boundaries
 
@@ -425,7 +425,7 @@ moderators may update status. Public downloads should use controlled
 object URLs/CDN delivery with revocation support. Implement uploader
 permissions, reports, takedowns, appeals and repeat-infringer handling
 before accepting public uploads; see the [hosting policy](../README.md#community-chart-packs-with-music--future-hosting-policy).
-No legal workflow is currently operational.
+In-game reports, holds, appeals and private privacy receipts/retirement are implemented; approved legal/support operations, contacts and retention policy on the actual host are still required.
 
 For native publication, the shared Windows HTTPS transport supports a
 file-backed binary PUT up to the 320 MiB archive limit. It opens a regular
@@ -537,7 +537,7 @@ current private contracts and section 9 applies.
 
 ## 9. Native private playtest and ranking views
 
-The [private playtest harness](../infra/dev/README.md) combines existing HTTPS identity, PostgreSQL, object storage and isolated worker components with a separate queue supervisor and generated PCM test map. The supervisor alternates the existing job paths with per-job budgets, fails closed on infrastructure errors and does not recover running claims automatically. The Windows launcher sets only loopback origins. The first physical Windows/WSL playtest verified sign-in, download, HD gameplay and server-scored replay submission (10.7 PP). Broader manual acceptance, general decoder parity and public deployment remain unverified; same-UID private development is not a security boundary. No public hosting is enabled.
+The [private playtest harness](../infra/dev/README.md) combines existing HTTPS identity, PostgreSQL, object storage and isolated worker components with a separate queue supervisor and generated PCM test map. The supervisor alternates the existing job paths with per-job budgets, fails closed on unsafe infrastructure and reconciles interrupted claims only after proving exclusive scheduler/workspace ownership. The Windows launcher sets only loopback origins. The first physical Windows/WSL playtest verified sign-in, download, HD gameplay and server-scored replay submission (10.7 PP). Broader manual acceptance, general decoder parity and public deployment remain unverified; same-UID private development is not a security boundary. No public hosting is enabled.
 
 The ONLINE MAPS selection exposes LEADERBOARD for the chosen immutable revision. The account worker reads the public board without sending a bearer, checks each bounded page (revision, policy/PP version, unique players/attempts, rank, category and ordering) and publishes an owner-scoped immutable snapshot. Package revisions resolve to their competition, so equivalent
 metadata-only updates share the same approved score board. Unranked maps
