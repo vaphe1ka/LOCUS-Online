@@ -74,3 +74,17 @@ object as corruption. Publication and operator admission hold the shared root
 lease until their SQL references commit, preventing a concurrent audit from
 observing newly committed bytes without their in-flight reference. This is a
 size/metadata audit, not a full SHA-256 scrub or a GC deletion manifest.
+
+### Content integrity scrub
+
+Run `object scrub HH [AFTER_SHA256]` for a lowercase two-digit hex shard.
+The command hashes up to 64 objects and at most 512 MiB of logical content per
+page, reusing verified reads. The response includes `checked`, `checkedBytes`
+(bytes admitted for verification), `failed` (unreadable or corrupt digest keys),
+and `next` (exclusive cursor, null at end). On `busy`, retry the same page.
+Sweep shards 00 through ff, passing each non-null next cursor to the same shard.
+The shared root lease permits normal writes but excludes exclusive maintenance.
+This is a live sweep, not a snapshot: a concurrent insertion behind a cursor
+is covered by the next sweep. Unknown shard layout fails closed; pending files
+are ignored. A failed digest is a repair/restore signal, not authorization to
+replace or delete the object. No database or network connection is needed.
