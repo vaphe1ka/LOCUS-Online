@@ -76,6 +76,14 @@ with (root / "server.log").open("w+") as log:
         unranked=request("/api/v1/revisions/30000000-0000-0000-0000-000000000002/leaderboard")
         assert not unranked["ranked"] and unranked["policyVersion"]==1 and unranked["items"]==[]
         assert board["ranked"] and all(x["rankApproved"] for x in board["items"])
+        board_path="/api/v1/revisions/30000000-0000-0000-0000-000000000001/leaderboard"
+        one=request(board_path+"?limit=1&playerId=00000000-0000-0000-0000-000000000002&ratePercent=100&modFlags=0")
+        assert one["firstRank"]==1 and one["ownRank"]==2 and one["next"]==one["items"][0]["attemptId"]
+        two=request(board_path+"?limit=1&after="+one["next"]+"&ratePercent=100&modFlags=0")
+        assert two["firstRank"]==2 and two["items"]==board["items"][1:] and two["next"] is None
+        assert request(board_path+"?ratePercent=125")["items"]==[]
+        assert request(board_path+"?after=40000000-0000-0000-0000-000000000001")["items"]==[] # not a best score
+        request(board_path+"?modFlags=64",400)
         request("/api/v1/revisions/30000000-0000-0000-0000-000000000003/leaderboard", 404)
         profile = request("/api/v1/players/00000000-0000-0000-0000-000000000001/profile")
         assert profile["rankedRevisions"] == 1 and profile["performanceVersion"] == 4, profile

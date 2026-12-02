@@ -229,10 +229,11 @@ internal static class ReadApi
         double Pp, double AccuracyPercent, int MaxCombo, int RatePercent, int ModFlags, bool RankApproved);
 
     private static async Task<IResult> Leaderboard(Guid id, NpgsqlDataSource db,
-        int? limit, CancellationToken ct)
+        int? limit,Guid? after,Guid? playerId,int? ratePercent,uint? modFlags,CancellationToken ct)
     {
         var count = limit ?? 50;
-        if (count is < 1 or > 100) return Results.BadRequest(new { error = "limit must be 1..100" });
+        if(count is <1 or >100 || after==Guid.Empty || playerId==Guid.Empty ||
+            !WorkerContract.ValidScoreSettings(ratePercent??100,modFlags??0,0))return Results.BadRequest();
         // One read transaction gives the visibility check and list one snapshot.
         await using var connection = await db.OpenConnectionAsync(ct);
         await using var tx = await connection.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, ct);
@@ -251,31 +252,61 @@ internal static class ReadApi
             if(!await row.ReadAsync(ct))return Results.NotFound();
             competition=row.GetGuid(0);ranked=row.GetBoolean(1);
         }
+        // Filter before choosing one best score per player. The cursor is
+        // accepted only while it is a member of this exact live category.
         await using var command = new NpgsqlCommand("""
-            SELECT attempt_id, player_id, display_name, pp, accuracy_percent, max_combo, rate_percent, mod_flags,rank_approved
-            FROM (
+            WITH best AS MATERIALIZED (
                 SELECT DISTINCT ON (a.player_id) a.id AS attempt_id, a.player_id, p.display_name,
                     v.pp, v.accuracy_percent, v.max_combo, a.rate_percent, a.mod_flags,v.rank_approved
-                FROM verified_scores v JOIN attempts a ON a.id=v.attempt_id
-                JOIN players p ON p.id=a.player_id
-                JOIN revisions scored ON scored.id=a.revision_id
+                FROM revisions scored JOIN attempts a ON a.revision_id=scored.id
+                JOIN verified_scores v ON v.attempt_id=a.id JOIN players p ON p.id=a.player_id
                 WHERE scored.competition_id=@competition AND scored.publication='published'
                   AND v.board_approved AND p.active
                   AND v.performance_version=@performanceVersion AND v.difficulty_version=@difficultyVersion
+                  AND (@rate=0 OR a.rate_percent=@rate) AND (@flags=-1 OR a.mod_flags=@flags)
                 ORDER BY a.player_id, v.pp DESC, v.accuracy_percent DESC, a.id
-            ) best ORDER BY pp DESC, accuracy_percent DESC, attempt_id LIMIT @limit
-            """, connection, tx);
-        command.Parameters.AddWithValue("competition", competition);
-        command.Parameters.AddWithValue("performanceVersion", WorkerContract.PerformanceVersion);
-        command.Parameters.AddWithValue("difficultyVersion", WorkerContract.DifficultyVersion);
-        command.Parameters.AddWithValue("limit", count);
-        await using var rows = await command.ExecuteReaderAsync(ct);
-        var items = new List<ScoreEntry>(count);
-        while (await rows.ReadAsync(ct))
-            items.Add(new(rows.GetGuid(0), rows.GetGuid(1), rows.GetString(2), rows.GetDouble(3),
-                rows.GetDouble(4), rows.GetInt32(5), rows.GetInt32(6), rows.GetInt32(7),rows.GetBoolean(8)));
+            ), ordered AS MATERIALIZED (
+                SELECT *,row_number() OVER(ORDER BY pp DESC,accuracy_percent DESC,attempt_id) AS position
+                FROM best
+            ), anchor AS (
+                SELECT position FROM ordered WHERE attempt_id=@after
+            ), own AS (
+                SELECT (SELECT position FROM ordered WHERE player_id=@player) AS own_rank
+            )
+            SELECT own.own_rank,page.attempt_id,page.player_id,page.display_name,page.pp,
+                page.accuracy_percent,page.max_combo,page.rate_percent,page.mod_flags,page.rank_approved,page.position
+            FROM own LEFT JOIN LATERAL (
+                SELECT * FROM ordered
+                WHERE NOT @hasAfter OR position>(SELECT position FROM anchor)
+                ORDER BY position LIMIT @limit
+            ) page ON true ORDER BY page.position
+            """,connection,tx);
+        command.Parameters.AddWithValue("competition",competition);
+        command.Parameters.AddWithValue("performanceVersion",WorkerContract.PerformanceVersion);
+        command.Parameters.AddWithValue("difficultyVersion",WorkerContract.DifficultyVersion);
+        command.Parameters.AddWithValue("rate",ratePercent??0);
+        command.Parameters.AddWithValue("flags",modFlags.HasValue?(int)modFlags.Value:-1);
+        command.Parameters.AddWithValue("after",after??Guid.Empty);
+        command.Parameters.AddWithValue("hasAfter",after.HasValue);
+        command.Parameters.AddWithValue("player",playerId??Guid.Empty);
+        command.Parameters.AddWithValue("limit",count+1);
+        await using var rows=await command.ExecuteReaderAsync(ct);
+        var items=new List<ScoreEntry>(count+1);
+        long? ownRank=null;
+        long firstRank=0;
+        while(await rows.ReadAsync(ct))
+        {
+            if(!rows.IsDBNull(0))ownRank=rows.GetInt64(0);
+            if(rows.IsDBNull(1))continue;
+            if(items.Count==0)firstRank=rows.GetInt64(10);
+            items.Add(new(rows.GetGuid(1),rows.GetGuid(2),rows.GetString(3),rows.GetDouble(4),
+                rows.GetDouble(5),rows.GetInt32(6),rows.GetInt32(7),rows.GetInt32(8),rows.GetBoolean(9)));
+        }
         await rows.DisposeAsync();
+        var more=items.Count>count;
+        if(more)items.RemoveAt(count);
         await tx.CommitAsync(ct);
-        return Results.Ok(new { revisionId = id, performanceVersion = WorkerContract.PerformanceVersion, policyVersion=1,ranked,items });
+        return Results.Ok(new { revisionId = id, performanceVersion = WorkerContract.PerformanceVersion, policyVersion=1,ranked,items,firstRank,ownRank,
+            next=more?items[^1].AttemptId:(Guid?)null });
     }
 }

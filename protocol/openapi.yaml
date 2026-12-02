@@ -723,6 +723,10 @@ paths:
       parameters:
         - $ref: '#/components/parameters/Id'
         - $ref: '#/components/parameters/Limit'
+        - {name: after, in: query, schema: {type: string, format: uuid}}
+        - {name: playerId, in: query, schema: {type: string, format: uuid}}
+        - {name: ratePercent, in: query, schema: {type: integer, minimum: 50, maximum: 150}}
+        - {name: modFlags, in: query, schema: {type: integer, minimum: 0, maximum: 511}}
       responses:
         '200':
           description: Best board-approved current-formula score per active player, top N; unranked boards grant no global PP
@@ -730,12 +734,15 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [revisionId, performanceVersion, policyVersion, ranked, items]
+                required: [revisionId, performanceVersion, policyVersion, ranked, items, firstRank, ownRank, next]
                 properties:
                   revisionId: {type: string, format: uuid}
                   performanceVersion: {const: 4}
                   policyVersion: {const: 1}
                   ranked: {type: boolean}
+                  firstRank: {type: integer, format: int64, minimum: 0}
+                  ownRank: {type: [integer, 'null'], format: int64, minimum: 1}
+                  next: {type: [string, 'null'], format: uuid}
                   items:
                     type: array
                     items: {$ref: '#/components/schemas/Score'}

@@ -1,6 +1,6 @@
 # LOCUS — Online architecture and preparation
 
-**Status: private online product slice; public service remains planned.** The desktop game remains local-first. The private stand implements native sign-in, publication, catalog/download, verified play, score history, profiles, ranked revision leaderboards and global Ranking V1. Public registration, public deployment and production acceptance are not implemented. This document describes architecture and current boundaries; [ROADMAP.md](ROADMAP.md) is the single active plan, and [OpenAPI](../protocol/openapi.yaml) defines HTTP contracts.
+**Status: private online product slice; public service remains planned.** The desktop game remains local-first. The private stand implements native sign-in, publication, catalog/download, verified play, score history, profiles, ranked and unranked map leaderboards and global Ranking V1. Public registration, public deployment and production acceptance are not implemented. This document describes architecture and current boundaries; [ROADMAP.md](ROADMAP.md) is the single active plan, and [OpenAPI](../protocol/openapi.yaml) defines HTTP contracts.
 
 ## 1. Shared core and trust boundaries
 
@@ -539,9 +539,9 @@ current private contracts and section 9 applies.
 
 The [private playtest harness](../infra/dev/README.md) combines existing HTTPS identity, PostgreSQL, object storage and isolated worker components with a separate queue supervisor and generated PCM test map. The supervisor alternates the existing job paths with per-job budgets, fails closed on infrastructure errors and does not recover running claims automatically. The Windows launcher sets only loopback origins. The first physical Windows/WSL playtest verified sign-in, download, HD gameplay and server-scored replay submission (10.7 PP). Broader manual acceptance, general decoder parity and public deployment remain unverified; same-UID private development is not a security boundary. No public hosting is enabled.
 
-The ONLINE MAPS selection exposes LEADERBOARD for the chosen immutable revision. The account worker reads the existing public ranked endpoint without sending a bearer, checks the bounded top-50 response (revision, PP version, unique players/attempts, numerical limits and ordering) and publishes an owner-scoped immutable snapshot. Ranked package revisions resolve to their competition, so equivalent
+The ONLINE MAPS selection exposes LEADERBOARD for the chosen immutable revision. The account worker reads the public board without sending a bearer, checks each bounded page (revision, policy/PP version, unique players/attempts, rank, category and ordering) and publishes an owner-scoped immutable snapshot. Package revisions resolve to their competition, so equivalent
 metadata-only updates share the same approved score board. Unranked maps
-still have no ranked leaderboard; verified but unapproved scores remain in
+have non-global-PP boards; verified but unapproved scores remain in
 private history. The presenter renders rank, player, PP, accuracy, combo and mods, with manual refresh/cancel. Global ranking and profile links are implemented below; public replay retrieval remains unavailable.
 
 Public `/api/v1/players/{id}/profile` returns active player identity and join date, count of active ranked competitions with a Performance V4 approved score,
@@ -573,3 +573,9 @@ return policyVersion=1, ranked and per-row rankApproved, and use the same stable
 PP/accuracy/attempt comparator; native labels distinguish map points from PP.
 Global ranking eligibility and weighting are unchanged. Public moderation policy
 remains W10.
+
+Board pagination returns `firstRank`, `ownRank` (optional requested public player ID)
+and `next` (last best attempt UUID when another page exists). Filters are exact
+rate and/or modifier mask, applied before best-per-player selection. Each response
+uses one repeatable-read snapshot; stale/non-best cursors return an empty page.
+Native board can refresh, select all or current mods, advance and see own rank.
