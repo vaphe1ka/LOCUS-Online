@@ -1,5 +1,6 @@
 """Durable queue admission, execution, fail-closed recovery and ownership."""
 import concurrent.futures
+import fcntl
 import hashlib
 import json
 import os
@@ -93,6 +94,16 @@ result = run()
 assert result["id"] == third["id"] and result["state"] == "rejected"
 assert not list(stage.iterdir()) and not list(inputs.iterdir())
 assert run()["state"] == "idle"
+
+# A lost DB advisory lock cannot permit a second process to use an
+# already-owned local workspace. Directory flock leaves no input files.
+fd = os.open(inputs, os.O_RDONLY | os.O_DIRECTORY)
+try:
+    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    run(expected=1)
+    assert not list(inputs.iterdir())
+finally:
+    os.close(fd)
 
 # Missing/corrupt input leaves a durable running slot, not a blind retry.
 raw = root / "queue-raw"

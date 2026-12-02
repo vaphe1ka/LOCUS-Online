@@ -29,6 +29,8 @@ internal static class LinuxPrivateFiles
     private static extern uint EffectiveUid();
     [DllImport("libc", EntryPoint = "open", SetLastError = true)]
     private static extern int Open([MarshalAs(UnmanagedType.LPUTF8Str)] string path, int flags);
+    [DllImport("libc", EntryPoint = "flock", SetLastError = true)]
+    private static extern int Flock(int fd, int operation);
     [DllImport("libc", EntryPoint = "fsync", SetLastError = true)]
     private static extern int Fsync(int fd);
     [DllImport("libc", EntryPoint = "close")]
@@ -71,6 +73,19 @@ internal static class LinuxPrivateFiles
         if (Rename(-100, source, -100, target, 1) == 0) return true; // RENAME_NOREPLACE
         if (Marshal.GetLastPInvokeError() == 17) return false; // EEXIST
         throw new IOException("Atomic object commit failed.");
+    }
+
+    // Local kernel ownership survives loss of a database connection. Lock
+    // the directory inode itself, without adding a file to worker inputs.
+    internal static Microsoft.Win32.SafeHandles.SafeFileHandle LockDirectory(string path)
+    {
+        RequirePrivateDirectory(path);
+        var fd = Open(path, 0x10000 | 0x20000 | 0x80000);
+        if (fd < 0) throw new IOException("Cannot open scheduler input directory.");
+        var handle = new Microsoft.Win32.SafeHandles.SafeFileHandle((IntPtr)fd, true);
+        if (Flock(fd, 2 | 4) == 0) return handle; // LOCK_EX | LOCK_NB
+        handle.Dispose();
+        throw new IOException("Scheduler workspace already owned.");
     }
 
     internal static void SyncDirectory(string path)

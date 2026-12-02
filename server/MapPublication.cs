@@ -15,9 +15,16 @@ internal static class MapPublication
     internal static async Task<Receipt> PublishAsync(NpgsqlDataSource db, Guid ownerId,
         PackageStorage.StoredPackage package, CancellationToken ct, PublicationQueue.Job? job = null)
     {
+        if (job is not null) throw new InvalidOperationException("Queued publication requires the scheduler connection.");
+        await using var connection = await db.OpenConnectionAsync(ct);
+        return await PublishAsync(connection, ownerId, package, ct);
+    }
+
+    internal static async Task<Receipt> PublishAsync(NpgsqlConnection connection, Guid ownerId,
+        PackageStorage.StoredPackage package, CancellationToken ct, PublicationQueue.Job? job = null)
+    {
         var inspection = package.Preparation.Inspection;
         var audio = package.Preparation.Audio.Audio ?? throw new InvalidOperationException("Missing decoded audio.");
-        await using var connection = await db.OpenConnectionAsync(ct);
         await using var tx = await connection.BeginTransactionAsync(ct);
         // Same lock order as rank moderation/replay approval. Changing the
         // active competition invalidates global PP atomically.
@@ -53,7 +60,8 @@ internal static class MapPublication
             await using var epoch=Command("""
                 SELECT j.id FROM publication_jobs j JOIN players p ON p.id=j.owner_id
                 WHERE j.id=@job AND p.id=@owner AND j.account_epoch=p.account_epoch
-                """,("job",job.Id),("owner",ownerId));
+                    AND j.state='running' AND j.runs=@runs
+                """,("job",job.Id),("owner",ownerId),("runs",job.Runs));
             if(await epoch.ExecuteScalarAsync(ct) is not Guid)throw new UnauthorizedAccessException("Revoked publication job.");
         }
 
@@ -243,8 +251,8 @@ internal static class MapPublication
             await using var finish = Command("""
                 UPDATE publication_jobs SET state='succeeded',publication_id=@publication,finished_at=now()
                 WHERE id=@job AND owner_id=@owner AND state='running'
-                    AND archive_sha256=@hash AND archive_bytes=@bytes
-                """, ("publication", publicationId), ("job", job.Id), ("owner", ownerId),
+                    AND archive_sha256=@hash AND archive_bytes=@bytes AND runs=@runs
+                """, ("publication", publicationId), ("job", job.Id), ("owner", ownerId), ("runs",job.Runs),
                 ("hash", package.Archive.Sha256), ("bytes", package.Archive.Bytes));
             if (await finish.ExecuteNonQueryAsync(ct) != 1)
                 throw new InvalidOperationException("Publication claim lost.");

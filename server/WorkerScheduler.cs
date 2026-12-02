@@ -38,7 +38,8 @@ internal static class WorkerScheduler
             throw new InvalidOperationException("Interrupted job requires operator reconciliation.");
     }
 
-    internal sealed record Workspace(FileBlobStore Store, string Stage, string Input)
+    internal sealed record Workspace(FileBlobStore Store, string Stage, string Input,
+        Microsoft.Win32.SafeHandles.SafeFileHandle LocalLock) : IDisposable
     {
         internal static Workspace Open(string stagePath, string inputPath)
         {
@@ -55,8 +56,10 @@ internal static class WorkerScheduler
             if (stage == input || stage.StartsWith(input + "/", StringComparison.Ordinal) ||
                 input.StartsWith(stage + "/", StringComparison.Ordinal))
                 throw new InvalidOperationException("Scheduler input and stage must be separate.");
-            return new(store, stage, input);
+            return new(store, stage, input, LinuxPrivateFiles.LockDirectory(input));
         }
+
+        public void Dispose() => LocalLock.Dispose();
 
         // Invoke while holding the scheduler lock.
         internal async Task RequireCleanAsync(CancellationToken ct)

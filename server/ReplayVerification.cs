@@ -153,7 +153,7 @@ internal static class ReplayVerification
     internal static async Task<Result?> RunOneAsync(string stage, string input, CancellationToken ct)
     {
         _ = RankPolicy.PrivateAutoApproval(); // validate before claiming work
-        var workspace = WorkerScheduler.Workspace.Open(stage, input);
+        using var workspace = WorkerScheduler.Workspace.Open(stage, input);
         await using var scheduler = await WorkerScheduler.OpenAsync(ct);
         await workspace.RequireCleanAsync(ct);
         var id = await ClaimAsync(scheduler, ct);
@@ -209,7 +209,7 @@ internal static class ReplayVerification
 
     private static async Task<Result> RecoverAsync(Guid id, string stage, string input, CancellationToken ct)
     {
-        var workspace = WorkerScheduler.Workspace.Open(stage, input);
+        using var workspace = WorkerScheduler.Workspace.Open(stage, input);
         await using var scheduler = await WorkerScheduler.OpenAsync(ct);
         await workspace.RequireCleanAsync(ct);
         await using var command = Command(scheduler, null, """

@@ -219,7 +219,7 @@ internal static class PublicationQueue
     internal static async Task<Job?> RunOneAsync(NpgsqlDataSource db, string stagePath,
         string inputPath, CancellationToken ct)
     {
-        var workspace = WorkerScheduler.Workspace.Open(stagePath, inputPath);
+        using var workspace = WorkerScheduler.Workspace.Open(stagePath, inputPath);
         await using var scheduler = await WorkerScheduler.OpenAsync(ct);
         await workspace.RequireCleanAsync(ct);
         var job = await ClaimAsync(scheduler, ct);
@@ -244,7 +244,7 @@ internal static class PublicationQueue
         string? failure = null;
         if (package is not null)
         {
-            try { publication = (await MapPublication.PublishAsync(db, job.OwnerId, package, ct, job)).PublicationId; }
+            try { publication = (await MapPublication.PublishAsync(scheduler, job.OwnerId, package, ct, job)).PublicationId; }
             catch (MapPublication.BaseConflict) { failure = "base_conflict"; }
             catch (UnauthorizedAccessException) { /* account disabled while preparing */ }
         }
@@ -263,7 +263,7 @@ internal static class PublicationQueue
     {
         // Operator must have stopped the scheduler, reconciled all containers
         // and cleared both dedicated work directories before invoking this.
-        var workspace = WorkerScheduler.Workspace.Open(stagePath, inputPath);
+        using var workspace = WorkerScheduler.Workspace.Open(stagePath, inputPath);
         await using var scheduler = await WorkerScheduler.OpenAsync(ct);
         await workspace.RequireCleanAsync(ct);
         await using var command = Command(scheduler, null, """

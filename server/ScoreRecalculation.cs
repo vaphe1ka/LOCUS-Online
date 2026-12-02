@@ -45,7 +45,7 @@ internal static class ScoreRecalculation
 
     private static async Task RunOneAsync(Guid id,string stage,string input,CancellationToken ct)
     {
-        var workspace=WorkerScheduler.Workspace.Open(stage,input);
+        using var workspace = WorkerScheduler.Workspace.Open(stage,input);
         await using var scheduler=await WorkerScheduler.OpenAsync(ct);
         await workspace.RequireCleanAsync(ct);
         await using(var check=await scheduler.BeginTransactionAsync(ct))
