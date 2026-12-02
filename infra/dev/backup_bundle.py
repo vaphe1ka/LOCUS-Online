@@ -63,6 +63,8 @@ def check_objects(path):
             parts = name.parts
             if name.is_absolute() or ".." in parts or name in seen:
                 raise ValueError("Unexpected object archive path")
+            if parts and name.parent not in seen:
+                raise ValueError("Missing object archive parent")
             seen.add(name)
             if member.isdir():
                 if parts and (len(parts) != 1 or

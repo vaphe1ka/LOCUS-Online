@@ -61,6 +61,10 @@ internal sealed class FileBlobStore : IIngressBlobStore
         if(shared is uint group)
             _=LinuxPrivateFiles.RequireSharedDirectory(root,LinuxPrivateFiles.EffectiveUid(),group,false);
         else LinuxPrivateFiles.RequirePrivateDirectory(root);
+        // A crash during offline restore leaves an explicit fail-closed marker.
+        if (File.Exists(Path.Combine(root,".restore-incomplete")) ||
+            Directory.Exists(Path.Combine(root,".restore-incomplete")))
+            throw new IOException("Incomplete object restore; inspect offline.");
         var configured = Environment.GetEnvironmentVariable("LOCUS_OBJECT_RESERVE_BYTES");
         var reserve = DefaultReserveBytes;
         if (configured is not null &&

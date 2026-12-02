@@ -205,9 +205,8 @@ liveness and non-storage API routes remain available. No public socket
 or fail-open direct-storage fallback is provided.
 
 Drain/stop API, scheduler and broker before migration, backup, changing
-UID/GID, or mount maintenance. The existing private stand backup tool is
-for its original 0700-root layout; a separated deployment needs a reviewed
-offline backup/restore procedure and re-provisioned identities/modes.
+UID/GID, or mount maintenance. The private stand backup tool remains for its original 0700-root layout.
+For the separated profile use the offline procedure below.
 The private dev stand stays unchanged and must remain off the Internet.
 CI exercises distinct Linux UIDs and actual authenticated ingress/delivery;
 successful rootless-host operation and deployment acceptance still need
@@ -287,3 +286,49 @@ after starting locus-online.target; stop it and the metrics service
 before backup/migration. The collector gets group read/traverse only.
 The exporter keeps the previous sample on probe failure, and alerts
 must also check sample age. No public Prometheus listener is added.
+
+## Separated offline backup and restore
+
+Run as the storage owner; never as the API account. Stop the entire
+locus-online.target, metrics timer/service, provider and any other
+writers. Reconcile all worker containers and running claims before
+backup. Capture the provider's consistent offline state in a private
+0600 identity.tar (regular files/directories only, no links), using its
+documented backup procedure. Record its exact image/version. Keep the
+backup parent owner-only 0700 on a different capacity budget from the
+object volume. Keep libpq owner/backup credentials in a private service
+or password file/environment, not argv. Ensure they select the same
+game database as the trusted operator connection; run object
+reference-audit and require no missing/mismatched required references
+before the snapshot. No automatic provider stop or identity export
+is implied.
+
+    python3 infra/release/separated_backup.py create --offline --objects /var/lib/locus/objects --destination /private/backups/new --identity-tar /private/provider/identity.tar --commit FULL_COMMIT --identity-version PINNED_PROVIDER_VERSION
+
+The command checks the 0750 storage owner/group, holds an exclusive kernel
+root lock, checks for other PostgreSQL client backends before/after
+capture, invokes pg_dump and pg_restore --list, and packages every
+committed/quarantined object in the existing verified TAR layout. Pending
+scratch bytes are omitted. The separate manifest binds the game commit,
+provider identity and all three file digests. It is not a signature and
+the operator must guarantee offline quiescence (the SQL probe does not
+prevent new clients from connecting). Store an encrypted off-host copy
+and test it independently.
+
+    python3 infra/release/separated_backup.py verify /private/backups/new
+    python3 infra/release/separated_backup.py restore-objects /private/backups/new --offline --objects /var/lib/locus/objects --commit FULL_COMMIT
+
+Restore only to a fresh, empty provisioned mount with the destination
+host's correct UID/GID, while all services are stopped. Object contents
+are rehashed and synced, shards remain 0700, files 0400. If interrupted,
+the .restore-incomplete marker prevents backend startup; discard the
+failed fresh volume offline and retry, never remove the marker to
+pretend completion. Restore the verified postgres.dump to a separate
+empty database with the matching PostgreSQL version (pg_restore
+--no-owner --exit-on-error --single-transaction), reapply restricted
+runtime grants and restore the identity snapshot using the matching
+provider's procedure. Re-provision secrets/TLS and identities from the
+trusted host configuration, not from an unverified archive. Run
+reference-audit again and exercise sign-in/download/verification/ranking
+before opening traffic. Provider-specific backup and whole-host
+RPO/RTO acceptance still depend on the selected deployment.
