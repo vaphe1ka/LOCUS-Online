@@ -213,7 +213,9 @@ internal static class ReplayVerification
         await using var scheduler = await WorkerScheduler.OpenAsync(ct);
         await workspace.RequireCleanAsync(ct);
         await using var command = Command(scheduler, null, """
-            UPDATE attempts SET state=CASE WHEN verification_runs<3 THEN 'queued' ELSE 'failed' END
+            UPDATE attempts SET state=CASE WHEN NOT EXISTS(SELECT 1 FROM players p
+                WHERE p.id=player_id AND p.active AND p.account_epoch=attempts.account_epoch) THEN 'rejected'
+                WHEN verification_runs<3 THEN 'queued' ELSE 'failed' END
             WHERE id=@id AND state='running' RETURNING state
             """, ("id", id));
         var state = await command.ExecuteScalarAsync(ct) as string

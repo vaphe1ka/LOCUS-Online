@@ -1216,6 +1216,8 @@ def publication_updates(env, valid):
     assert scalar(f"SELECT count(*) FROM set_visibility_audit WHERE set_id='{target['setId']}'")=="6"
     # Account epochs fence pre-ban issued attempts even after reinstatement.
     epoch_path,epoch_attempt=issue(revision)
+    queued_epoch_path,queued_epoch_attempt=issue(revision)
+    request(queued_epoch_path+"/replay",bearer,202,"PUT",replay,headers)
     account_route="/api/v1/moderation/accounts/"+beta
     account=request(account_route,valid)
     def account_decision(active,version,bearer=valid,expected=200):
@@ -1234,6 +1236,8 @@ def publication_updates(env, valid):
     account_decision(True,suspended["version"])
     assert request(bearer=bearer)["id"]==beta
     assert request(epoch_path,bearer)["state"]=="revoked"
+    assert request(queued_epoch_path,bearer)["state"]=="rejected"
+    assert scalar(f"SELECT count(*) FROM attempts WHERE player_id='{beta}' AND state IN ('queued','retryable')")=="0"
     request(epoch_path+"/replay",bearer,409,"PUT",replay,headers)
     assert request("/api/v1/account/status",bearer)["reason"] is None
     command("moderation","revoke",alpha,"moderator","CI hold cleanup")

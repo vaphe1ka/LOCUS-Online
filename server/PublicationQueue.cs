@@ -168,13 +168,26 @@ internal static class PublicationQueue
         CancellationToken ct)
     {
         await using var connection = await db.OpenConnectionAsync(ct);
-        await using var command = Command(connection, null, """
-            UPDATE publication_jobs SET state=CASE WHEN @committed THEN 'queued'
-                    WHEN upload_runs<3 THEN 'retryable' ELSE 'failed' END,
-                finished_at=CASE WHEN @committed OR upload_runs<3 THEN NULL ELSE now() END
+        await using var tx=await connection.BeginTransactionAsync(ct);
+        long epoch;bool active;
+        await using(var account=Command(connection,tx,"""
+            SELECT p.account_epoch,p.active FROM players p
+            WHERE p.id=(SELECT owner_id FROM publication_jobs WHERE id=@id) FOR SHARE OF p
+            """,("id",id)))
+        await using(var row=await account.ExecuteReaderAsync(ct))
+        {
+            if(!await row.ReadAsync(ct))throw new InvalidOperationException("Missing publication owner.");
+            epoch=row.GetInt64(0);active=row.GetBoolean(1);
+        }
+        await using var command = Command(connection, tx, """
+            UPDATE publication_jobs SET state=CASE WHEN NOT @active OR account_epoch<>@epoch THEN 'rejected'
+                    WHEN @committed THEN 'queued' WHEN upload_runs<3 THEN 'retryable' ELSE 'failed' END,
+                finished_at=CASE WHEN @active AND account_epoch=@epoch AND (@committed OR upload_runs<3)
+                    THEN NULL ELSE now() END
             WHERE id=@id AND state='uploading' AND http_ingress RETURNING
-            """ + " " + Columns, ("id", id), ("committed", committed));
-        return await OneAsync(command, ct) ?? throw new InvalidOperationException("Upload reservation not available.");
+            """ + " " + Columns, ("id", id), ("committed", committed),("active",active),("epoch",epoch));
+        var result=await OneAsync(command,ct)??throw new InvalidOperationException("Upload reservation not available.");
+        await tx.CommitAsync(ct);return result;
     }
 
     private static async Task<Job?> ClaimAsync(NpgsqlConnection connection, CancellationToken ct)
@@ -255,8 +268,11 @@ internal static class PublicationQueue
         await workspace.RequireCleanAsync(ct);
         await using var command = Command(scheduler, null, """
             UPDATE publication_jobs SET
-                state=CASE WHEN runs<3 THEN 'queued' ELSE 'failed' END,
-                finished_at=CASE WHEN runs<3 THEN NULL ELSE now() END
+                state=CASE WHEN account_epoch<>(SELECT account_epoch FROM players WHERE id=owner_id AND active)
+                    OR NOT EXISTS(SELECT 1 FROM players WHERE id=owner_id AND active) THEN 'rejected'
+                    WHEN runs<3 THEN 'queued' ELSE 'failed' END,
+                finished_at=CASE WHEN runs<3 AND account_epoch=(SELECT account_epoch FROM players WHERE id=owner_id AND active)
+                    THEN NULL ELSE now() END
             WHERE id=@id AND state='running' RETURNING
             """ + " " + Columns, ("id", id));
         return await OneAsync(command, ct) ?? throw new InvalidOperationException("No matching interrupted job.");

@@ -106,3 +106,8 @@ worker creates one cryptographic request UUID; an ambiguous response is
 reconciled by reading that UUID (never resending a write automatically).
 MY REPORTS shows the account's own cases and supports the single appeal.
 The server remains authoritative for admission limits and case transitions.
+
+Suspension also closes queued/retryable work transactionally. Active upload
+writers retain exclusive reservations until normal finalization; finalization
+checks the account epoch under a player lock. Interrupted running claims are
+closed only after normal scheduler reconciliation. No staging claim is stolen.

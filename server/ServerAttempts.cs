@@ -299,14 +299,23 @@ internal static class ServerAttempts
     {
         await using var connection = await db.OpenConnectionAsync(ct);
         await using var tx = await connection.BeginTransactionAsync(ct);
-        // Account/withdrawal is rechecked by the future verifier before any
-        // score commit. Only fully committed bytes may become queued.
+        // Match suspension's lock order (player before attempt). A writer
+        // is not cancelled by stealing its reservation; it closes it here.
+        long epoch;bool active;
+        await using(var account=Command(connection,tx,"SELECT account_epoch,active FROM players WHERE id=@owner FOR SHARE",("owner",owner)))
+        await using(var row=await account.ExecuteReaderAsync(ct))
+        {
+            if(!await row.ReadAsync(ct))throw new InvalidOperationException("Missing replay owner.");
+            epoch=row.GetInt64(0);active=row.GetBoolean(1);
+        }
         await using (var update = Command(connection, tx, """
-            UPDATE attempts SET state=CASE WHEN @ok AND expires_at>now() THEN 'queued'
+            UPDATE attempts SET state=CASE
+                    WHEN NOT @active OR account_epoch<>@epoch THEN 'failed'
+                    WHEN @ok AND expires_at>now() THEN 'queued'
                     WHEN NOT @ok AND expires_at>now() AND upload_runs<3 THEN 'retryable' ELSE 'failed' END,
-                received_at=CASE WHEN @ok AND expires_at>now() THEN now() ELSE NULL END
+                received_at=CASE WHEN @ok AND expires_at>now() AND @active AND account_epoch=@epoch THEN now() ELSE NULL END
             WHERE player_id=@owner AND idempotency_key=@request AND state='uploading'
-            """, ("owner", owner), ("request", request), ("ok", committed)))
+            """, ("owner", owner), ("request", request), ("ok", committed),("active",active),("epoch",epoch)))
             if (await update.ExecuteNonQueryAsync(ct) != 1) throw new InvalidOperationException("Replay reservation unavailable.");
         var attempt = await FindAsync(connection, tx, owner, request, false, ct)
             ?? throw new InvalidOperationException("Missing replay attempt.");
@@ -325,7 +334,8 @@ internal static class ServerAttempts
         // Only after all API processes are stopped: no previous writer
         // may still commit. Preserve the frozen digest and consumed run.
         await using var command = db.CreateCommand("""
-            UPDATE attempts SET state=CASE WHEN expires_at>now() AND upload_runs<3
+            UPDATE attempts SET state=CASE WHEN expires_at>now() AND upload_runs<3 AND EXISTS(
+                SELECT 1 FROM players p WHERE p.id=player_id AND p.active AND p.account_epoch=attempts.account_epoch)
                 THEN 'retryable' ELSE 'failed' END WHERE id=@id AND state='uploading'
             """);
         command.Parameters.AddWithValue("id", Guid.ParseExact(args[0], "D"));

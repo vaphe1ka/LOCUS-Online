@@ -96,6 +96,19 @@ internal static class AccountModeration
             q.Parameters.Add("reason",NpgsqlTypes.NpgsqlDbType.Text).Value=active?DBNull.Value:reason;
             if(await q.ExecuteNonQueryAsync(ct)!=1)return Results.Conflict();
         }
+        if(!active)
+        {
+            // Close work which has no active writer/worker. Do not steal
+            // uploading or running claims: their owner closes them normally
+            // using the frozen epoch, including after reinstatement.
+            await using var retire=Command(c,tx,"""
+                UPDATE attempts SET state=CASE WHEN state='queued' THEN 'rejected' ELSE 'failed' END
+                WHERE player_id=@id AND state IN ('queued','retryable');
+                UPDATE publication_jobs SET state='rejected',finished_at=clock_timestamp()
+                WHERE owner_id=@id AND state IN ('queued','retryable');
+                """,("id",id));
+            await retire.ExecuteNonQueryAsync(ct);
+        }
         await AuditAsync(c,tx,actor.Value.Id,"account",id,active?"reinstate":"suspend",
             before.Active?"active":"suspended",active?"active":"suspended",reason,ct);
         await GlobalRanking.RefreshPlayerLockedAsync(c,tx,id,ct);
