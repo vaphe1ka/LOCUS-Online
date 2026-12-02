@@ -110,7 +110,30 @@ try:
 finally:
     sql(f"REVOKE SELECT(mode) ON worker_daemon_binding FROM {api_role}")
 start(api_env,True)
-# Run the remaining entire backend suite under the restricted role.
+# HTTP may append audit records and redeem invitations, but only a
+# trusted operator can issue/revoke invites or alter existing audit rows.
+for statement in ("UPDATE moderation_audit SET reason='forged'",
+                  "DELETE FROM moderation_audit",
+                  "UPDATE account_invitations SET revoked_at=now()",
+                  "UPDATE account_invitations SET expires_at=now()",
+                  "DELETE FROM account_invitations",
+                  "INSERT INTO account_invitations(issuer,subject,display_name,expires_at) "
+                  "VALUES ('https://example.test','forged','Forged',now()+interval '1 day')"):
+    sql(statement,user=api_role,expected=False)
+sql("UPDATE account_invitations SET consumed_at=NULL,player_id=NULL WHERE false",user=api_role)
+sql(f"GRANT UPDATE(reason) ON moderation_audit TO {api_role}")
+try:
+    start(api_env,False)
+finally:
+    sql(f"REVOKE UPDATE(reason) ON moderation_audit FROM {api_role}")
+sql(f"GRANT UPDATE(expires_at) ON account_invitations TO {api_role}")
+try:
+    start(api_env,False)
+finally:
+    sql(f"REVOKE UPDATE(expires_at) ON account_invitations FROM {api_role}")
+start(api_env,True)
+# Run trusted fixture/CLI operations under the combined role; actual
+# HTTP processes and the scheduler publication probe use dedicated logins.
 # Keep the fixture's psql admin connection separate.
 if "GITHUB_ENV" in os.environ:
     with open(os.environ["GITHUB_ENV"],"a",encoding="utf-8") as output:
