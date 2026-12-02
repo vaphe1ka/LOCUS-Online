@@ -1125,12 +1125,29 @@ def publication_updates(env, valid):
         json.dumps(dict(revisionId=revision,ratePercent=100,modFlags=0)).encode(),{"Content-Type":"application/json"})
     request(unused+"/replay",bearer,409,"PUT",replay,headers)
     visibility("published",0,expected=409)
-    # A hold cannot be released by the owner (moderator workflow is W10).
-    sql(f"UPDATE song_sets SET visibility='held' WHERE id='{target['setId']}'")
-    visibility("published",1,expected=409)
-    sql(f"UPDATE song_sets SET visibility='withdrawn' WHERE id='{target['setId']}'")
-    restored=visibility("published",1)
-    assert restored["visibilityVersion"]==2
+    # A real moderation hold overlays, rather than replaces, owner withdrawal.
+    command("moderation","grant",alpha,"moderator","CI hold review")
+    hold_route="/api/v1/moderation/sets/"+target["setId"]
+    def decision(operation,epoch,actor=valid,expected=200,pub=target["publicationId"]):
+        return request(hold_route,actor,expected,"PUT",json.dumps(dict(operation=operation,
+            publicationId=pub,expectedVersion=epoch,reason="CI moderation decision")).encode(),
+            {"Content-Type":"application/json"})
+    request(hold_route,bearer,403)
+    decision("hold",1,bearer,403)
+    decision("hold",1,pub=str(uuid.uuid4()),expected=409)
+    held=decision("hold",1)
+    assert held["heldFrom"]=="withdrawn" and held["visibilityVersion"]==2
+    assert request(hold_route,valid)==held
+    assert any(x["setId"]==target["setId"] for x in request("/api/v1/moderation/sets/held",valid)["items"])
+    visibility("published",2,expected=409)
+    decision("release",1,expected=409)
+    command("moderation","grant",beta,"moderator","CI owner conflict")
+    decision("release",2,bearer,403)
+    command("moderation","revoke",beta,"moderator","CI owner conflict cleanup")
+    released=decision("release",2)
+    assert released["visibility"]=="withdrawn" and released["heldFrom"] is None
+    restored=visibility("published",3)
+    assert restored["visibilityVersion"]==4
     assert request(library,bearer)["items"][0]["visibility"]=="published"
     assert not request(library+"/"+target["setId"],bearer)["difficulties"][0]["ranked"]
     assert request(f"/api/v1/revisions/{revision}/package",valid)["revisionId"]==revision
@@ -1142,8 +1159,23 @@ def publication_updates(env, valid):
         "attemptId":queued_attempt["id"],"state":"rejected"}
     assert request(scored_path+"/score",bearer)["rankApproved"]
     assert request("/api/v1/rankings/players")["items"]==before_ranking
-    assert scalar(f"SELECT count(*) FROM set_visibility_audit WHERE set_id='{target['setId']}'")=="2"
-    print("Set withdrawal, hold protection, restore and stale attempt/publication invalidation passed.")
+    # Hold a published/ranked set and prove the rank/attempt epoch stays revoked on release.
+    command("ranking","revision",revision,"rank")
+    held_unused,_=issue(revision)
+    assert request("/api/v1/rankings/players")["items"]!=before_ranking
+    held=decision("hold",4)
+    assert held["heldFrom"]=="published" and held["visibilityVersion"]==5
+    request(f"/api/v1/revisions/{revision}/package",valid,404)
+    assert request("/api/v1/rankings/players")["items"]==before_ranking
+    visibility("published",5,expected=409)
+    released=decision("release",5)
+    assert released["visibility"]=="published" and released["visibilityVersion"]==6
+    assert not request(library+"/"+target["setId"],bearer)["difficulties"][0]["ranked"]
+    assert request(held_unused,bearer)["state"]=="revoked"
+    assert request("/api/v1/rankings/players")["items"]==before_ranking
+    assert scalar(f"SELECT count(*) FROM set_visibility_audit WHERE set_id='{target['setId']}'")=="6"
+    command("moderation","revoke",alpha,"moderator","CI hold cleanup")
+    print("Set withdrawal, moderation hold, restore and stale attempt/publication invalidation passed.")
 
 def large_catalog_tests(valid):
     # Synthetic inventory only: no 10k media archives or worker jobs.

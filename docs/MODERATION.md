@@ -50,3 +50,14 @@ Native ONLINE exposes COMPETITION on a selected map and REVIEWS for the
 queue. Select an entry, enter a reason and use the enabled transition.
 The worker refreshes capabilities, binds decisions to the rendered version,
 and never resends an ambiguous PUT. Refresh to see the actual committed state.
+
+## Moderation holds (schema 28)
+
+Moderator-only GET/PUT `/api/v1/moderation/sets/{id}` and paginated GET
+`/api/v1/moderation/sets/held` expose the held publication and visibility epoch.
+PUT requires operation hold/release, publicationId, expectedVersion and reason.
+A hold preserves the underlying owner visibility (published or withdrawn), revokes
+existing attempt/publication epochs, resets competition reviews and removes PP
+in the same transaction. Release restores only the underlying visibility, never
+Ranked status. A moderator cannot release a hold on their own map. Legacy holds
+without known underlying state remain fail-closed. No new delete operation.

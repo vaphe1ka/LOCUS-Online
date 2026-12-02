@@ -71,16 +71,7 @@ internal static class SetVisibilityApi
         }
         if(actual!=version||state==desired)return Results.Conflict();
         var withdraw=desired=="withdrawn";
-        await using(var update=Command(withdraw?"""
-            UPDATE revisions r SET publication='withdrawn',ranked=false,is_current=false,
-                withdrawn_by_set=true,current_before_withdrawal=r.is_current
-            FROM difficulties d WHERE d.id=r.difficulty_id AND d.set_id=@set AND r.publication='published'
-            """:"""
-            UPDATE revisions r SET publication='published',ranked=false,is_current=r.current_before_withdrawal,
-                withdrawn_by_set=false,current_before_withdrawal=false
-            FROM difficulties d WHERE d.id=r.difficulty_id AND d.set_id=@set AND r.withdrawn_by_set
-            """,("set",id)))
-            if(await update.ExecuteNonQueryAsync(ct)==0)throw new InvalidOperationException("Missing visibility members.");
+        await ChangeMembersAsync(connection,tx,id,withdraw,ct);
         await using(var update=Command("""
             UPDATE song_sets SET visibility=@desired,visibility_version=visibility_version+1 WHERE id=@set
             """,("desired",desired),("set",id)))
@@ -95,5 +86,20 @@ internal static class SetVisibilityApi
         await GlobalRanking.RefreshSetLockedAsync(connection,tx,id,ct);
         await tx.CommitAsync(ct);
         return Results.Ok(new {setId=id,publicationId=publication,visibility=desired,visibilityVersion=actual+1});
+    }
+
+    internal static async Task ChangeMembersAsync(NpgsqlConnection connection,NpgsqlTransaction tx,
+        Guid id,bool withdraw,CancellationToken ct)
+    {
+        await using var update=ModerationAccess.Command(connection,tx,withdraw?"""
+            UPDATE revisions r SET publication='withdrawn',ranked=false,is_current=false,
+                withdrawn_by_set=true,current_before_withdrawal=r.is_current
+            FROM difficulties d WHERE d.id=r.difficulty_id AND d.set_id=@set AND r.publication='published'
+            """:"""
+            UPDATE revisions r SET publication='published',ranked=false,is_current=r.current_before_withdrawal,
+                withdrawn_by_set=false,current_before_withdrawal=false
+            FROM difficulties d WHERE d.id=r.difficulty_id AND d.set_id=@set AND r.withdrawn_by_set
+            """,("set",id));
+        if(await update.ExecuteNonQueryAsync(ct)==0)throw new InvalidOperationException("Missing visibility members.");
     }
 }
