@@ -302,12 +302,6 @@ try:
 finally:
     sql(f"DELETE FROM attempts WHERE id='{guard_id}'")
 # Missing required bytes block the whole mutation.
-blob_path.rename(backup)
-try:
-    blocked = invoke("object","sweep-orphans","--apply")
-    # The earlier rejected job is optional; use a guaranteed live archive instead.
-finally:
-    backup.rename(blob_path)
 live_hash, live_size = good
 live_path = store / live_hash[:2] / live_hash
 live_backup = root / "gc-live-backup"
