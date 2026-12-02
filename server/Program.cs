@@ -122,6 +122,7 @@ builder.Logging.AddFilter("Microsoft.AspNetCore.Hosting.Diagnostics", LogLevel.W
 builder.Logging.AddFilter("Microsoft.AspNetCore.Routing.EndpointMiddleware", LogLevel.Warning);
 if (string.IsNullOrEmpty(builder.Configuration["urls"]))
     builder.WebHost.UseUrls("http://127.0.0.1:5080");
+ApiLimits.Configure(builder);
 builder.Services.AddProblemDetails();
 builder.Services.AddHttpContextAccessor();
 PlayerAuth.Configure(builder);
@@ -150,6 +151,7 @@ app.Use(async (context, next) =>
         context.Response.Headers.CacheControl = "no-store";
     await next(context);
 });
+app.UseRateLimiter();
 app.UseAuthentication();
 app.UseAuthorization();
 ReadApi.Map(app);

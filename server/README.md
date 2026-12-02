@@ -643,3 +643,19 @@ job ID, terminal state or interrupted, executionMs (including input,
 worker and commit), and queueWaitMs (nullable). CLI stdout receipts are
 unchanged. Queue status uses actual queued/running transition timestamps;
 other state timestamps are receipt age rather than exact transition age.
+
+### HTTP resource boundary (private single API process)
+
+The API limits concurrent requests (64), token-bucket ingress (512 tokens/s,
+1024 burst), TCP connections (128), HTTP/2 streams (32 per connection) and
+header/body budgets. No waiting queue or untrusted-key partition exists;
+the global gate runs before JWT validation and database authorization.
+Saturation returns 429 with Retry-After: 1. GET /health/live bypasses
+request admission (not the transport connection limit); readiness does not.
+Configuration keys Limits__ConcurrentRequests, Limits__RequestsPerSecond,
+Limits__RequestBurst, Limits__Connections are bounded startup integers.
+These are private defaults, not a measured public capacity promise.
+Binary ingress retains its exact per-endpoint body limits; all other
+requests start at 64 KiB. This is not a distributed/per-client denial-of-
+service solution: deploy a trusted edge, rate/bandwidth control and real
+service isolation before public hosting. Never trust arbitrary forwarded IPs.

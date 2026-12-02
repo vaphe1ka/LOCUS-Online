@@ -1571,6 +1571,60 @@ try:
     assert any(e["Route"] == "(unmatched)" and e["StatusCode"] == 401 for e in events)
     assert any(e["Route"] == "(unmatched)" and e["StatusCode"] == 404 for e in events)
     assert all(e["ElapsedMs"] >= 0 and e["RequestId"] for e in events)
+    # A separate constrained API process exercises pre-auth concurrency
+    # without changing the budgets or data of the preceding full suite.
+    limited = dict(env, Limits__ConcurrentRequests="1", Limits__RequestsPerSecond="512",
+                   Limits__RequestBurst="1024")
+    with running(limited):
+        connection=http.client.HTTPConnection("127.0.0.1",5080,timeout=10)
+        try:
+            # Valid auth and request envelope, deliberately incomplete JSON.
+            path="/api/v1/attempts/"+str(uuid.uuid4())
+            connection.putrequest("PUT",path)
+            connection.putheader("Authorization","Bearer "+token("beta"))
+            connection.putheader("Content-Type","application/json")
+            connection.putheader("Content-Length","2")
+            connection.endheaders()
+            connection.send(b"{")
+            for _ in range(50):
+                req=urllib.request.Request(base+"/api/v1/maps",headers={"X-Forwarded-For":"203.0.113.1"})
+                try:
+                    with urllib.request.urlopen(req,timeout=2) as response:
+                        assert response.status==200
+                except urllib.error.HTTPError as error:
+                    with error:
+                        assert error.code==429 and error.headers["Retry-After"]=="1"
+                    break
+                time.sleep(.05)
+            else:
+                raise AssertionError("Concurrent request admission did not reject")
+            assert request("/health/live")["status"]=="ok"
+            connection.send(b"}")
+            with connection.getresponse() as response:
+                assert response.status==400
+        finally:
+            connection.close()
+        request("/api/v1/maps")
+    # Low-rate budget is process-wide and independent of forwarded IP.
+    limited = dict(env, Limits__ConcurrentRequests="64", Limits__RequestsPerSecond="1",
+                   Limits__RequestBurst="2")
+    with running(limited):
+        rejected=False
+        for i in range(8):
+            req=urllib.request.Request(base+"/api/v1/maps",
+                headers={"X-Forwarded-For":f"203.0.113.{i+1}"})
+            try:
+                with urllib.request.urlopen(req,timeout=2) as response:
+                    assert response.status==200
+            except urllib.error.HTTPError as error:
+                with error:
+                    assert error.code==429 and error.headers["Retry-After"]=="1"
+                rejected=True
+                break
+        assert rejected
+        assert request("/health/live")["status"]=="ok"
+        time.sleep(1.2)
+        request("/api/v1/maps")
     env.pop("Auth__Issuer")
     env.pop("Auth__Audience")
     env.pop("Publication__HttpEnabled")
