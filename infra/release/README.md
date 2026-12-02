@@ -157,3 +157,22 @@ for an existing deployment, reconcile the previous profile completely,
 stop its daemon and workers, verify the new workspace, and use the explicit
 offline rebind command documented in server/README.md. Never switch daemon
 profiles after a crash to bypass orphan reconciliation.
+
+## Private monitoring export
+
+The existing local queues check retains exit code 2 for breached
+thresholds. For a Prometheus-compatible node-exporter textfile collector,
+use the same private operator environment to run
+`dotnet Locus.Server.dll queues metrics` every 30–60 seconds. It returns 0
+for a valid snapshot even if alerts are active; a probe failure returns
+nonzero. Write stdout to a temporary file in the collector directory and
+atomically rename it to locus.prom only on success. Never publish a partial
+file. Keep the collector and metrics private; use a read-only exporter user.
+
+Alert on locus_operational_ok == 0, on absent metrics, or when
+time() - locus_operational_snapshot_timestamp_seconds > 120.
+locus_operational_alerts identifies the bounded alert codes. Queue gauges
+have fixed kind/state labels and missing oldest timestamps are omitted,
+not zero. Ranking age is diagnostic, not automatically a failure on an
+idle service. This does not install an exporter, an alert manager or
+external notification routes; configure and exercise those on the host.

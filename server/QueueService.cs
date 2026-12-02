@@ -59,7 +59,7 @@ internal static class QueueService
 
     internal static async Task<int> RunAsync(string[] args)
     {
-        if (args is ["status"] or ["check"])
+        if (args is ["status"] or ["check"] or ["metrics"])
         {
             using var budget = new CancellationTokenSource(TimeSpan.FromSeconds(15));
             await using var db = Database.Connect(Environment.GetEnvironmentVariable("ConnectionStrings__Locus"));
@@ -72,6 +72,13 @@ internal static class QueueService
                 return 0;
             }
             var check=OperationalCheck.Evaluate(status);
+            if(args[0]=="metrics")
+            {
+                // A threshold breach is data, not an export failure.
+                // Write only after the complete fixed-size snapshot is built.
+                Console.Write(QueueMetrics.Format(check));
+                return 0;
+            }
             WorkerProcess.Write(check);
             return check.Ok?0:2;
         }
@@ -81,7 +88,7 @@ internal static class QueueService
             return await WorkerScheduler.RebindDaemonAsync(stage,input,previous,budget.Token);
         }
         if (args.Length != 3 || args[0] is not ("run" or "cycle" or "reconcile" or "reconcile-ingress"))
-            throw new ArgumentException("Usage: queues status|check | run|cycle|reconcile|reconcile-ingress STAGE INPUT");
+            throw new ArgumentException("Usage: queues status|check|metrics | run|cycle|reconcile|reconcile-ingress STAGE INPUT");
         var once = args[0] == "cycle";
         using var stopping = new CancellationTokenSource();
         ConsoleCancelEventHandler stop = (_, e) => { e.Cancel = true; stopping.Cancel(); };

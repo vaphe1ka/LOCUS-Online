@@ -109,6 +109,19 @@ sql(f"UPDATE publication_jobs SET queued_at=now()-interval '10 minutes' WHERE id
 try:
     probe=check(2)
     assert any(a["code"]=="queueAgeHigh" and a["kind"]=="publication" for a in probe["alerts"])
+    # The textfile exporter preserves threshold breaches as metric data,
+    # emits a bounded fixed label set, and never exposes the job identities.
+    proc=subprocess.run(["dotnet",str(dll),"queues","metrics"],env=forced,
+                        capture_output=True,text=True,timeout=30)
+    assert proc.returncode==0,(proc.stdout,proc.stderr)
+    metrics=proc.stdout.splitlines()
+    assert len(metrics)<100 and all(j["id"] not in proc.stdout for j in (first,second,third))
+    assert 'locus_operational_ok 0' in metrics
+    assert 'locus_operational_alerts{code="objectCapacityLow"} 1' in metrics
+    assert 'locus_operational_alerts{code="queueAgeHigh"} 1' in metrics
+    assert 'locus_queue_jobs{kind="publication",state="queued"} 3' in metrics
+    assert 'locus_queue_jobs{kind="replay",state="running"} 0' in metrics
+    assert not any(line.startswith('locus_queue_oldest_activity_timestamp_seconds{kind="replay",state="running"}') for line in metrics)
 finally:
     sql(f"UPDATE publication_jobs SET queued_at=now() WHERE id='{first['id']}'")
 
