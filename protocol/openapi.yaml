@@ -544,10 +544,368 @@ paths:
                     maxItems: 254
                     items:
                       type: object
-                      required: [revisionId, difficultyId, difficulty, stars, difficultyVersion, keyPresses, audioDurationMs, ranked]
+                      required: [revisionId, difficultyId, authoringDifficultyId, difficulty, stars, difficultyVersion, keyPresses, audioDurationMs, ranked]
                       properties:
                         revisionId: {type: string, format: uuid}
                         difficultyId: {type: string, format: uuid}
+                        authoringDifficultyId: {type: string, pattern: '^[0-9a-f]{32} {type: string}
+                        stars: {type: number, minimum: 0}
+                        difficultyVersion: {type: integer}
+                        keyPresses: {type: integer}
+                        audioDurationMs: {type: integer}
+                        ranked: {type: boolean}
+        '400': {description: Invalid identity}
+        '401': {description: Missing or invalid access token}
+        '403': {description: Player authorization denied}
+        '404': {description: No visible downloadable current set}
+  /api/v1/maps/sets/{id}/thumbnail/{publicationId}:
+    get:
+      operationId: downloadableSetThumbnail
+      description: Fixed 192x108 RGB24 raster derived in isolated media worker; current visible publication only.
+      security:
+        - PlayerBearer: []
+      parameters:
+        - $ref: '#/components/parameters/Id'
+        - name: publicationId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+      responses:
+        '200':
+          description: Exactly 62208 bytes, row-major RGB24, SHA-256 verified before delivery.
+          headers:
+            X-Content-SHA256:
+              schema: {type: string, pattern: '^[0-9a-f]{64}$'}
+          content:
+            application/octet-stream:
+              schema: {type: string, format: binary}
+        '400': {description: Invalid identity or range}
+        '401': {description: Missing or invalid access token}
+        '403': {description: Player authorization denied}
+        '404': {description: No thumbnail for current visible publication}
+        '429': {description: Delivery capacity exhausted}
+        '503': {description: Storage integrity or availability failure}
+  /api/v1/rankings/players:
+    get:
+      operationId: globalPlayerRanking
+      description: Ranking V1 snapshot, best positive approved Performance V4 score per active ranked competition, weighted top 100 (0.95 decay, no bonus), rounded to six decimals. Descending total PP then player UUID. Inactive players excluded on read.
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Bounded global ranking snapshot
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [rankingVersion, performanceVersion, refreshedAt, items]
+                properties:
+                  rankingVersion: {const: 1}
+                  performanceVersion: {const: 4}
+                  refreshedAt: {type: string, format: date-time}
+                  items:
+                    type: array
+                    maxItems: 100
+                    items:
+                      type: object
+                      required: [playerId, displayName, totalPp, rankedDifficulties]
+                      properties:
+                        playerId: {type: string, format: uuid}
+                        displayName: {type: string}
+                        totalPp: {type: number, minimum: 0}
+                        rankedDifficulties: {type: integer, minimum: 1, format: int64}
+        '400': {description: Invalid limit}
+        '503': {description: Snapshot unavailable}
+  /api/v1/players/{id}:
+    get:
+      operationId: player
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: Public player identity
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, displayName, createdAt]
+                properties:
+                  id: {type: string, format: uuid}
+                  displayName: {type: string}
+                  createdAt: {type: string, format: date-time}
+        '404': {description: Missing or inactive player}
+  /api/v1/players/{id}/profile:
+    get:
+      operationId: playerProfile
+      description: Public active player, count of active ranked competitions with an approved Performance V4 score, and top 10 best results (one per competition, PP then accuracy then attempt ID). No private history or aggregate PP.
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: Ranked profile summary
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, displayName, createdAt, performanceVersion, rankedRevisions, items]
+                properties:
+                  id: {type: string, format: uuid}
+                  displayName: {type: string}
+                  createdAt: {type: string, format: date-time}
+                  performanceVersion: {const: 4}
+                  rankedRevisions: {type: integer, minimum: 0, format: int64}
+                  items:
+                    type: array
+                    maxItems: 10
+                    items:
+                      type: object
+                      required: [attemptId, revisionId, title, artist, difficulty, pp, accuracyPercent, maxCombo, ratePercent, modFlags]
+                      properties:
+                        attemptId: {type: string, format: uuid}
+                        revisionId: {type: string, format: uuid}
+                        title: {type: string}
+                        artist: {type: string}
+                        difficulty: {type: string}
+                        pp: {type: number, minimum: 0}
+                        accuracyPercent: {type: number, minimum: 0, maximum: 100}
+                        maxCombo: {type: integer, minimum: 0}
+                        ratePercent: {type: integer}
+                        modFlags: {type: integer}
+        '404': {description: Missing or inactive player}
+  /api/v1/revisions/{id}/package:
+    get:
+      operationId: revisionPackage
+      security:
+        - PlayerBearer: []
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      description: Private opt-in. Exact published revision, including historical revisions; no synthetic or withdrawn package. The archive is identified by immutable digest and byte length.
+      responses:
+        '200':
+          description: Revision package descriptor; not cacheable
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RevisionPackage'}
+        '401': {description: Missing or invalid token}
+        '403': {description: Player authorization denied}
+        '404': {description: Revision missing, not package-backed, or package not deliverable}
+  /api/v1/revisions/{id}/package/archive:
+    get:
+      operationId: revisionPackageArchive
+      security:
+        - PlayerBearer: []
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      description: Private opt-in. Streams the exact original archive only after storage integrity verification. No ranges or redirects. Clients must independently validate digest and size before installing.
+      responses:
+        '200':
+          description: Complete immutable .locuspack archive; not cacheable
+          headers:
+            X-Content-SHA256:
+              schema: {type: string, pattern: '^[0-9a-f]{64}$'}
+            Content-Length:
+              schema: {type: integer, minimum: 1, maximum: 335544320}
+            Content-Disposition:
+              schema: {type: string}
+          content:
+            application/octet-stream:
+              schema: {type: string, format: binary}
+        '400': {description: Range requests are not supported}
+        '401': {description: Missing or invalid token}
+        '403': {description: Player authorization denied}
+        '404': {description: Revision or package unavailable}
+        '408': {description: Deadline exceeded before response started}
+        '429': {description: Download concurrency limit reached}
+        '503': {description: Object missing, corrupt or inaccessible}
+  /api/v1/revisions/{id}/leaderboard:
+    get:
+      operationId: revisionLeaderboard
+      parameters:
+        - $ref: '#/components/parameters/Id'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Best rank-approved Performance V1 score per active player, top N
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [revisionId, performanceVersion, items]
+                properties:
+                  revisionId: {type: string, format: uuid}
+                  performanceVersion: {const: 4}
+                  items:
+                    type: array
+                    items: {$ref: '#/components/schemas/Score'}
+        '400': {description: Invalid limit}
+        '404': {description: Missing, unpublished or unranked revision}
+components:
+  securitySchemes:
+    PlayerBearer:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  parameters:
+    AttemptRequestId:
+      name: requestId
+      in: path
+      required: true
+      schema: {type: string, format: uuid}
+    Limit:
+      name: limit
+      in: query
+      schema: {type: integer, minimum: 1, maximum: 100, default: 50}
+    Id:
+      name: id
+      in: path
+      required: true
+      schema: {type: string, format: uuid}
+  schemas:
+    OwnSet:
+      type: object
+      required: [setId, authoringId, publicationId, title, artist, visibility, visibilityVersion]
+      properties:
+        setId: {type: string, format: uuid}
+        authoringId: {type: string}
+        publicationId: {type: string, format: uuid}
+        title: {type: string}
+        artist: {type: string}
+        visibility: {type: string, enum: [published, withdrawn, held]}
+        visibilityVersion: {type: integer, format: int64, minimum: 0}
+    RevisionPackage:
+      type: object
+      required: [revisionId, difficultyId, setId, publicationId, authoringDifficultyId, gameplaySha256, manifestSha256, chartSha256, audioSha256, archiveSha256, archiveBytes, audioDurationMs, difficultyVersion]
+      properties:
+        revisionId: {type: string, format: uuid}
+        difficultyId: {type: string, format: uuid}
+        setId: {type: string, format: uuid}
+        publicationId: {type: string, format: uuid}
+        authoringDifficultyId: {type: string, pattern: '^[0-9a-f]{32}$'}
+        gameplaySha256: {type: string, pattern: '^[0-9a-f]{64}$'}
+        manifestSha256: {type: string, pattern: '^[0-9a-f]{64}$'}
+        chartSha256: {type: string, pattern: '^[0-9a-f]{64}$'}
+        audioSha256: {type: string, pattern: '^[0-9a-f]{64}$'}
+        archiveSha256: {type: string, pattern: '^[0-9a-f]{64}$'}
+        archiveBytes: {type: integer, minimum: 1, maximum: 335544320}
+        audioDurationMs: {type: integer, minimum: 1, maximum: 86400000}
+        difficultyVersion: {type: integer, minimum: 1}
+    OwnScoreEntry:
+      type: object
+      required: [attemptId, requestId, revisionId, title, artist, difficulty, ratePercent, modFlags, modSeed, judgementVersion, difficultyVersion, performanceVersion, stars, pp, accuracyPercent, maxCombo, perfect, good, bad, miss, rankApproved, verifiedAt]
+      properties:
+        attemptId: {type: string, format: uuid}
+        requestId: {type: string, format: uuid}
+        revisionId: {type: string, format: uuid}
+        title: {type: string}
+        artist: {type: string}
+        difficulty: {type: string}
+        ratePercent: {type: integer, minimum: 50, maximum: 150}
+        modFlags: {type: integer, minimum: 0, maximum: 511}
+        modSeed: {type: integer, minimum: 0, maximum: 4294967295}
+        judgementVersion: {type: integer, minimum: 1}
+        difficultyVersion: {type: integer, minimum: 1}
+        performanceVersion: {type: integer, minimum: 1}
+        stars: {type: number, minimum: 0}
+        pp: {type: number, minimum: 0}
+        accuracyPercent: {type: number, minimum: 0, maximum: 100}
+        maxCombo: {type: integer, minimum: 0}
+        perfect: {type: integer, minimum: 0}
+        good: {type: integer, minimum: 0}
+        bad: {type: integer, minimum: 0}
+        miss: {type: integer, minimum: 0}
+        rankApproved: {type: boolean}
+        verifiedAt: {type: string, format: date-time}
+    VerifiedAttemptScore:
+      type: object
+      required: [attemptId, perfect, good, bad, miss, maxCombo, accuracyPercent, difficultyVersion, performanceVersion, pp, rankApproved, stars, timedHits, meanErrorMs, unstableRate, histogram]
+      properties:
+        attemptId: {type: string, format: uuid}
+        perfect: {type: integer, minimum: 0}
+        good: {type: integer, minimum: 0}
+        bad: {type: integer, minimum: 0}
+        miss: {type: integer, minimum: 0}
+        maxCombo: {type: integer, minimum: 0}
+        accuracyPercent: {type: number, minimum: 0, maximum: 100}
+        difficultyVersion: {type: integer}
+        performanceVersion: {type: integer}
+        pp: {type: number, minimum: 0}
+        rankApproved: {type: boolean}
+        stars: {type: number, minimum: 0}
+        timedHits: {type: integer, minimum: 0}
+        meanErrorMs: {type: number}
+        unstableRate: {type: number, minimum: 0}
+        histogram:
+          type: array
+          minItems: 36
+          maxItems: 36
+          items: {type: integer, minimum: 0}
+    Attempt:
+      type: object
+      required: [id, requestId, revisionId, gameplaySha256, audioDurationMs, ratePercent, modFlags, modSeed, judgementVersion, difficultyVersion, performanceVersion, issuedAt, expiresAt, state, replaySha256, replayBytes]
+      properties:
+        id: {type: string, format: uuid}
+        requestId: {type: string, format: uuid}
+        revisionId: {type: string, format: uuid}
+        gameplaySha256: {type: string, pattern: '^[0-9a-f]{64}$'}
+        audioDurationMs: {type: integer, minimum: 1, maximum: 86400000}
+        ratePercent: {type: integer, minimum: 50, maximum: 150}
+        modFlags: {type: integer, minimum: 0, maximum: 511}
+        modSeed: {type: integer, minimum: 0, maximum: 4294967295}
+        judgementVersion: {type: integer}
+        difficultyVersion: {type: integer}
+        performanceVersion: {type: integer}
+        issuedAt: {type: string, format: date-time}
+        expiresAt: {type: string, format: date-time}
+        state: {type: string, enum: [issued, expired, revoked, abandoned, uploading, retryable, queued, running, verified, rejected, failed]}
+        replaySha256: {type: [string, 'null'], pattern: '^[0-9a-f]{64}$'}
+        replayBytes: {type: [integer, 'null'], minimum: 1, maximum: 18000036}
+    PublicationJob:
+      type: object
+      required: [id, requestId, archiveSha256, archiveBytes, state, runs, publicationId, uploadRuns, hasPrecondition, expectedSetId, expectedBasePublicationId, failureCode]
+      properties:
+        id: {type: string, format: uuid}
+        requestId: {type: string, format: uuid}
+        archiveSha256: {type: string, pattern: '^[0-9a-f]{64}$'}
+        archiveBytes: {type: integer, minimum: 1, maximum: 335544320}
+        state: {type: string, enum: [uploading, retryable, queued, running, succeeded, rejected, failed]}
+        runs: {type: integer, minimum: 0, maximum: 3}
+        publicationId: {type: [string, 'null'], format: uuid}
+        uploadRuns: {type: integer, minimum: 1, maximum: 3}
+        hasPrecondition: {type: boolean}
+        expectedSetId: {type: [string, 'null'], format: uuid}
+        expectedBasePublicationId: {type: [string, 'null'], format: uuid}
+        failureCode: {enum: [base_conflict, null]}
+    Map:
+      type: object
+      required: [revisionId, difficultyId, setId, title, artist, difficulty, stars, difficultyVersion, keyPresses, audioDurationMs, ranked, mapper, ownerId, ownerName]
+      properties:
+        revisionId: {type: string, format: uuid}
+        difficultyId: {type: string, format: uuid}
+        setId: {type: string, format: uuid}
+        title: {type: string}
+        artist: {type: string}
+        difficulty: {type: string}
+        stars: {type: number, minimum: 0}
+        difficultyVersion: {type: integer}
+        keyPresses: {type: integer}
+        audioDurationMs: {type: integer}
+        ranked: {type: boolean}
+        mapper: {type: string}
+        ownerId: {type: string, format: uuid}
+        ownerName: {type: string}
+    Score:
+      type: object
+      required: [attemptId, playerId, displayName, pp, accuracyPercent, maxCombo, ratePercent, modFlags]
+      properties:
+        attemptId: {type: string, format: uuid}
+        playerId: {type: string, format: uuid}
+        displayName: {type: string}
+        pp: {type: number}
+        accuracyPercent: {type: number, minimum: 0, maximum: 100}
+        maxCombo: {type: integer}
+        ratePercent: {type: integer}
+        modFlags: {type: integer}
+}
                         difficulty: {type: string}
                         stars: {type: number, minimum: 0}
                         difficultyVersion: {type: integer}

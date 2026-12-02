@@ -120,11 +120,18 @@ internal static class ReadApi
         return Results.Ok(new {items,next=more?items[^1].RevisionId:(Guid?)null});
     }
 
+    private sealed record SetDifficulty(Guid RevisionId,Guid DifficultyId,string AuthoringDifficultyId,
+        string Difficulty,double Stars,int DifficultyVersion,int KeyPresses,long AudioDurationMs,bool Ranked);
+
+    private static SetDifficulty ReadSetDifficulty(MapEntry d,string authoringId) =>
+        new(d.RevisionId,d.DifficultyId,authoringId,d.Difficulty,d.Stars,d.DifficultyVersion,
+            d.KeyPresses,d.AudioDurationMs,d.Ranked);
+
     internal static async Task<IResult> SetDetail(Guid id,NpgsqlDataSource db,CancellationToken ct)
     {
         if(id==Guid.Empty)return Results.BadRequest();
         await using var command=db.CreateCommand($"""
-            SELECT {MapColumns},s.tags,p.id,p.archive_bytes,p.thumbnail_sha256
+            SELECT {MapColumns},s.tags,p.id,p.archive_bytes,p.thumbnail_sha256,d.authoring_id
             {MapJoins} {DeliveryJoin}
             WHERE {PublicMap} AND s.id=@set AND ({MapDelivery.Deliverable})
             ORDER BY r.stars,r.id LIMIT 255
@@ -137,17 +144,15 @@ internal static class ReadApi
         var publicationId=rows.GetGuid(15);
         var archiveBytes=rows.GetInt64(16);
         var thumbnailSha256=rows.IsDBNull(17)?null:rows.GetString(17);
-        var difficulties=new List<MapEntry>{first};
+        var difficulties=new List<SetDifficulty>{ReadSetDifficulty(first,rows.GetString(18))};
         while(await rows.ReadAsync(ct))
         {
             if(rows.GetGuid(15)!=publicationId||difficulties.Count>=254)
                 throw new InvalidOperationException("Invalid current set snapshot.");
-            difficulties.Add(ReadMap(rows));
+            difficulties.Add(ReadSetDifficulty(ReadMap(rows),rows.GetString(18)));
         }
         return Results.Ok(new {setId=id,publicationId,first.Title,first.Artist,first.Mapper,
-            first.OwnerId,first.OwnerName,tags,archiveBytes,thumbnailSha256,difficulties=difficulties.Select(d=>new {
-            d.RevisionId,d.DifficultyId,d.Difficulty,d.Stars,d.DifficultyVersion,
-            d.KeyPresses,d.AudioDurationMs,d.Ranked})});
+            first.OwnerId,first.OwnerName,tags,archiveBytes,thumbnailSha256,difficulties});
     }
 
     private static async Task<IResult> Player(Guid id, NpgsqlDataSource db, CancellationToken ct)
