@@ -1,6 +1,6 @@
 # LOCUS — Online architecture and preparation
 
-**Status: private online product slice; public service remains planned.** The desktop game remains local-first. The private stand implements native sign-in, publication, catalog/download, verified play, score history, profiles, ranked and unranked map leaderboards and global Ranking V1. Public self-registration is intentionally disabled. Versioned production identity, edge, runtime isolation, backup and candidate configuration exist; a public deployment and production acceptance are not yet completed. This document describes architecture and current boundaries; [ROADMAP.md](ROADMAP.md) is the single active plan, and [OpenAPI](../protocol/openapi.yaml) defines HTTP contracts.
+**Status: private online product slice; public service remains planned.** The desktop game remains local-first. The private stand implements native sign-in, publication, catalog/download, verified play, score history, profiles, ranked and unranked map leaderboards and global Ranking V1. Public self-registration is intentionally disabled. Versioned production identity, edge, runtime isolation, backup and candidate configuration exist; a public deployment and production acceptance are not yet completed. This document describes architecture and current boundaries; [ROADMAP.md](https://github.com/vaphe1ka/LOCUS/blob/main/docs/ROADMAP.md) is the single active plan, and [OpenAPI](../protocol/openapi.yaml) defines HTTP contracts.
 
 ## 1. Shared core and trust boundaries
 
@@ -14,8 +14,8 @@
 | Async catalog/history | Cached, cancellable off-frame data loading | Native bounded network I/O, paging, cancellation, session ownership and durable replay retries implemented |
 | Local file transactions | Protect local edits and recoverable import | Not a server persistence layer; Windows-only chart/byte I/O and local paths must not leak into API |
 
-Read [architecture](ARCHITECTURE.md), [chart format](CHART_FORMAT.md),
-[results](RESULTS.md) and [song sets](SONG_SETS.md) for current contracts.
+Read [architecture](https://github.com/vaphe1ka/LOCUS/blob/main/docs/ARCHITECTURE.md), [chart format](https://github.com/vaphe1ka/LOCUS/blob/main/docs/CHART_FORMAT.md),
+[results](https://github.com/vaphe1ka/LOCUS/blob/main/docs/RESULTS.md) and [song sets](https://github.com/vaphe1ka/LOCUS/blob/main/docs/SONG_SETS.md) for current contracts.
 The Linux core CI does not build the desktop storage targets. The portable
 `EvaluateCompletedReplay` entry point in `core/score_verification.h` derives
 counts and statistics from a completed trace and requires the caller's
@@ -131,7 +131,7 @@ Important gaps in the current scoring trace:
 
 Keep all verified attempts and original replay blobs independent of derived
 PP. Difficulty V7 measures physical execution; READ stays diagnostic and
-has zero ranking weight. [Performance V4](PERFORMANCE.md) is now a provisional pure calculation from
+has zero ranking weight. [Performance V4](https://github.com/vaphe1ka/LOCUS/blob/main/docs/PERFORMANCE.md) is now a provisional pure calculation from
 validated difficulty, actual grades and explicit mods. Local Results shows
 PP and an owner-scoped best-score projection exist. The desktop scans committed summaries in a background worker and displays a compact Home profile; a dedicated, paginated local profile displays the same best-score projection. Calibrate the constants before competition. Store calculator versions and support
 deterministic recalculation without overwriting source attempts.
@@ -424,7 +424,7 @@ ranking eligibility are separate decisions. Only authorized owners or
 moderators may update status. Public downloads should use controlled
 object URLs/CDN delivery with revocation support. Implement uploader
 permissions, reports, takedowns, appeals and repeat-infringer handling
-before accepting public uploads; see the [hosting policy](../README.md#community-chart-packs-with-music--future-hosting-policy).
+before accepting public uploads; see the [hosting policy](https://github.com/vaphe1ka/LOCUS#community-chart-packs-with-music--future-hosting-policy).
 In-game reports, holds, appeals and private privacy receipts/retirement are implemented; approved legal/support operations, contacts and retention policy on the actual host are still required.
 
 For native publication, the shared Windows HTTPS transport supports a
@@ -505,10 +505,10 @@ components and incomplete acceptance, not an additional active task list.
 | W5: native catalog and publication | Implemented; broader manual acceptance pending |
 | W6: private rankings, profiles and operator rank moderation | Implemented at private scale; public readiness not achieved |
 
-The single active product checklist is [ROADMAP.md](ROADMAP.md), W7 onward.
+The single active product checklist is [ROADMAP.md](https://github.com/vaphe1ka/LOCUS/blob/main/docs/ROADMAP.md), W7 onward.
 It absorbs all remaining acceptance, lifecycle, moderation, ranking, storage,
 security and production tasks. Use [private stand acceptance](../infra/dev/README.md)
-and [Windows acceptance](WINDOWS_ACCEPTANCE.md) as test procedures, not competing
+and [Windows acceptance](https://github.com/vaphe1ka/LOCUS/blob/main/docs/WINDOWS_ACCEPTANCE.md) as test procedures, not competing
 plans. Historical implementation ordering is available in Git history.
 
 ## 8. Target policy and current implementation boundary

@@ -24,14 +24,48 @@ The server workflow runs the PostgreSQL, identity, worker, storage, policy and r
 
 ## Existing WSL environments
 
-Clone this repository beside `~/LOCUS` and stop the old foreground API and scheduler. Before switching, use the existing stand's documented backup command while the services are stopped. Keep the existing private root, credentials, Docker daemon, bootstrap files and volumes.
+Stop the old foreground API and scheduler. Keep the existing private root,
+credentials, Docker daemon, bootstrap files and volumes. The commands below
+use the original generated stand. If it was provisioned manually, keep using
+its existing environment variables and the backup procedure for that setup.
+
+```sh
+export LOCUS_DEV_ROOT="$HOME/.local/share/locus-dev"
+git -C ~/LOCUS fetch origin migration/baseline-1c2add18
+git -C ~/LOCUS worktree add --detach ~/LOCUS-pre-split FETCH_HEAD
+mkdir -m 700 -p ~/locus-backups
+(
+  cd ~/LOCUS-pre-split
+  bash infra/dev/stand.sh stop-identity
+  bash infra/dev/stand.sh backup "$HOME/locus-backups/pre-split" --offline
+  bash infra/dev/stand.sh verify-backup "$HOME/locus-backups/pre-split"
+)
+```
 
 ```sh
 git clone https://github.com/vaphe1ka/LOCUS-Online.git ~/LOCUS-Online
 cd ~/LOCUS-Online
-export LOCUS_DEV_ROOT="$HOME/.local/share/locus-dev"
 bash infra/dev/stand.sh build
 bash infra/dev/stand.sh services
+bash infra/dev/stand.sh storage
+bash infra/dev/stand.sh migrate
 ```
 
-Use the same manual environment variables if the existing stand was provisioned manually. The generated stand derives Compose project names from the existing subject under `$LOCUS_DEV_ROOT/bootstrap`. The manual stand uses `locus-dev-db` and `locus-dev-identity`. Start `stand.sh api` and `stand.sh scheduler` in separate WSL terminals using the existing playtest instructions. On Windows, from `C:\Projects\LOCUS`, run `test_online.bat`.
+The generated stand derives Compose project names from the existing subject
+under `$LOCUS_DEV_ROOT/bootstrap`. The manual stand uses `locus-dev-db` and
+`locus-dev-identity`. Start `stand.sh api` and `stand.sh scheduler` in
+separate WSL terminals using the existing playtest instructions. On Windows,
+from `C:\Projects\LOCUS`, fast-forward `main` and run `test_online.bat`.
+
+## Product integration
+
+`ci/product-refs.json` pins the LOCUS and LOCUS-Converter revisions. The
+full workflow runs from a specific LOCUS-Online commit, builds those pins,
+converts an original OSZ test track, imports its pack using the game's
+library code, opens it in the editor model and creates the client replay.
+The HTTP test then publishes the same pack, downloads it as a different
+player and compares the verified result to the game score.
+
+In Actions, run **LOCUS private backend** with **verify_product** enabled.
+For the conversion and game-side segment alone, run
+`bash ci/check_product.sh` from the Online checkout.

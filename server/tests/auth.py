@@ -1176,6 +1176,50 @@ def verification_tests(env, valid, path, random_path, revision):
     (root/"replay-timing.json").write_text(json.dumps(metrics,indent=2),encoding="utf-8")
 
 
+def converted_product(env, fixture):
+    work = Path(sys.argv[3]).resolve()
+    worker_env = dict(env)
+    if "LOCUS_TEST_SCHEDULER_CONNECTION" in env:
+        worker_env.update(ConnectionStrings__Locus=env["LOCUS_TEST_SCHEDULER_CONNECTION"],
+                          Deployment__SeparatedDatabaseRoles="true")
+    def run(queue):
+        result = subprocess.run(["dotnet", str(dll), queue, "run-one",
+                                 str(work / "stage"), str(work / "queue-input")],
+                                env=worker_env, capture_output=True, text=True, timeout=500)
+        assert result.returncode == 0, (queue, result.stdout, result.stderr)
+        return json.loads(result.stdout)
+    def headers(data):
+        return {"Content-Type": "application/octet-stream",
+                "X-Content-SHA256": hashlib.sha256(data).hexdigest()}
+
+    archive = (fixture / "export.locuspack").read_bytes()
+    replay = (fixture / "client.replay").read_bytes()
+    expected = int((fixture / "client-perfect.txt").read_text())
+    publisher, player = token("alpha"), token("beta")
+    publication = "/api/v1/map-publications/" + str(uuid.uuid4())
+    request(publication + "?base=none&rights=1", publisher, 202, "PUT", archive, headers(archive))
+    completed = run("publication-queue")
+    assert completed["state"] == "succeeded", completed
+    record = request(publication, publisher)
+    assert record["state"] == "succeeded"
+    entries = request("/api/v1/maps/downloadable?q=LOCUS%20Migration%20Test", player)["items"]
+    revision = next(item["revisionId"] for item in entries if item["title"] == "LOCUS Migration Test")
+    download = urllib.request.Request(base + f"/api/v1/revisions/{revision}/package/archive",
+                                      headers={"Authorization": "Bearer " + player})
+    with urllib.request.urlopen(download, timeout=30) as reply:
+        assert reply.read() == archive
+
+    attempt = "/api/v1/attempts/" + str(uuid.uuid4())
+    settings = json.dumps(dict(revisionId=revision, ratePercent=100, modFlags=0)).encode()
+    receipt = request(attempt, player, 201, "PUT", settings, {"Content-Type": "application/json"})
+    assert receipt["modSeed"] == 0
+    request(attempt + "/replay", player, 202, "PUT", replay, headers(replay))
+    assert run("replay-queue") == {"attemptId": receipt["id"], "state": "verified"}
+    server_score = request(attempt + "/score", player)
+    assert server_score["perfect"] == expected and server_score["accuracyPercent"] == 100
+    print("Converted pack published, downloaded by a second player and verified against the game score.")
+
+
 def publication_updates(env, valid):
     # All real publication updates and replay verification use the separated
     # worker login. Ranking/recalculation CLI retain trusted fixture login.
@@ -1927,6 +1971,9 @@ try:
                 f"DELETE FROM player_identities WHERE player_id='{player}'; "
                 f"DELETE FROM players WHERE id='{player}'")
     print("Authenticated broker ingress/recovery and archive delivery under separate UID passed.")
+    if os.environ.get("LOCUS_PRODUCT_FIXTURE"):
+        with running(env):
+            converted_product(env, Path(os.environ["LOCUS_PRODUCT_FIXTURE"]))
     env.pop("Auth__Issuer")
     env.pop("Auth__Audience")
     env.pop("Publication__HttpEnabled")

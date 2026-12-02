@@ -8,6 +8,7 @@ on:
       - "workers/**"
       - "cmake/**"
       - "CMakeLists.txt"
+      - "ci/**"
       - "tests/worker_fixture.cpp"
       - ".github/workflows/server_ci.yml"
   pull_request:
@@ -18,9 +19,15 @@ on:
       - "workers/**"
       - "cmake/**"
       - "CMakeLists.txt"
+      - "ci/**"
       - "tests/worker_fixture.cpp"
       - ".github/workflows/server_ci.yml"
   workflow_dispatch:
+    inputs:
+      verify_product:
+        description: Check pinned game and converter with a real publication and replay
+        type: boolean
+        default: false
 # Keep only the newest push/PR run for this workflow and ref.
 # Manual diagnostic runs are independent and are never cancelled by pushes.
 concurrency:
@@ -149,6 +156,11 @@ jobs:
           mkdir build/backend-smoke/unbounded
           if dotnet server/bin/Release/net10.0/Locus.Server.dll worker inspect "$PWD/build/backend-smoke/fixture.locuspack" "$PWD/build/backend-smoke/unbounded"; then exit 1; fi
           if LOCUS_WORKER_IMAGE=locus-worker-ci dotnet server/bin/Release/net10.0/Locus.Server.dll worker inspect "$PWD/build/backend-smoke/fixture.locuspack" "$PWD/build/backend-smoke/unbounded"; then exit 1; fi
+      - name: Convert, import and play the pinned product fixture
+        if: inputs.verify_product || contains(github.event.head_commit.message, '[product-check]')
+        run: |
+          bash ci/check_product.sh
+          echo "LOCUS_PRODUCT_FIXTURE=$PWD/build/product" >> "$GITHUB_ENV"
       - name: JWT bearer and player authorization over real discovery TLS
         run: |
           mkdir -p build/auth-smoke
@@ -163,6 +175,12 @@ jobs:
           trap 'sudo umount "$PWD/build/backend-smoke/stage"; docker ps -aq --filter label=org.locus.worker=1 | xargs -r docker rm -f' EXIT
           python3 server/tests/auth.py server/bin/Release/net10.0/Locus.Server.dll build/auth-smoke build/backend-smoke
           test -z "$(docker ps -aq --filter label=org.locus.worker=1)"
+      - name: Upload original playable test map
+        uses: actions/upload-artifact@v4
+        with:
+          name: locus-online-test-map
+          path: build/backend-smoke/playable/online-test.locuspack
+          if-no-files-found: error
       - name: Publish read load measurements
         if: always()
         uses: actions/upload-artifact@v4

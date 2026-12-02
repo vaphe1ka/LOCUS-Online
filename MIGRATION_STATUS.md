@@ -6,3 +6,7 @@ Worker SDK: `vaphe1ka/LOCUS@438b4162a03ba2afc74cd6102611d1a32be91d37`.
 Backend, worker protocol, OpenAPI and deployment have been ported with their
 original schema and data layout. The application still needs the coordinated
 product playtest described by the game acceptance document.
+
+The original server integration suite passed in GitHub Actions run 46994609931.
+`ci/product-refs.json` records the game and converter revisions used for the
+separate full product check.
