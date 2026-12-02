@@ -407,3 +407,8 @@ physical object cleanup remains explicit. The load artifact also includes
 replay-timing.json from real short-chart integration cases: execution and
 queue-wait p95 are separate. This small-sample CI diagnostic is not the
 representative release-host verification benchmark.
+
+`stand.sh queue-check` exposes the threshold probe (JSON and exit 0/2/1).
+The ordinary stand status incorporates this check. Poll from a private
+monitoring service and route nonzero results to the operator; no alert
+delivery daemon is bundled.

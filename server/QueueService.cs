@@ -8,9 +8,9 @@ namespace Locus.Server;
 internal static class QueueService
 {
     internal sealed record QueueBucket(string Kind, string State, long Count, long LogicalBytes,
-        DateTime? OldestActivityUtc);
+        DateTime? OldestActivityUtc,long UnknownActivityCount);
     internal sealed record Status(DateTime SnapshotUtc, DateTime RankingRefreshedUtc,
-        long StorageCapacityBytes, long StorageFreeBytes, IReadOnlyList<QueueBucket> Queues);
+        long StorageCapacityBytes, long StorageFreeBytes,long StorageReserveBytes,IReadOnlyList<QueueBucket> Queues);
 
     // Operator-only read. One SQL snapshot, no locks on ingress or workers,
     // no per-job identities, and no filesystem scan in the health path.
@@ -33,10 +33,11 @@ internal static class QueueService
             kinds(kind) AS (VALUES ('publication'),('replay')),
             totals AS (
                 SELECT kind,state,count(*) AS count,COALESCE(sum(bytes),0)::bigint AS bytes,
-                    min(activity) AS oldest FROM work GROUP BY kind,state
+                    min(activity) AS oldest,count(*) FILTER (WHERE activity IS NULL) AS unknown_activity
+                FROM work GROUP BY kind,state
             )
             SELECT transaction_timestamp(),snapshot.refreshed_at,k.kind,s.state,
-                COALESCE(t.count,0),COALESCE(t.bytes,0),t.oldest
+                COALESCE(t.count,0),COALESCE(t.bytes,0),t.oldest,COALESCE(t.unknown_activity,0)
             FROM global_ranking_snapshot snapshot CROSS JOIN kinds k CROSS JOIN states s
             LEFT JOIN totals t ON t.kind=k.kind AND t.state=s.state
             WHERE snapshot.singleton ORDER BY k.kind,s.state
@@ -49,25 +50,32 @@ internal static class QueueService
             snapshot = rows.GetDateTime(0);
             ranking = rows.GetDateTime(1);
             buckets.Add(new(rows.GetString(2), rows.GetString(3), rows.GetInt64(4),
-                rows.GetInt64(5), rows.IsDBNull(6) ? null : rows.GetDateTime(6)));
+                rows.GetInt64(5), rows.IsDBNull(6) ? null : rows.GetDateTime(6),rows.GetInt64(7)));
         }
         if (buckets.Count != 8) throw new InvalidOperationException("Missing queue status snapshot.");
-        return new(snapshot, ranking, drive.TotalSize, drive.AvailableFreeSpace, buckets.AsReadOnly());
+        return new(snapshot, ranking, drive.TotalSize, drive.AvailableFreeSpace,store.ReserveBytes,buckets.AsReadOnly());
     }
 
     internal static async Task<int> RunAsync(string[] args)
     {
-        if (args is ["status"])
+        if (args is ["status"] or ["check"])
         {
             using var budget = new CancellationTokenSource(TimeSpan.FromSeconds(15));
             await using var db = Database.Connect(Environment.GetEnvironmentVariable("ConnectionStrings__Locus"));
             if (!await Database.ReadyAsync(db, budget.Token))
                 throw new InvalidOperationException("Database schema not ready.");
-            WorkerProcess.Write(await ReadStatusAsync(db, budget.Token));
-            return 0;
+            var status=await ReadStatusAsync(db,budget.Token);
+            if(args[0]=="status")
+            {
+                WorkerProcess.Write(status);
+                return 0;
+            }
+            var check=OperationalCheck.Evaluate(status);
+            WorkerProcess.Write(check);
+            return check.Ok?0:2;
         }
         if (args.Length != 3 || args[0] is not ("run" or "cycle" or "reconcile" or "reconcile-ingress"))
-            throw new ArgumentException("Usage: queues status | run|cycle|reconcile|reconcile-ingress STAGE INPUT");
+            throw new ArgumentException("Usage: queues status|check | run|cycle|reconcile|reconcile-ingress STAGE INPUT");
         var once = args[0] == "cycle";
         using var stopping = new CancellationTokenSource();
         ConsoleCancelEventHandler stop = (_, e) => { e.Cancel = true; stopping.Cancel(); };

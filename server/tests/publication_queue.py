@@ -91,6 +91,25 @@ assert queued["count"] == 3 and queued["logicalBytes"] == 2*good[1] + bad[1]
 assert queued["oldestActivityUtc"]
 empty = queue_bucket(status, "publication", "running")
 assert empty["count"] == empty["logicalBytes"] == 0 and empty["oldestActivityUtc"] is None
+assert queued["unknownActivityCount"] == 0
+assert status["storageReserveBytes"] >= 64*1024*1024
+def check(expected, custom_env=None):
+    proc=subprocess.run(["dotnet",str(dll),"queues","check"],env=custom_env or env,
+                        capture_output=True,text=True,timeout=30)
+    assert proc.returncode==expected,(proc.stdout,proc.stderr)
+    return json.loads(proc.stdout)
+# CI disk sizes may vary, so force a low-capacity warning using the
+# documented reserve instead of consuming the actual filesystem.
+forced=dict(env,LOCUS_OBJECT_RESERVE_BYTES=str(status["storageCapacityBytes"]+1))
+probe=check(2,forced)
+assert not probe["ok"] and any(a["code"]=="objectCapacityLow" for a in probe["alerts"])
+assert probe["resources"]["logicalCpusAvailable"]>=1
+sql(f"UPDATE publication_jobs SET queued_at=now()-interval '10 minutes' WHERE id='{first['id']}'")
+try:
+    probe=check(2)
+    assert any(a["code"]=="queueAgeHigh" and a["kind"]=="publication" for a in probe["alerts"])
+finally:
+    sql(f"UPDATE publication_jobs SET queued_at=now() WHERE id='{first['id']}'")
 
 
 result = run()

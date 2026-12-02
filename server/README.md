@@ -659,3 +659,17 @@ Binary ingress retains its exact per-endpoint body limits; all other
 requests start at 64 KiB. This is not a distributed/per-client denial-of-
 service solution: deploy a trusted edge, rate/bandwidth control and real
 service isolation before public hosting. Never trust arbitrary forwarded IPs.
+
+`queues check` returns the aggregate queue/capacity snapshot, Linux host
+load and memory readings, and alert codes. Exit 0 means no threshold
+violation; exit 2 means an alert; operational failure exits 1. The default
+queue-age alert is 300 s and running-age alert 540 s; bounded integer
+overrides LOCUS_MONITOR_QUEUE_SECONDS and LOCUS_MONITOR_RUNNING_SECONDS
+allow a measured private deployment budget. An unknown pre-migration
+queued/running timestamp or clock skew is visible, not reported as zero.
+Capacity alerts when less than one maximum blob fits beyond the configured
+reserve. Host memory below 256 MiB is an alert; host load is observational
+(not normalized to a container CPU quota). Ranking refresh timestamp is
+reported, not treated as lag when no score changes. External monitoring
+must poll this probe and route alerts; no public endpoint or notification
+service is introduced.

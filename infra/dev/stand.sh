@@ -268,8 +268,9 @@ case "${1:-help}" in
         esac
         exec dotnet "$dll" object "${@:2}"
         ;;
-    queue-status)
+    queue-status|queue-check)
         db_env
+        if [[ "$1" == queue-check ]]; then exec dotnet "$dll" queues check; fi
         exec dotnet "$dll" queues status
         ;;
     status)
@@ -295,7 +296,7 @@ case "${1:-help}" in
             failed=1
         fi
         printf '%s\n' "Queue and storage status:"
-        if ! dotnet "$dll" queues status; then failed=1; fi
+        if ! dotnet "$dll" queues check; then failed=1; fi
         printf '%s\n' "Scheduler: inspect its foreground terminal for job results/errors."
         exit "$failed"
         ;;
@@ -445,7 +446,7 @@ case "${1:-help}" in
         if mountpoint -q "$stage"; then sudo umount "$stage"; fi
         ;;
     help)
-        printf '%s\n' "init | trust-linux | build | prepare | api | scheduler | status | queue-status | object COMMAND | stop-identity | backup DEST --offline | verify-backup DEST | restore-backup BACKUP --fresh | stop-services | unmount --scheduler-stopped" "Manual setup: services | storage | migrate | refresh-ranking | ranking revision UUID rank|unrank | ranking score UUID approve|publish|revoke | provision SUBJECT NAME | demo PLAYER_UUID"
+        printf '%s\n' "init | trust-linux | build | prepare | api | scheduler | status | queue-status | queue-check | object COMMAND | stop-identity | backup DEST --offline | verify-backup DEST | restore-backup BACKUP --fresh | stop-services | unmount --scheduler-stopped" "Manual setup: services | storage | migrate | refresh-ranking | ranking revision UUID rank|unrank | ranking score UUID approve|publish|revoke | provision SUBJECT NAME | demo PLAYER_UUID"
         ;;
     *) die "Unknown command; use help." ;;
 esac
