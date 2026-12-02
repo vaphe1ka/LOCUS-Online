@@ -175,6 +175,16 @@ internal static class Database
             ELSE
                 NOT has_any_column_privilege('public.worker_daemon_binding','SELECT,INSERT,UPDATE,REFERENCES')
                 AND NOT has_table_privilege('public.worker_daemon_binding','DELETE,TRUNCATE,TRIGGER')
+                AND NOT has_any_column_privilege('public.moderation_audit','UPDATE,REFERENCES')
+                AND NOT has_table_privilege('public.moderation_audit','DELETE,TRUNCATE,TRIGGER')
+                AND NOT has_any_column_privilege('public.account_invitations','INSERT,REFERENCES')
+                AND NOT has_table_privilege('public.account_invitations','DELETE,TRUNCATE,TRIGGER')
+                AND NOT EXISTS (
+                    SELECT 1 FROM pg_attribute a
+                    WHERE a.attrelid='public.account_invitations'::regclass
+                        AND a.attnum>0 AND NOT a.attisdropped
+                        AND a.attname NOT IN ('player_id','consumed_at')
+                        AND has_column_privilege(a.attrelid,a.attnum,'UPDATE'))
             END
             """);
         q.Parameters.AddWithValue("scheduler",scheduler);
