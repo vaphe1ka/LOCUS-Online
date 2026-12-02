@@ -23,7 +23,7 @@ internal static class MapDelivery
 
     // Private single-process limit. A distributed deployment needs shared
     // admission and bandwidth controls at the object delivery boundary.
-    private sealed class DownloadSlots
+    internal sealed class DownloadSlots
     {
         private readonly HashSet<Guid> owners = new();
         internal bool TryEnter(Guid owner)
@@ -41,6 +41,7 @@ internal static class MapDelivery
         if (!app.Configuration.GetValue<bool>("Delivery:HttpEnabled")) return;
         IBlobStore store = FileBlobStore.Open(Environment.GetEnvironmentVariable("LOCUS_OBJECT_ROOT"));
         var slots = new DownloadSlots();
+        PublicScoreApi.Map(app,store,slots);
         app.MapGet("/api/v1/maps/downloadable", ReadApi.DownloadableMaps).RequireAuthorization(PlayerAuth.Policy);
         app.MapGet("/api/v1/maps/sets/{id:guid}",ReadApi.SetDetail).RequireAuthorization(PlayerAuth.Policy);
         app.MapGet("/api/v1/maps/sets/{id:guid}/thumbnail/{publicationId:guid}",

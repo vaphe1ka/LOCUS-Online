@@ -803,6 +803,34 @@ def verification_tests(env, valid, path, random_path, revision):
     assert request(history + "?after=" + foreign[0]["attemptId"], valid) == {"items": [], "next": None}
     assert request(history + "?after=" + all_scores[0]["attemptId"], beta_token) == {"items": [], "next": None}
     # Board-only results can appear in public history, revoked/private results cannot.
+    # A can read B's published replay, but not a revoked or private score.
+    score_path="/api/v1/scores/"+foreign[0]["attemptId"]
+    detail=request(score_path,valid)
+    assert detail["attemptId"]==foreign[0]["attemptId"] and detail["playerId"]==beta
+    assert detail["revisionId"]==foreign[0]["revisionId"] and detail["ratePercent"]==foreign[0]["ratePercent"]
+    assert detail["replaySha256"]==hashlib.sha256(data).hexdigest() and detail["replayBytes"]==len(data)
+    assert detail["maxCombo"]==foreign[0]["maxCombo"] and not detail["rankApproved"]
+    request(score_path,None,401)
+    request(score_path,token("disabled"),403)
+    request(score_path+"/replay",None,401)
+    for old in all_scores:
+        request("/api/v1/scores/"+old["attemptId"],valid,404)
+        request("/api/v1/scores/"+old["attemptId"]+"/replay",valid,404)
+    def replay_download():
+        req=urllib.request.Request(base+score_path+"/replay",headers={"Authorization":"Bearer "+valid})
+        with urllib.request.urlopen(req,timeout=15) as response:
+            assert response.headers["Cache-Control"]=="no-store"
+            assert response.headers["Content-Type"]=="application/octet-stream"
+            assert int(response.headers["Content-Length"])==len(data)
+            assert response.headers["X-Content-SHA256"]==detail["replaySha256"]
+            assert response.read()==data
+    replay_download()
+    request(score_path+"/replay",valid,400,headers={"Range":"bytes=0-1"})
+    command("ranking","score",foreign[0]["attemptId"],"revoke")
+    request(score_path,valid,404)
+    request(score_path+"/replay",valid,404)
+    command("ranking","score",foreign[0]["attemptId"],"publish")
+    replay_download()
     public_beta=request(f"/api/v1/players/{beta}/profile?history=true")
     assert public_beta["history"] and public_beta["next"] is None
     assert [x["attemptId"] for x in public_beta["items"]]==[foreign[0]["attemptId"]]

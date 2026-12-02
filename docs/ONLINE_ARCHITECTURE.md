@@ -593,3 +593,13 @@ with ten attempts per page, stable PP/accuracy/attempt order, and cursor scoped
 to the same active player and visible board-approved scores. Repeated attempts
 are retained; revoked, private, hidden and old-rule scores are excluded. The
 native account worker binds page requests to the current profile snapshot.
+
+Public score/replay delivery uses `/api/v1/scores/{attemptId}` and `/replay`,
+behind the active-player policy and private delivery switch. Both use the same
+verified/board-approved, active owner, visible deliverable revision and current
+rule eligibility. The immutable descriptor binds attempt/player/revision,
+gameplay digest, duration, rules, mods/seed, grade counts and replay length/hash.
+Replay streaming shares the archive admission slots, verifies the entire stored
+object before sending bytes, and rechecks the descriptor and requesting player.
+No request UUID, storage key or private filesystem path is exposed. Range is
+unsupported; in-flight bytes already delivered cannot be revoked retroactively.
