@@ -1,5 +1,6 @@
 [Unit]
 Description=Publish LOCUS private queue metrics
+PartOf=locus-online.target
 After=locus-scheduler.service
 RequiresMountsFor=/var/lib/locus/objects
 

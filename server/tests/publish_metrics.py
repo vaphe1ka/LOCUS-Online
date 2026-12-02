@@ -24,6 +24,7 @@ with tempfile.TemporaryDirectory() as raw:
     for payload,code in ((good,1),(good[:-1],0),(good+b"junk\n",0),
                          (good.replace(b" 4096",b" NaN"),0),
                          (good+b"locus_operational_ok 1\n",0),
+                         (good+b"locus_extra invalid\n",0),
                          (b"x"*65537,0)):
         try:
             module.publish(path,command(payload,code))

@@ -259,7 +259,7 @@ UID still trusts the scheduler and broker as documented.
 
 All services use native systemd READY=1, after broker socket validation,
 scheduler reconciliation, or API startup checks/listener start. Start
-failure retries are bounded, not infinite. API readiness separately checks
+failure restarts are rate-limited with a start-burst ceiling. API readiness separately checks
 DB and broker; check each unit plus /health/ready before opening traffic.
 Stop the entire target before migration/backup/mount maintenance:
 `sudo systemctl stop locus-online.target`. Ordering drains API first,
@@ -277,8 +277,9 @@ The optional locus-metrics.service/timer publish an atomic
 locus-metrics group for the read-only collector (not the API user),
 install the two units alongside the others and copy
 infra/release/publish_metrics.py into the root-owned deployment at
-/opt/locus/current/ops/publish_metrics.py. The tmpfiles rule creates
-the storage-owned 2750 metrics directory. Start the timer explicitly
+/opt/locus/current/ops/publish_metrics.py. Install locus-metrics.conf in /etc/tmpfiles.d and run systemd-tmpfiles
+--create /etc/tmpfiles.d/locus-metrics.conf; it creates the storage-owned
+2750 metrics directory. Start the timer explicitly
 after starting locus-online.target; stop it and the metrics service
 before backup/migration. The collector gets group read/traverse only.
 The exporter keeps the previous sample on probe failure, and alerts

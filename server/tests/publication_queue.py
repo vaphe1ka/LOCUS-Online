@@ -401,8 +401,9 @@ finally:
 # SIGTERM is the normal systemd stop signal. Fence publication writes,
 # not the shared ranking/ingress advisory lock: startup ingress maintenance
 # also needs that lock before any job can be claimed. A SHARE table lock
-# permits reads but blocks the publication transaction's INSERT/UPDATE.
-# Drain the first claim, leave the second queued and release scratch locks.
+# permits reads but blocks the unconditional song-set upsert (including
+# digest reuse, which may never write map_publications). Wait for the real
+# blocked write before signaling; drain the first claim and leave the second queued.
 draining = enqueue(owner,str(uuid.uuid4()),good)
 next_job = enqueue(owner,str(uuid.uuid4()),good)
 locker = subprocess.Popen(["psql","-X","-qAt","-v","ON_ERROR_STOP=1",
@@ -410,7 +411,7 @@ locker = subprocess.Popen(["psql","-X","-qAt","-v","ON_ERROR_STOP=1",
     stdout=subprocess.PIPE,text=True)
 supervisor=None
 try:
-    locker.stdin.write("BEGIN; LOCK TABLE map_publications IN SHARE MODE; SELECT 'held';\n")
+    locker.stdin.write("BEGIN; LOCK TABLE song_sets IN SHARE MODE; SELECT 'held';\n")
     locker.stdin.flush()
     assert locker.stdout.readline().strip()=="held"
     supervisor=subprocess.Popen(["dotnet",str(dll),"queues","run",str(stage),str(inputs)],
@@ -419,14 +420,17 @@ try:
     while time.monotonic()<deadline:
         if supervisor.poll() is not None:
             raise AssertionError(("Supervisor exited before claim", supervisor.communicate()))
-        if sql(f"SELECT state FROM publication_jobs WHERE id='{draining['id']}'")=="running":
+        if (sql(f"SELECT state FROM publication_jobs WHERE id='{draining['id']}'")=="running"
+                and sql("SELECT count(*) FROM pg_locks WHERE relation='song_sets'::regclass "
+                        "AND mode='RowExclusiveLock' AND NOT granted")!="0"):
             break
         time.sleep(.15)
     else:
-        raise AssertionError("Supervisor did not claim first job")
+        raise AssertionError("Supervisor did not reach blocked publication commit")
     supervisor.send_signal(signal.SIGTERM)
     time.sleep(.5)
-    assert supervisor.poll() is None
+    if supervisor.poll() is not None:
+        raise AssertionError(("Supervisor exited before releasing commit fence",supervisor.communicate()))
     locker.stdin.write("COMMIT; SELECT 'released';\n")
     locker.stdin.flush()
     assert locker.stdout.readline().strip()=="released"

@@ -3,12 +3,21 @@
 import argparse
 import math
 import os
+import re
+import resource
 from pathlib import Path
 import stat
 import subprocess
 import tempfile
 
 MAX_BYTES=64*1024
+SAMPLE=re.compile(rb'locus_[a-z0-9_]+(?:\{[a-z]+="[A-Za-z]+"(?:,[a-z]+="[A-Za-z]+")*\})? [+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?')
+TYPE=re.compile(rb'# TYPE locus_[a-z0-9_]+ gauge')
+
+def bound_output():
+    # Applies only to the trusted child on this Linux operator host.
+    resource.setrlimit(resource.RLIMIT_FSIZE,(MAX_BYTES+1,MAX_BYTES+1))
+
 # The producer has a fixed schema. Validate required snapshot fields and
 # reject non-text/truncated/foreign output before replacing an older sample.
 def validate(raw):
@@ -33,7 +42,7 @@ def validate(raw):
             raise ValueError("Invalid metrics value")
         if prefix==prefixes[1] and number not in (0,1):
             raise ValueError("Invalid operational status")
-    if not all(line.startswith((b"# TYPE locus_",b"locus_")) for line in lines):
+    if not all(TYPE.fullmatch(line) or SAMPLE.fullmatch(line) for line in lines):
         raise ValueError("Unexpected metrics output")
 
 
@@ -54,7 +63,7 @@ def publish(destination, command):
     try:
         with os.fdopen(fd,"w+b") as output:
             result=subprocess.run(command,stdout=output,stderr=subprocess.DEVNULL,
-                                  timeout=25,check=False)
+                                  timeout=25,check=False,preexec_fn=bound_output)
             if result.returncode:
                 raise RuntimeError("Metrics command failed")
             output.seek(0)
