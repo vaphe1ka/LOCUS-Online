@@ -109,7 +109,7 @@ internal static class ReportApi
             ("reason",reason),("evidence",evidence));
         var result=await OneAsync(q,ct);
         if(result is null)return Results.Conflict();
-        await tx.CommitAsync(ct);return Results.Json(result,statusCode:201);
+        await tx.CommitAsync(ct);return Results.Created("/api/v1/reports/"+id.ToString("D"),result);
     }
 
     private static async Task<IResult> OwnGetAsync(Guid id,CurrentPlayer actor,NpgsqlDataSource db,CancellationToken ct)
