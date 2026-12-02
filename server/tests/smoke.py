@@ -48,8 +48,12 @@ def request(path, status=200, method="GET"):
         assert e.code == status, (path, e.code, e.read())
         return None
 
+api_env = os.environ.copy()
+if "LOCUS_TEST_API_CONNECTION" in api_env:
+    api_env.update(ConnectionStrings__Locus=api_env["LOCUS_TEST_API_CONNECTION"],
+                   Deployment__SeparatedDatabaseRoles="true")
 with (root / "server.log").open("w+") as log:
-    server = subprocess.Popen(["dotnet", str(dll), "--urls", base],
+    server = subprocess.Popen(["dotnet", str(dll), "--urls", base], env=api_env,
                               stdout=log, stderr=subprocess.STDOUT)
     try:
         for _ in range(60):
