@@ -71,6 +71,15 @@ internal static class PackageStorage
     // A raw blob is NOT a validated map, replay, or publication.
     internal static async Task<int> ObjectCommandAsync(string[] args, CancellationToken ct)
     {
+        if (args.Length is 2 or 3 && args[0] == "scrub")
+        {
+            var scrubStore = FileBlobStore.Open(Environment.GetEnvironmentVariable("LOCUS_OBJECT_ROOT"));
+            using var scrubBudget = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            scrubBudget.CancelAfter(TimeSpan.FromMinutes(2));
+            WorkerProcess.Write(await StorageMaintenance.ScrubAsync(scrubStore, args[1],
+                args.Length == 3 ? args[2] : null, scrubBudget.Token));
+            return 0;
+        }
         if (args is ["reference-audit"])
         {
             var auditStore = FileBlobStore.Open(Environment.GetEnvironmentVariable("LOCUS_OBJECT_ROOT"));
