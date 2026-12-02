@@ -440,6 +440,19 @@ with subprocess.Popen(["dotnet",str(dll),"queues","run",str(stage),str(inputs)],
     finally:
         if idle.poll() is None:
             idle.kill();idle.wait(timeout=10)
+# An unbound DB must not persist the selection of a dirty/unusable daemon.
+# Simulate a fresh binding in this isolated fixture with no running jobs.
+assert sql("SELECT mode FROM worker_daemon_binding WHERE singleton")=="rootful"
+sql("UPDATE worker_daemon_binding SET mode=NULL WHERE singleton")
+orphan = subprocess.check_output(["docker", "create", "--label", "org.locus.worker=1",
+                                  env["LOCUS_WORKER_IMAGE"]], text=True).strip()
+try:
+    invoke("queues","cycle",stage,inputs,expected=1)
+    assert sql("SELECT mode IS NULL FROM worker_daemon_binding WHERE singleton")=="t"
+finally:
+    subprocess.run(["docker","rm","-f",orphan],check=True)
+assert invoke("queues","cycle",stage,inputs)["state"]=="idle"
+
 # Simulate a persisted previous rootless profile while CI uses rootful.
 # Automatic claims/reconciliation must not cross daemon profiles.
 assert sql("SELECT mode FROM worker_daemon_binding WHERE singleton")=="rootful"
