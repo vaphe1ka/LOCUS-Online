@@ -80,6 +80,7 @@ internal sealed class FileBlobStore : IBlobStore
     // to the filesystem until bounded maintenance removes their file.
     private async Task<FileStream> ReserveAsync(string pending, long bytes, CancellationToken ct)
     {
+        if (!OperatingSystem.IsLinux()) throw new PlatformNotSupportedException();
         var gatePath = Path.Combine(root, AllocationDirectory);
         Directory.CreateDirectory(gatePath, LinuxPrivateFiles.DirectoryMode);
         LinuxPrivateFiles.RequirePrivateDirectory(gatePath);
