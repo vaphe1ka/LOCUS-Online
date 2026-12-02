@@ -281,6 +281,8 @@ case "${1:-help}" in
         else
             failed=1
         fi
+        printf '%s\n' "Queue and storage status:"
+        if ! dotnet "$dll" queues status; then failed=1; fi
         printf '%s\n' "Scheduler: inspect its foreground terminal for job results/errors."
         exit "$failed"
         ;;
