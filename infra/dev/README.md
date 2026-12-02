@@ -152,8 +152,9 @@ bash infra/dev/stand.sh api
 ```
 
 The scheduler processes one replay and one publication per cycle, sleeps
-when idle, stops on infrastructure failure and never steals running
-claims. It prints completed job JSON. Wait for publication state
+when idle, and reconciles interrupted claims only after proving exclusive
+workspace ownership. Infrastructure retries are bounded (4/8/16 seconds);
+unknown workspace entries or surviving worker containers stop recovery. It prints completed job JSON. Wait for publication state
 `succeeded`. The API binds HTTPS loopback only; publication HTTP ingress
 is disabled by default, delivery and attempts are enabled. For invited local
 publication testing, start only the API with
@@ -171,7 +172,7 @@ bash infra/dev/stand.sh status
 curl --fail https://127.0.0.1:5445/api/v1/maps
 ```
 
-Expect schemaVersion 24 and a catalog containing LOCUS Test Pulse. Do not
+Expect schemaVersion 30 and a catalog containing LOCUS Test Pulse. Do not
 use `curl -k`. On Windows, the same HTTPS readiness URL must be trusted
 and reachable before launching the game.
 
@@ -300,3 +301,19 @@ progress reaches verifying/installed, and DISCARD REQUEST removes only the
 pending request. Sign in as the other account and confirm no pending request
 leaks. Repeat a completed download to exercise the verified archive cache.
 Ordinary PLAY library integration is not yet implemented.
+
+### Operator diagnostics and storage maintenance
+
+`bash infra/dev/stand.sh queue-status` returns the eight publication/replay
+uploading, retryable, queued and running buckets (including zero counts),
+logical reserved bytes and oldest activity timestamps. Publication timestamps
+are request creation, replay timestamps are receipt or issuance; these are
+not exact queue-wait durations. Ranking refresh time is a snapshot timestamp,
+not a lag measurement. Filesystem capacity and available bytes are sampled
+separately. The command needs a ready DB and private object root, but no
+worker or staging lock; it is included in `stand.sh status`.
+
+Use `bash infra/dev/stand.sh object inventory`, `object reference-audit`,
+`object scrub HH [AFTER_SHA256]` and `object reap-pending --apply` via the
+same stand wrapper. See [storage maintenance](../storage/README.md) for
+limits and busy/retry semantics. No committed-object removal is enabled.
