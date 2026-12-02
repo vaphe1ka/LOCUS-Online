@@ -47,7 +47,7 @@ with tempfile.TemporaryDirectory() as temp:
         module.add_directory(archive,".")
     assert module.archive_objects(objects,backup/"objects.tar")=={"objects":1,"quarantined":0}
     commit="b"*40
-    module.seal(backup,commit,"sha256:"+"a"*64)
+    module.seal(backup,commit,"sha256:"+"a"*64,170000)
     assert module.verify(backup)["storage"]["objects"]==1
     with module.locked_root(objects):
         reject(lambda: module.restore_objects(backup,objects,commit))

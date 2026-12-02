@@ -95,6 +95,8 @@ jobs:
           cmake --build build/server-worker --target locus_worker locus_worker_fixture --parallel 2
       - name: Migration integrity and account identity constraints
         run: python3 server/tests/migrations.py server/bin/Release/net10.0/Locus.Server.dll
+      - name: Restore separated backup to fresh PostgreSQL database
+        run: python3 server/tests/separated_backup_db.py server/bin/Release/net10.0/Locus.Server.dll
       - name: Verify restricted database runtime and use it for integration
         run: python3 server/tests/runtime_role.py server/bin/Release/net10.0/Locus.Server.dll
       - name: Seed private fixture

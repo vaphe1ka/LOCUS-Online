@@ -310,7 +310,7 @@ root lock, checks for other PostgreSQL client backends before/after
 capture, invokes pg_dump and pg_restore --list, and packages every
 committed/quarantined object in the existing verified TAR layout. Pending
 scratch bytes are omitted. The separate manifest binds the game commit,
-provider identity and all three file digests. It is not a signature and
+provider identity, PostgreSQL server version and all three file digests. It is not a signature and
 the operator must guarantee offline quiescence (the SQL probe does not
 prevent new clients from connecting). Store an encrypted off-host copy
 and test it independently.
@@ -325,7 +325,7 @@ the .restore-incomplete marker prevents backend startup; discard the
 failed fresh volume offline and retry, never remove the marker to
 pretend completion. Restore the verified postgres.dump to a separate
 empty database with the matching PostgreSQL version (pg_restore
---no-owner --exit-on-error --single-transaction), reapply restricted
+--no-owner --no-privileges --exit-on-error --single-transaction), reapply restricted
 runtime grants and restore the identity snapshot using the matching
 provider's procedure. Re-provision secrets/TLS and identities from the
 trusted host configuration, not from an unverified archive. Run

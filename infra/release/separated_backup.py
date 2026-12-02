@@ -139,15 +139,17 @@ def inspect(root):
     return files,common.check_objects(root/"objects.tar")
 
 
-def seal(root,commit,provider):
+def seal(root,commit,provider,postgres_version):
     if not re.fullmatch(r"[a-f0-9]{40}",commit):
         raise ValueError("Expected full lowercase Git commit")
     provider=identity_version(provider)
+    if type(postgres_version) is not int or not 150000<=postgres_version<1000000:
+        raise ValueError("Invalid PostgreSQL server version")
     if {p.name for p in root.iterdir()}!=set(FILES):
         raise ValueError("Unexpected backup files")
     files,storage=inspect(root)
     manifest={"formatVersion":1,"kind":"locus-separated-offline","commit":commit,
-              "identityVersion":provider,"createdUtc":datetime.datetime.now(datetime.timezone.utc).isoformat(),
+              "identityVersion":provider,"postgresVersionNum":postgres_version,"createdUtc":datetime.datetime.now(datetime.timezone.utc).isoformat(),
               "files":files,"storage":storage}
     with (root/common.MANIFEST).open("x",encoding="utf-8") as out:
         json.dump(manifest,out,sort_keys=True,indent=2)
@@ -179,10 +181,12 @@ def verify(root):
     if common.private_file(manifest_path)>65536:
         raise ValueError("Oversized backup manifest")
     m=json.loads(manifest_path.read_text(encoding="utf-8"),object_pairs_hook=unique)
-    if (set(m)!={"formatVersion","kind","commit","identityVersion","createdUtc","files","storage"}
+    if (set(m)!={"formatVersion","kind","commit","identityVersion","postgresVersionNum","createdUtc","files","storage"}
             or type(m["formatVersion"]) is not int or m["formatVersion"]!=1
             or m["kind"]!="locus-separated-offline"
             or not re.fullmatch(r"[a-f0-9]{40}",m["commit"])
+            or type(m["postgresVersionNum"]) is not int
+            or not 150000<=m["postgresVersionNum"]<1000000
             or datetime.datetime.fromisoformat(m["createdUtc"]).utcoffset()!=datetime.timedelta(0)):
         raise ValueError("Invalid separated backup manifest")
     identity_version(m["identityVersion"])
@@ -208,6 +212,8 @@ def create(root,destination,identity,commit,provider):
         separate(root,destination)
         separate(root,identity)
         no_other_clients()
+        version=int(command("psql","-X","-qAt","-w","-v","ON_ERROR_STOP=1",
+                            "-c","SHOW server_version_num").strip())
         with tempfile.TemporaryDirectory(prefix=".locus-backup-",dir=parent) as temp:
             temporary=Path(temp)
             with (temporary/"postgres.dump").open("xb") as out:
@@ -218,7 +224,7 @@ def create(root,destination,identity,commit,provider):
             (temporary/"identity.tar").chmod(0o600)
             archive_objects(root,temporary/"objects.tar")
             no_other_clients()
-            m=seal(temporary,commit,provider)
+            m=seal(temporary,commit,provider,version)
             # Same private parent, no concurrent untrusted renames. Never
             # replace an existing bundle, including an empty directory.
             command("mv","-Tn","--",str(temporary),str(destination),stdout=subprocess.DEVNULL)
