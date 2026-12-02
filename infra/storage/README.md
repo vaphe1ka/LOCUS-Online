@@ -40,9 +40,9 @@ terminal states; they use the same ingress slots and their own retained-byte
 budgets. Future GC must include both publication jobs and attempts.
 An interrupted job can leave unreferenced complete objects or pending
 files, but must not expose a partial object under a content key.
-No automatic GC yet; reconcile only with a future reference-aware,
-race-safe lifecycle protocol. For now clean pending names only when all
-writers are stopped. Production requires capacity/admission quotas,
+Committed-object GC still requires a reference-aware, race-safe lifecycle
+protocol. Pending names can be cleaned using the bounded exclusive maintenance
+command below. Production requires aggregate capacity/admission quotas,
 backups, integrity scrubbing, independent read/write credentials,
 durable staging, object lifecycle and S3 conditional-create semantics.
 
