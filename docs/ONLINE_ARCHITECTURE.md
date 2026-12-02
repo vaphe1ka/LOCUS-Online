@@ -614,3 +614,10 @@ Spectator preparation uses the existing authenticated revision transport,
 immutable archive installer and bounded binary download. A separate disposable
 stage holds the replay only while verification runs. The worker reauthorizes
 the score after rejudging; the spectator payload contains no issuance receipt.
+
+Native WATCH is available on visible board/profile rows. The account manager
+validates the selected snapshot, prepares the immutable revision and replay,
+and hands the owner thread a spectator-only launch lease. The same asynchronous
+media preparation is used for play and replay. No issuance receipt exists for
+spectators; both the capture API and session completion reject them. The viewer
+uses GameSession replay controls and original server score presentation.
