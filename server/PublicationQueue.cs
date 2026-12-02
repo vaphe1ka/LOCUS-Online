@@ -129,7 +129,7 @@ internal static class PublicationQueue
                 SELECT count(*), count(*) FILTER (WHERE owner_id=@owner),
                        COALESCE(sum(archive_bytes),0)::bigint,
                        COALESCE(sum(archive_bytes) FILTER (WHERE owner_id=@owner),0)::bigint
-                FROM publication_jobs WHERE http_ingress AND state<>'succeeded'
+                FROM publication_jobs WHERE http_ingress AND state<>'succeeded' AND raw_released_at IS NULL
                 """, ("owner", owner));
             await using (var row = await retained.ExecuteReaderAsync(ct))
             {

@@ -260,9 +260,9 @@ case "${1:-help}" in
         exec dotnet "$dll" queues run "$stage" "$input"
         ;;
     object)
-        [[ $# -ge 2 ]] || die "Usage: stand.sh object inventory|reference-audit|reap-pending|scrub|quarantine-orphans|sweep-orphans|restore-orphan ..."
+        [[ $# -ge 2 ]] || die "Usage: stand.sh object inventory|reference-audit|release-raw|reap-pending|scrub|quarantine-orphans|sweep-orphans|restore-orphan ..."
         case "$2" in
-            reference-audit|quarantine-orphans|sweep-orphans) db_env ;;
+            reference-audit|release-raw|quarantine-orphans|sweep-orphans) db_env ;;
             inventory|reap-pending|scrub|restore-orphan) ;;
             *) die "Unsupported maintenance command." ;;
         esac

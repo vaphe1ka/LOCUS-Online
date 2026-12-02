@@ -41,7 +41,8 @@ internal static class Database
         Load(28, "028_moderation_holds.sql"),
         Load(29, "029_reports.sql"),
         Load(30, "030_account_moderation.sql"),
-        Load(31, "031_admission_history.sql")
+        Load(31, "031_admission_history.sql"),
+        Load(32, "032_raw_retention.sql")
     ];
     internal static int SchemaVersion => Migrations[^1].Version;
 

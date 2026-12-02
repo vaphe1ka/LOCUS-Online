@@ -31,7 +31,7 @@ dotnet run --project server
 Default URL: http://127.0.0.1:5080. Do not expose externally. The migration
 is explicit, transactionally applied under an advisory lock, and records
 a checksum. Re-running it is safe; an incompatible migration history
-fails. The schema is now version 31. Numbered embedded migrations are append-only;
+fails. The schema is now version 32. Numbered embedded migrations are append-only;
 a valid older prefix is upgraded atomically. Gaps, unknown versions and
 checksum mismatches are rejected. Readiness checks the complete history,
 not just its largest version. Production will require distinct migration
@@ -618,3 +618,17 @@ or exception diagnostic. Keep production log access restricted and review
 other log categories before public hosting. ASP.NET Core/.NET built-in
 metrics are available to local diagnostic collectors; no public metrics
 endpoint or additional network service is enabled.
+
+### Unsuccessful raw retention (private)
+
+`object release-raw [--apply]` previews or processes at most 256 records per
+category. Retryable map requests expire 72 hours after initial creation;
+retryable replay attempts expire at their original deadline. Expired
+retries become terminal failed receipts. Failed/rejected raw references
+remain protected for seven days after terminal transition, then can be
+released without deleting their immutable digest, UUID or receipt.
+Existing failed replay rows start their grace at migration. Verified score
+rows (including legacy), successful publications and all package assets
+remain protected. Release only changes raw quota/reference accounting;
+ordinary quarantine/sweep separately checks all remaining references.
+No public legal/account erasure policy is implied.

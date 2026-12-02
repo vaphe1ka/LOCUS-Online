@@ -127,3 +127,10 @@ BYTES` to protect the full private put-to-reference interval; the stand uses
 this command. Ordinary HTTP and worker writes already hold shared ownership.
 This layout adds private quarantine names; use only the updated server tools
 against a root containing them. No client, HTTP or replay format changes.
+
+Schema 32: `object release-raw [--apply]` separates unsuccessful raw
+references from durable receipts. The exclusive root and admission gate
+protect bounded retry expiry and seven-day terminal reference release.
+Released identities remain in SQL, but cease to pin raw files unless
+another retained reference (including any verified score) protects them.
+No bytes move; quarantine and sweep retain independent grace periods.

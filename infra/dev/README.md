@@ -172,7 +172,7 @@ bash infra/dev/stand.sh status
 curl --fail https://127.0.0.1:5445/api/v1/maps
 ```
 
-Expect schemaVersion 31 and a catalog containing LOCUS Test Pulse. Do not
+Expect schemaVersion 32 and a catalog containing LOCUS Test Pulse. Do not
 use `curl -k`. On Windows, the same HTTPS readiness URL must be trusted
 and reachable before launching the game.
 
@@ -397,3 +397,7 @@ sample count and 250 ms target result, plus CPU/memory and fixture size.
 Failures of HTTP status, response size or identity/ranking assertions fail
 the test. CI latency misses are reported, not silently converted to passes
 on a release host. This synthetic fixture must never run on player data.
+
+`stand.sh object release-raw` previews expired retries and old failed raw
+reference batches; append `--apply` to commit. It never removes files or
+receipts. Then use reference audit, quarantine and sweep separately.

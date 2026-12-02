@@ -322,4 +322,47 @@ atomic_job = invoke("publication-queue","enqueue-file",owner,str(uuid.uuid4()),
                     atomic_source,atomic_hash,atomic_source.stat().st_size)
 assert atomic_job["state"] == "queued"
 assert run()["id"] == atomic_job["id"]
+# Raw receipt retention does not delete files or terminal identities.
+sql(f"UPDATE publication_jobs SET finished_at=now()-interval '8 days' WHERE id='{referenced['id']}'")
+sql(f"UPDATE publication_jobs SET created_at=now()-interval '4 days' WHERE id='{upload['id']}'")
+fd = os.open(store, os.O_RDONLY | os.O_DIRECTORY)
+try:
+    fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+    assert invoke("object","release-raw","--apply")["busy"]
+finally:
+    os.close(fd)
+dry = invoke("object","release-raw")
+assert dry["releasePublications"]["count"] >= 1 and dry["expirePublications"]["count"] >= 1
+assert sql(f"SELECT count(*) FROM publication_jobs WHERE id='{referenced['id']}' AND raw_released_at IS NULL") == "1"
+assert sql(f"SELECT state FROM publication_jobs WHERE id='{upload['id']}'") == "retryable"
+released = invoke("object","release-raw","--apply")
+assert released["releasePublications"]["count"] >= 1 and released["expirePublications"]["count"] >= 1
+assert sql(f"SELECT count(*) FROM publication_jobs WHERE id='{referenced['id']}' AND raw_released_at IS NOT NULL AND state='rejected'") == "1"
+assert sql(f"SELECT count(*) FROM publication_jobs WHERE id='{upload['id']}' AND state='failed' AND raw_released_at IS NULL") == "1"
+assert blob_path.exists() and live_path.exists()
+os.utime(blob_path,(time.time()-172800,time.time()-172800))
+assert invoke("object","quarantine-orphans","--apply")["changed"] >= 1
+assert not blob_path.exists() and live_path.exists()
+assert sql(f"SELECT archive_sha256 FROM publication_jobs WHERE id='{referenced['id']}'") == orphan_blob[0]
+# Retry expiry starts terminal grace independently of issue time.
+raw_path = root / "failed-replay-retention"
+raw_path.write_bytes(uuid.uuid4().bytes)
+raw_hash, raw_bytes = put(raw_path)
+attempt_id = str(uuid.uuid4())
+sql(f"""INSERT INTO attempts(id,player_id,revision_id,idempotency_key,rate_percent,
+    mod_flags,mod_seed,judgement_version,replay_key,replay_sha256,received_at,state,
+    issued_at,expires_at,difficulty_version,performance_version,replay_bytes,upload_runs)
+    VALUES ('{attempt_id}','{owner}','{legacy_revision}','{uuid.uuid4()}',100,0,0,1,
+    'sha256/{raw_hash}','{raw_hash}',NULL,'retryable',now()-interval '4 days',
+    now()-interval '1 day',7,4,{raw_bytes},1)""")
+try:
+    assert invoke("object","release-raw","--apply")["expireReplays"]["count"] >= 1
+    assert sql(f"SELECT count(*) FROM attempts WHERE id='{attempt_id}' AND state='failed' AND terminal_failure_at IS NOT NULL AND raw_released_at IS NULL") == "1"
+    sql(f"UPDATE attempts SET terminal_failure_at=now()-interval '8 days' WHERE id='{attempt_id}'")
+    assert invoke("object","release-raw")["releaseReplays"]["count"] >= 1
+    assert invoke("object","release-raw","--apply")["releaseReplays"]["count"] >= 1
+    assert sql(f"SELECT count(*) FROM attempts WHERE id='{attempt_id}' AND state='failed' AND raw_released_at IS NOT NULL") == "1"
+    assert (store / raw_hash[:2] / raw_hash).exists()
+finally:
+    sql(f"DELETE FROM attempts WHERE id='{attempt_id}'")
 print("Durable publication queue passed.")

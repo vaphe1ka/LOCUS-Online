@@ -9,14 +9,18 @@ internal static class IngressAdmission
     private const int AdmissionLock = 1279872086;
     private const int MaxUploading = 2;
 
+    internal static async Task LockGateAsync(NpgsqlConnection connection, NpgsqlTransaction tx,
+        CancellationToken ct)
+    {
+        await using var gate = new NpgsqlCommand("SELECT pg_advisory_xact_lock(@key)", connection, tx);
+        gate.Parameters.AddWithValue("key", AdmissionLock);
+        await gate.ExecuteNonQueryAsync(ct);
+    }
+
     internal static async Task LockAsync(NpgsqlConnection connection, NpgsqlTransaction tx,
         Guid owner, CancellationToken ct)
     {
-        await using (var gate = new NpgsqlCommand("SELECT pg_advisory_xact_lock(@key)", connection, tx))
-        {
-            gate.Parameters.AddWithValue("key", AdmissionLock);
-            await gate.ExecuteNonQueryAsync(ct);
-        }
+        await LockGateAsync(connection,tx,ct);
         await using var active = new NpgsqlCommand(
             "SELECT id FROM players WHERE id=@owner AND active FOR SHARE", connection, tx);
         active.Parameters.AddWithValue("owner", owner);
@@ -35,11 +39,7 @@ internal static class IngressAdmission
         if (lease is null) return new(true, 0, 0);
         await using var connection = await db.OpenConnectionAsync(ct);
         await using var tx = await connection.BeginTransactionAsync(ct);
-        await using (var gate = new NpgsqlCommand("SELECT pg_advisory_xact_lock(@key)", connection, tx))
-        {
-            gate.Parameters.AddWithValue("key", AdmissionLock);
-            await gate.ExecuteNonQueryAsync(ct);
-        }
+        await LockGateAsync(connection,tx,ct);
         // Match account moderation/finalization's order: player before job.
         await using (var players = new NpgsqlCommand("""
             SELECT p.id FROM players p WHERE p.id IN (

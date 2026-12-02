@@ -171,7 +171,7 @@ internal static class ServerAttempts
                 FROM attempts a JOIN revisions r ON r.id=a.revision_id
                 JOIN difficulties d ON d.id=r.difficulty_id JOIN song_sets s ON s.id=d.set_id
                 JOIN players account ON account.id=a.player_id
-                WHERE a.issued_at IS NOT NULL AND ((a.replay_sha256 IS NOT NULL AND a.state<>'verified') OR
+                WHERE a.issued_at IS NOT NULL AND ((a.replay_sha256 IS NOT NULL AND a.state<>'verified' AND a.raw_released_at IS NULL) OR
                     (a.state='issued' AND a.expires_at>now() AND r.publication='published'
                         AND s.visibility='published' AND a.visibility_version=s.visibility_version AND a.account_epoch=account.account_epoch))
             )
@@ -272,7 +272,7 @@ internal static class ServerAttempts
                 COALESCE(sum(replay_bytes),0)::bigint,
                 COALESCE(sum(replay_bytes) FILTER (WHERE player_id=@owner),0)::bigint
             FROM attempts WHERE issued_at IS NOT NULL AND replay_sha256 IS NOT NULL
-                AND state<>'verified'
+                AND state<>'verified' AND raw_released_at IS NULL
             """, ("owner", owner)))
         await using (var row = await quota.ExecuteReaderAsync(ct))
         {

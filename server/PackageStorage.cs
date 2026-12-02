@@ -102,6 +102,17 @@ internal static class PackageStorage
             WorkerProcess.Write(await StorageMaintenance.RestoreOrphanAsync(gcStore,orphanDigest,gcBudget.Token));
             return 0;
         }
+        if (args is ["release-raw"] or ["release-raw","--apply"])
+        {
+            var retentionStore = FileBlobStore.Open(Environment.GetEnvironmentVariable("LOCUS_OBJECT_ROOT"));
+            using var retentionBudget = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            retentionBudget.CancelAfter(TimeSpan.FromSeconds(30));
+            await using var retentionDb = Database.Connect(Environment.GetEnvironmentVariable("ConnectionStrings__Locus"));
+            if (!await Database.ReadyAsync(retentionDb,retentionBudget.Token))
+                throw new InvalidOperationException("Database schema not ready.");
+            WorkerProcess.Write(await RawRetention.RunAsync(retentionStore,retentionDb,args.Length==2,retentionBudget.Token));
+            return 0;
+        }
         if (args is ["reference-audit"])
         {
             var auditStore = FileBlobStore.Open(Environment.GetEnvironmentVariable("LOCUS_OBJECT_ROOT"));

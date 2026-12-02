@@ -131,9 +131,11 @@ internal static class StorageMaintenance
                     UNION ALL SELECT thumbnail_sha256,@thumbnailBytes,true FROM map_publications
                         WHERE thumbnail_sha256 IS NOT NULL
                     UNION ALL SELECT archive_sha256,archive_bytes,state IN ('queued','running','succeeded')
-                        FROM publication_jobs
+                        FROM publication_jobs WHERE raw_released_at IS NULL
                     UNION ALL SELECT replay_sha256,replay_bytes,state IN ('queued','running','verified')
-                        FROM attempts WHERE replay_sha256 IS NOT NULL
+                        FROM attempts WHERE replay_sha256 IS NOT NULL AND
+                            (raw_released_at IS NULL OR EXISTS(
+                                SELECT 1 FROM verified_scores v WHERE v.attempt_id=attempts.id))
                 )
                 SELECT digest,min(bytes),max(bytes),bool_or(required) FROM refs GROUP BY digest
                 """, connection, tx);
