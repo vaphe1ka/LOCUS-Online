@@ -39,7 +39,7 @@ internal static class MapDelivery
     internal static void Map(WebApplication app)
     {
         if (!app.Configuration.GetValue<bool>("Delivery:HttpEnabled")) return;
-        IBlobStore store = FileBlobStore.Open(Environment.GetEnvironmentVariable("LOCUS_OBJECT_ROOT"));
+        IBlobStore store = app.Services.GetRequiredService<IIngressBlobStore>();
         var slots = new DownloadSlots();
         PublicScoreApi.Map(app,store,slots);
         app.MapGet("/api/v1/maps/downloadable", ReadApi.DownloadableMaps).RequireAuthorization(PlayerAuth.Policy);

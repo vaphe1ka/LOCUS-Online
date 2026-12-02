@@ -10,7 +10,7 @@ internal static class AttemptApi
     internal static void Map(WebApplication app)
     {
         if (!app.Configuration.GetValue<bool>("Attempts:HttpEnabled")) return;
-        var store = FileBlobStore.Open(Environment.GetEnvironmentVariable("LOCUS_OBJECT_ROOT"));
+        var store = app.Services.GetRequiredService<IIngressBlobStore>();
         app.MapPut(Route, IssueAsync).RequireAuthorization(PlayerAuth.Policy);
         app.MapGet(Route, StatusAsync).RequireAuthorization(PlayerAuth.Policy);
         app.MapPut(Route + "/abandon", AbandonAsync).RequireAuthorization(PlayerAuth.Policy);
@@ -95,7 +95,7 @@ internal static class AttemptApi
             ? Results.Accepted(Location(attempt.RequestId), attempt) : Results.Ok(attempt);
 
     private static async Task<IResult> ReplayAsync(Guid requestId, HttpContext http, CurrentPlayer player,
-        NpgsqlDataSource db, FileBlobStore store)
+        NpgsqlDataSource db, IIngressBlobStore store)
     {
         if (requestId == Guid.Empty) return Results.BadRequest();
         var error = BinaryIngress.ReadReference(http, ServerAttempts.MaxReplayBytes, out var blob);

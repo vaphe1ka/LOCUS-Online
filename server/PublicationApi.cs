@@ -11,7 +11,7 @@ internal static class PublicationApi
     {
         // Explicit private opt-in; read-only development remains unchanged.
         if (!app.Configuration.GetValue<bool>("Publication:HttpEnabled")) return;
-        var store = FileBlobStore.Open(Environment.GetEnvironmentVariable("LOCUS_OBJECT_ROOT"));
+        var store = app.Services.GetRequiredService<IIngressBlobStore>();
         app.MapPut(Route, (Guid requestId, HttpContext http, CurrentPlayer player, NpgsqlDataSource db) =>
             UploadAsync(requestId, http, player, db, store)).RequireAuthorization(PlayerAuth.Policy);
         app.MapGet(Route, StatusAsync).RequireAuthorization(PlayerAuth.Policy);
@@ -60,7 +60,7 @@ internal static class PublicationApi
     }
 
     private static async Task<IResult> UploadAsync(Guid requestId, HttpContext http, CurrentPlayer player,
-        NpgsqlDataSource db, FileBlobStore store)
+        NpgsqlDataSource db, IIngressBlobStore store)
     {
         if (requestId == Guid.Empty || !ReadTarget(http.Request, out var target) || target is null)
             return Results.BadRequest();

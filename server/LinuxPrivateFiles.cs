@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Globalization;
 
 namespace Locus.Server;
 
@@ -17,8 +18,12 @@ internal static class LinuxPrivateFiles
         [FieldOffset(0)] public uint Mask;
         [FieldOffset(16)] public uint Links;
         [FieldOffset(20)] public uint Uid;
+        [FieldOffset(24)] public uint Gid;
         [FieldOffset(28)] public ushort Mode;
+        [FieldOffset(32)] public ulong Inode;
         [FieldOffset(40)] public ulong Size;
+        [FieldOffset(136)] public uint DeviceMajor;
+        [FieldOffset(140)] public uint DeviceMinor;
     }
     #pragma warning restore CS0649
 
@@ -26,7 +31,9 @@ internal static class LinuxPrivateFiles
     private static extern int Stat(int dirfd, [MarshalAs(UnmanagedType.LPUTF8Str)] string path,
         int flags, uint mask, out Statx value);
     [DllImport("libc", EntryPoint = "geteuid")]
-    private static extern uint EffectiveUid();
+    internal static extern uint EffectiveUid();
+    [DllImport("libc", EntryPoint = "access", SetLastError = true)]
+    private static extern int Access([MarshalAs(UnmanagedType.LPUTF8Str)] string path,int mode);
     [DllImport("libc", EntryPoint = "open", SetLastError = true)]
     private static extern int Open([MarshalAs(UnmanagedType.LPUTF8Str)] string path, int flags);
     [DllImport("libc", EntryPoint = "flock", SetLastError = true)]
@@ -44,7 +51,7 @@ internal static class LinuxPrivateFiles
 
     private static Statx Read(string path)
     {
-        const uint fields = 0x001 | 0x002 | 0x004 | 0x008 | 0x200;
+        const uint fields = 0x001 | 0x002 | 0x004 | 0x008 | 0x010 | 0x100 | 0x200;
         if (!OperatingSystem.IsLinux() ||
             Stat(-100, path, 0x100 | 0x800, fields, out var s) != 0 || (s.Mask & fields) != fields)
             throw new IOException("Cannot inspect private path.");
@@ -80,6 +87,64 @@ internal static class LinuxPrivateFiles
             throw new IOException("Storage directory must be private and operator-owned.");
     }
 
+    internal static uint? SharedObjectGid()
+    {
+        var raw=Environment.GetEnvironmentVariable("LOCUS_OBJECT_SHARED_GID");
+        return raw is null?null:ParseNonRootId(raw);
+    }
+
+    internal static uint ParseNonRootId(string? raw)
+    {
+        if(!uint.TryParse(raw,NumberStyles.None,CultureInfo.InvariantCulture,out var id)||
+            id==0||id==uint.MaxValue)throw new IOException("Invalid non-root storage UID/GID.");
+        return id;
+    }
+
+    // The shared root inode is read-only to the API's supplementary group.
+    // Shards, pending files and committed files remain owner-only.
+    internal static string RequireSharedDirectory(string path,uint owner,uint group,
+        bool client,bool socketDirectory=false)
+    {
+        var s=Read(path);
+        var uid=EffectiveUid();
+        if(uid==0||owner==0||group==0||(client?uid==owner:uid!=owner)||
+            (s.Mode&0xf000)!=0x4000||s.Uid!=owner||s.Gid!=group||
+            (s.Mode&0xfff)!=(socketDirectory?0x5e8:0x1e8)||
+            (client&&(Access(path,5)!=0||Access(path,2)==0)))
+            throw new IOException("Invalid shared storage or broker directory.");
+        return FormattableString.Invariant($"{s.DeviceMajor}:{s.DeviceMinor}:{s.Inode}");
+    }
+
+    internal static void RequireApiDaemonIsolation(uint owner)
+    {
+        var uid=EffectiveUid();
+        if(Access("/var/run/docker.sock",2)==0||Access("/run/docker.sock",2)==0||
+            Access(FormattableString.Invariant($"/run/user/{uid}/docker.sock"),2)==0||
+            Access(FormattableString.Invariant($"/run/user/{owner}/docker.sock"),2)==0)
+            throw new IOException("API must not have Docker daemon access.");
+    }
+
+    internal static void RequireBrokerSocket(string path,uint owner,uint group)
+    {
+        var s=Read(path);
+        if((s.Mode&0xf000)!=0xc000||s.Uid!=owner||s.Gid!=group||(s.Mode&0xfff)!=0x1b0)
+            throw new IOException("Invalid object broker socket.");
+    }
+
+    // Caller owns the broker directory's exclusive inode lock.
+    internal static void RemoveStaleBrokerSocket(string path,uint owner,uint group)
+    {
+        const uint fields=0x001|0x002|0x008|0x010;
+        if(Stat(-100,path,0x100|0x800,fields,out var s)!=0)
+        {
+            if(Marshal.GetLastPInvokeError()==2)return;
+            throw new IOException("Cannot inspect broker socket.");
+        }
+        if((s.Mask&fields)!=fields||(s.Mode&0xf000)!=0xc000||s.Uid!=owner||s.Gid!=group)
+            throw new IOException("Unexpected broker socket path.");
+        File.Delete(path);
+    }
+
     internal static void RequirePrivateSocket(string path)
     {
         RequirePrivateDirectory(Path.GetDirectoryName(path)!);
@@ -108,6 +173,18 @@ internal static class LinuxPrivateFiles
     internal static Microsoft.Win32.SafeHandles.SafeFileHandle? TryLockDirectory(string path, bool exclusive)
     {
         RequirePrivateDirectory(path);
+        return TryLockValidatedDirectory(path,exclusive);
+    }
+
+    internal static Microsoft.Win32.SafeHandles.SafeFileHandle? TryLockSharedDirectory(
+        string path,uint owner,uint group,bool client,bool exclusive,bool socketDirectory=false)
+    {
+        _=RequireSharedDirectory(path,owner,group,client,socketDirectory);
+        return TryLockValidatedDirectory(path,exclusive);
+    }
+
+    private static Microsoft.Win32.SafeHandles.SafeFileHandle? TryLockValidatedDirectory(string path,bool exclusive)
+    {
         var fd = Open(path, 0x10000 | 0x20000 | 0x80000);
         if (fd < 0) throw new IOException("Cannot open private directory.");
         var handle = new Microsoft.Win32.SafeHandles.SafeFileHandle((IntPtr)fd, true);

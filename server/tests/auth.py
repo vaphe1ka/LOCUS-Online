@@ -1778,6 +1778,68 @@ try:
         assert request("/health/live")["status"]=="ok"
         time.sleep(1.2)
         request("/api/v1/maps")
+    # Exercise actual authenticated ingress and delivery through the broker
+    # as a distinct system UID. Existing private-stand tests remain intact.
+    from blob_broker import boundary
+    with boundary(dll) as broker:
+        source_store=Path(env["LOCUS_OBJECT_ROOT"])
+        candidates=scalar("""
+            SELECT r.id||'|'||p.archive_sha256||'|'||p.archive_bytes
+            FROM revisions r JOIN difficulties d ON d.id=r.difficulty_id
+            JOIN song_sets s ON s.id=d.set_id
+            JOIN map_publications p ON p.id=r.package_publication_id
+            WHERE r.publication='published' AND s.visibility='published'
+              AND r.package_key='sha256/'||p.archive_sha256
+              AND r.difficulty_version=p.difficulty_version
+              AND NOT EXISTS(SELECT 1 FROM revisions sibling
+                 WHERE sibling.package_publication_id=p.id AND sibling.publication<>'published')
+            ORDER BY r.is_current DESC,r.id
+            """).splitlines()
+        for candidate in candidates:
+            revision,digest,size=candidate.split("|")
+            archive=source_store/digest[:2]/digest
+            if archive.is_file():
+                break
+        else:
+            raise AssertionError("No real published archive for broker delivery")
+        broker.owner("object","put",archive,digest,size)
+        subject="broker-"+uuid.uuid4().hex
+        name="Broker_"+uuid.uuid4().hex[:12]
+        player=subprocess.check_output(["dotnet",str(dll),"provision-player",subject,name],
+                                       env=env,text=True,timeout=40).strip()
+        config={k:env[k] for k in ("Auth__Issuer","Auth__Audience","Publication__HttpEnabled",
+                                  "Attempts__HttpEnabled","Delivery__HttpEnabled")}
+        config.update(ConnectionStrings__Locus=env["LOCUS_TEST_API_CONNECTION"],
+                      Deployment__SeparatedDatabaseRoles="true",Deployment__SeparatedObjectStore="true")
+        try:
+            with broker.api(config,base):
+                bearer=token(subject)
+                assert request(bearer=bearer)["id"]==player
+                route="/api/v1/revisions/"+revision+"/package/archive"
+                with urllib.request.urlopen(urllib.request.Request(base+route,
+                        headers={"Authorization":"Bearer "+bearer}),timeout=20) as response:
+                    assert response.read()==archive.read_bytes()
+                    assert response.headers["X-Content-SHA256"]==digest
+                request_id=str(uuid.uuid4())
+                path="/api/v1/map-publications/"+request_id
+                data=b"broker ingress "+uuid.uuid4().bytes
+                hash_value=hashlib.sha256(data).hexdigest()
+                headers={"Content-Type":"application/octet-stream","X-Content-SHA256":hash_value}
+                # Failure does not create a queued job; a retry after broker
+                # restart must reconcile the exact same durable reservation.
+                broker.stop(crash=True)
+                request(path+"?base=none&rights=1",bearer,503,"PUT",data,headers)
+                assert request(path,bearer)["state"]=="retryable"
+                broker.start()
+                receipt=request(path+"?base=none&rights=1",bearer,202,"PUT",data,headers)
+                assert receipt["state"]=="queued" and receipt["uploadRuns"]==2
+                assert (broker.store/hash_value[:2]/hash_value).read_bytes()==data
+                request(path,token("beta"),404)
+        finally:
+            sql(f"DELETE FROM publication_jobs WHERE owner_id='{player}'; "
+                f"DELETE FROM player_identities WHERE player_id='{player}'; "
+                f"DELETE FROM players WHERE id='{player}'")
+    print("Authenticated broker ingress/recovery and archive delivery under separate UID passed.")
     env.pop("Auth__Issuer")
     env.pop("Auth__Audience")
     env.pop("Publication__HttpEnabled")

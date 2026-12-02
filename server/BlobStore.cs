@@ -29,20 +29,27 @@ internal interface IBlobStore
     Task<Stream> OpenVerifiedAsync(WorkerContract.Digest expected, CancellationToken ct);
 }
 
+internal interface IIngressBlobStore : IBlobStore
+{
+    IDisposable? TryLockIngress(bool exclusive);
+}
+
 // Private single-host Linux implementation. No worker may mount this root.
 // Operator provisions a durable local filesystem and exclusive service UID.
-internal sealed class FileBlobStore : IBlobStore
+internal sealed class FileBlobStore : IIngressBlobStore
 {
     internal const string AllocationDirectory = ".allocation";
     private const long DefaultReserveBytes = 64L * 1024 * 1024;
     private readonly string root;
     private readonly long reserveBytes;
+    private readonly uint? sharedGid;
     internal string Root => root;
     internal long ReserveBytes => reserveBytes;
-    private FileBlobStore(string root, long reserveBytes)
+    private FileBlobStore(string root, long reserveBytes,uint? sharedGid)
     {
         this.root = root;
         this.reserveBytes = reserveBytes;
+        this.sharedGid=sharedGid;
     }
 
     internal static FileBlobStore Open(string? path)
@@ -50,7 +57,10 @@ internal sealed class FileBlobStore : IBlobStore
         if (!OperatingSystem.IsLinux() || string.IsNullOrWhiteSpace(path))
             throw new InvalidOperationException("A private Linux object root is required.");
         var root = WorkerContainer.SafePath(path, true);
-        LinuxPrivateFiles.RequirePrivateDirectory(root);
+        var shared=LinuxPrivateFiles.SharedObjectGid();
+        if(shared is uint group)
+            _=LinuxPrivateFiles.RequireSharedDirectory(root,LinuxPrivateFiles.EffectiveUid(),group,false);
+        else LinuxPrivateFiles.RequirePrivateDirectory(root);
         var configured = Environment.GetEnvironmentVariable("LOCUS_OBJECT_RESERVE_BYTES");
         var reserve = DefaultReserveBytes;
         if (configured is not null &&
@@ -58,7 +68,7 @@ internal sealed class FileBlobStore : IBlobStore
                 reserve < DefaultReserveBytes))
             throw new InvalidOperationException("Invalid object store free-space reserve.");
         StorageVolume.Require(root,reserve,Environment.GetEnvironmentVariable("LOCUS_OBJECT_VOLUME_MAX_BYTES"));
-        return new(root, reserve);
+        return new(root, reserve,shared);
     }
 
     // Store and staging must not overlap: the extraction container may
@@ -70,8 +80,9 @@ internal sealed class FileBlobStore : IBlobStore
             throw new InvalidOperationException("Object store and job input must not overlap.");
     }
 
-    internal Microsoft.Win32.SafeHandles.SafeFileHandle? TryLockIngress(bool exclusive) =>
-        LinuxPrivateFiles.TryLockDirectory(root, exclusive);
+    public IDisposable? TryLockIngress(bool exclusive) => sharedGid is uint group
+        ? LinuxPrivateFiles.TryLockSharedDirectory(root,LinuxPrivateFiles.EffectiveUid(),group,false,exclusive)
+        : LinuxPrivateFiles.TryLockDirectory(root,exclusive);
 
     private string Shard(BlobReference reference) => Path.Combine(root, reference.Sha256[..2]);
 

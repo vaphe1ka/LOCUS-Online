@@ -1,6 +1,17 @@
 using Locus.Server;
 using Npgsql;
 
+if (args is ["blob-broker"])
+{
+    try { return await BlobBroker.RunAsync(); }
+    catch(Exception) { Console.Error.WriteLine("Object broker stopped; inspect its private directory and storage configuration."); return 1; }
+}
+if (args.Length > 0 && args[0] == "blob-client")
+{
+    try { return await BrokerBlobStore.RunClientAsync(args[1..]); }
+    catch(Exception) { Console.Error.WriteLine("Object broker client operation failed."); return 1; }
+}
+
 if (args.Length > 0 && args[0] == "privacy")
 {
     try
@@ -149,6 +160,7 @@ builder.Services.AddProblemDetails();
 builder.Services.AddHttpContextAccessor();
 PlayerAuth.Configure(builder);
 builder.Services.AddSingleton<NpgsqlDataSource>(_ => Database.Connect(builder.Configuration.GetConnectionString("Locus")));
+builder.Services.AddSingleton<IIngressBlobStore>(_=>BrokerBlobStore.OpenApi(builder.Configuration));
 var app = builder.Build();
 // Resolve configuration immediately, not on the first public request.
 var runtimeDb=app.Services.GetRequiredService<NpgsqlDataSource>();
@@ -162,6 +174,17 @@ if(separatedDatabase||builder.Configuration.GetValue<bool>("Deployment:Restricte
         else await Database.RequireRestrictedRuntimeAsync(runtimeDb,startup.Token);
     }
     catch(Exception){Console.Error.WriteLine("Restricted database runtime check failed.");return 1;}
+}
+if(builder.Configuration.GetValue<bool>("Deployment:SeparatedObjectStore"))
+{
+    try
+    {
+        using var budget=new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var store=app.Services.GetRequiredService<IIngressBlobStore>() as BrokerBlobStore
+            ??throw new InvalidOperationException("Object broker required.");
+        await store.CheckAsync(budget.Token);
+    }
+    catch(Exception){Console.Error.WriteLine("Separated object store configuration failed.");return 1;}
 }
 app.UseExceptionHandler();
 app.UseRouting();
