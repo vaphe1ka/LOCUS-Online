@@ -72,6 +72,22 @@ BEGIN
         ELSIF profile IN ('api','scheduler') AND rel.relname IN
             ('score_recalculation_generations','score_recalculation_values','score_recalculation_active') THEN
             EXECUTE format('GRANT SELECT ON TABLE public.%I TO %I',rel.relname,runtime_name);
+        ELSIF profile='api' AND rel.relname IN ('map_publications','map_publication_files','difficulties') THEN
+            EXECUTE format('GRANT SELECT ON TABLE public.%I TO %I',rel.relname,runtime_name);
+        ELSIF profile='scheduler' AND rel.relname='map_publications' THEN
+            EXECUTE format('GRANT SELECT, INSERT, UPDATE(thumbnail_sha256) ON TABLE public.map_publications TO %I',runtime_name);
+        ELSIF profile='scheduler' AND rel.relname='map_publication_files' THEN
+            EXECUTE format('GRANT SELECT, INSERT ON TABLE public.map_publication_files TO %I',runtime_name);
+        ELSIF profile='scheduler' AND rel.relname='difficulties' THEN
+            EXECUTE format('GRANT SELECT, INSERT, UPDATE(authoring_id) ON TABLE public.difficulties TO %I',runtime_name);
+        ELSIF profile='api' AND rel.relname='revisions' THEN
+            EXECUTE format('GRANT SELECT, UPDATE(publication,ranked,is_current,withdrawn_by_set,current_before_withdrawal) ON TABLE public.revisions TO %I',runtime_name);
+        ELSIF profile='scheduler' AND rel.relname='revisions' THEN
+            EXECUTE format('GRANT SELECT, INSERT, UPDATE(publication,ranked,is_current) ON TABLE public.revisions TO %I',runtime_name);
+        ELSIF profile='api' AND rel.relname='song_sets' THEN
+            EXECUTE format('GRANT SELECT, UPDATE(visibility,visibility_version,held_from) ON TABLE public.song_sets TO %I',runtime_name);
+        ELSIF profile='scheduler' AND rel.relname='song_sets' THEN
+            EXECUTE format('GRANT SELECT, INSERT, UPDATE(authoring_id,title,artist,mapper,tags) ON TABLE public.song_sets TO %I',runtime_name);
         ELSIF profile='api' AND rel.relname='verified_scores' THEN
             EXECUTE format('GRANT SELECT, UPDATE(board_approved,rank_approved) ON TABLE public.verified_scores TO %I',runtime_name);
         ELSIF profile='scheduler' AND rel.relname='verified_scores' THEN

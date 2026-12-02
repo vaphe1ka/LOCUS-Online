@@ -172,6 +172,27 @@ internal static class Database
                 AND (has_any_column_privilege(c.oid,'UPDATE,REFERENCES')
                     OR has_table_privilege(c.oid,'DELETE,TRUNCATE,TRIGGER')))
             AND NOT has_table_privilege('public.verified_scores','DELETE,TRUNCATE,TRIGGER')
+            AND NOT EXISTS (
+                SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+                WHERE n.nspname='public' AND c.relname IN
+                    ('map_publications','map_publication_files','difficulties','revisions','song_sets')
+                AND (has_table_privilege(c.oid,'DELETE,TRUNCATE,TRIGGER')
+                    OR (NOT @scheduler AND has_any_column_privilege(c.oid,'INSERT,REFERENCES'))))
+            AND NOT EXISTS (
+                SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+                JOIN pg_attribute a ON a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped
+                WHERE n.nspname='public' AND c.relname IN
+                    ('map_publications','map_publication_files','difficulties','revisions','song_sets')
+                AND has_column_privilege(c.oid,a.attnum,'UPDATE')
+                AND NOT CASE c.relname
+                    WHEN 'map_publications' THEN @scheduler AND a.attname='thumbnail_sha256'
+                    WHEN 'difficulties' THEN @scheduler AND a.attname='authoring_id'
+                    WHEN 'revisions' THEN a.attname IN ('publication','ranked','is_current')
+                        OR (NOT @scheduler AND a.attname IN ('withdrawn_by_set','current_before_withdrawal'))
+                    WHEN 'song_sets' THEN CASE WHEN @scheduler
+                        THEN a.attname IN ('authoring_id','title','artist','mapper','tags')
+                        ELSE a.attname IN ('visibility','visibility_version','held_from') END
+                    ELSE false END)
             AND CASE WHEN @scheduler THEN
                 has_table_privilege('public.worker_daemon_binding','SELECT')
                 AND has_column_privilege('public.worker_daemon_binding','mode','UPDATE')

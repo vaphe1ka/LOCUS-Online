@@ -124,6 +124,24 @@ for user in (api_role,scheduler_role):
                       "DELETE FROM difficulty_removal_audit",
                       "UPDATE moderation_audit SET reason='forged'"):
         sql(statement,user=user,expected=False)
+# Published bytes and competition identity are immutable to HTTP.
+for user in (api_role,scheduler_role):
+    for statement in ("DELETE FROM map_publication_files",
+                      "DELETE FROM revisions",
+                      "UPDATE map_publication_files SET sha256=repeat('a',64)",
+                      "UPDATE map_publications SET archive_sha256=repeat('a',64)",
+                      "UPDATE revisions SET gameplay_sha256=repeat('a',64)",
+                      "UPDATE song_sets SET owner_id=gen_random_uuid()"):
+        sql(statement,user=user,expected=False)
+sql("UPDATE song_sets SET title='forged' WHERE false",user=api_role,expected=False)
+sql("UPDATE song_sets SET visibility='withdrawn' WHERE false",user=scheduler_role,expected=False)
+sql("UPDATE revisions SET publication='withdrawn',ranked=false,is_current=false WHERE false",user=api_role)
+sql("UPDATE map_publications SET thumbnail_sha256=NULL WHERE false",user=scheduler_role)
+sql(f"GRANT UPDATE(gameplay_sha256) ON revisions TO {api_role}")
+try:
+    start(api_env,False)
+finally:
+    sql(f"REVOKE UPDATE(gameplay_sha256) ON revisions FROM {api_role}")
 sql("UPDATE verified_scores SET board_approved=false,rank_approved=false WHERE false",user=api_role)
 sql("UPDATE verified_scores SET board_approved=false WHERE false",user=scheduler_role,expected=False)
 assert sql("SELECT has_table_privilege('verified_scores','INSERT')",user=api_role)=="f"

@@ -332,3 +332,10 @@ trusted host configuration, not from an unverified archive. Run
 reference-audit again and exercise sign-in/download/verification/ranking
 before opening traffic. Provider-specific backup and whole-host
 RPO/RTO acceptance still depend on the selected deployment.
+
+Runtime map permissions: publication archives/file inventories and
+difficulty identities are read-only to API. Scheduler may append them
+and set thumbnails; original revision gameplay/audio/digest fields cannot
+be updated by either service. API set changes are limited to visibility,
+scheduler set changes to publication metadata. Neither can delete these
+records; operator maintenance requires separate credentials.
