@@ -31,10 +31,37 @@ def member(archive, name, data=None, mode=0o700):
 
 with tempfile.TemporaryDirectory() as tmp:
     root = Path(tmp).resolve()
-    for name in ("postgres.dump", "identity.tar", "bootstrap.tar"):
-        path = root / name
-        path.write_bytes(b"fixture")
-        path.chmod(0o600)
+    path = root / "postgres.dump"
+    path.write_bytes(b"fixture")
+    path.chmod(0o600)
+    with tarfile.open(root / "identity.tar", "w") as archive:
+        member(archive, ".")
+        member(archive, "state", b"fixture", 0o600)
+    (root / "identity.tar").chmod(0o600)
+    subject = "00000000-0000-0000-0000-000000000001"
+    config = {
+        "LOCUS_DEV_DB_PASSWORD": "a"*48,
+        "LOCUS_IDENTITY_ADMIN": "local-admin",
+        "LOCUS_IDENTITY_PASSWORD": "secret",
+        "LOCUS_IDENTITY_TLS_DIR": "/old/identity",
+        "LOCUS_DEV_REALM_FILE": "/old/identity/realm.json",
+        "LOCUS_DEV_API_CERT": "/old/api/tls.crt",
+        "LOCUS_DEV_API_KEY": "/old/api/tls.key",
+        "LOCUS_DEV_SUBJECT": subject,
+        "LOCUS_DEV_DEMO_REQUEST": "00000000-0000-0000-0000-000000000002",
+    }
+    env = "".join(f"export {k}={v}\n" for k,v in config.items()).encode()
+    with tarfile.open(root / "bootstrap.tar", "w") as archive:
+        member(archive, ".")
+        member(archive, "identity")
+        member(archive, "api")
+        member(archive, "identity/realm.json", b"{}", 0o600)
+        member(archive, "identity/tls.key", b"key", 0o600)
+        member(archive, "api/tls.crt", b"cert", 0o600)
+        member(archive, "api/tls.key", b"key", 0o600)
+        member(archive, "env.sh", env, 0o600)
+        member(archive, "generated", b"1\n", 0o600)
+    (root / "bootstrap.tar").chmod(0o600)
     objects = root / "objects.tar"
     data = b"immutable chart bytes"
     key = hashlib.sha256(data).hexdigest()
@@ -54,6 +81,16 @@ with tempfile.TemporaryDirectory() as tmp:
     image = "sha256:" + "a"*64
     backup.seal(root, "b"*40, "/private/stand", image, image)
     assert backup.verify(root)["objects"] == 1
+    with tempfile.TemporaryDirectory() as restored:
+        restored = Path(restored).resolve()
+        reject(lambda: backup.restore_files(root, restored, "c"*40))
+        assert not list(restored.iterdir())
+        assert backup.restore_files(root, restored, "b"*40)["subject"] == subject
+        obj = restored / "objects" / key[:2] / key
+        assert obj.read_bytes() == data and obj.stat().st_mode & 0o777 == 0o400
+        text = (restored / "bootstrap/env.sh").read_text()
+        assert str(restored / "bootstrap/api/tls.key") in text and "/old/" not in text
+        reject(lambda: backup.restore_files(root, restored, "b"*40))
     reject(lambda: backup.seal(root, "b"*40, "/private/stand", image, image))
     p = root / "postgres.dump"
     p.write_bytes(b"changed")

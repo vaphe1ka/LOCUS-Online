@@ -5,7 +5,10 @@ import json
 import os
 from pathlib import Path, PurePosixPath
 import re
+import shlex
+import shutil
 import stat
+import uuid
 import sys
 import tarfile
 
@@ -90,8 +93,28 @@ def check_objects(path):
         raise ValueError("Missing object archive root")
     return {"objects": objects, "quarantined": quarantined}
 
+def check_tree(path):
+    # The backup is trusted local material, but restore never accepts links,
+    # devices, escaping paths, ambiguous members or elevated permission bits.
+    seen = set()
+    with tarfile.open(path, "r|") as archive:
+        for member in archive:
+            name = PurePosixPath(member.name)
+            if (len(seen) >= MAX_ENTRIES or len(member.name) > 4096 or
+                    name.is_absolute() or ".." in name.parts or name in seen or
+                    not (member.isdir() or member.isfile()) or
+                    member.mode & 0o7000 or (not name.parts and not member.isdir())):
+                raise ValueError("Unsafe backup tree entry")
+            if name.parts and name.parent not in seen:
+                raise ValueError("Backup parent directory missing")
+            seen.add(name)
+    if PurePosixPath(".") not in seen:
+        raise ValueError("Missing backup tree root")
+
 def inspect(root):
     result = {name: digest_file(root / name) for name in FILES}
+    check_tree(root / "identity.tar")
+    check_tree(root / "bootstrap.tar")
     return result, check_objects(root / "objects.tar")
 
 def seal(root, commit, original_root, postgres_image, identity_image):
@@ -126,7 +149,7 @@ def seal(root, commit, original_root, postgres_image, identity_image):
     finally:
         os.close(fd)
 
-def verify(root):
+def verified_manifest(root):
     root = private_root(root)
     if {p.name for p in root.iterdir()} != set(FILES) | {MANIFEST}:
         raise ValueError("Unexpected backup files")
@@ -145,7 +168,102 @@ def verify(root):
     files, storage = inspect(root)
     if manifest.get("files") != files or manifest.get("storage") != storage:
         raise ValueError("Backup manifest mismatch")
-    return {"ok": True, "commit": manifest["commit"], **storage}
+    return manifest
+
+def verify(root):
+    manifest = verified_manifest(root)
+    return {"ok": True, "commit": manifest["commit"], **manifest["storage"]}
+
+def extract_private_tree(path, destination):
+    # Only called after verification, and only into a new owner-only tree.
+    # Do not let tar restore archive ownership or create special entries.
+    destination.mkdir(mode=0o700)
+    directories = []
+    with tarfile.open(path, "r|") as archive:
+        for member in archive:
+            name = PurePosixPath(member.name)
+            if name.is_absolute() or ".." in name.parts or not (member.isdir() or member.isfile()):
+                raise ValueError("Unsafe restore entry")
+            target = destination.joinpath(*name.parts)
+            mode = member.mode & 0o777
+            if mode & 0o022:
+                raise ValueError("Writable non-owner restore entry")
+            if member.isdir():
+                if name.parts:
+                    target.mkdir(mode=0o700)
+                directories.append((target, mode))
+            else:
+                with archive.extractfile(member) as source, target.open("xb") as output:
+                    shutil.copyfileobj(source, output, CHUNK)
+                target.chmod(mode)
+    for target, mode in reversed(directories):
+        target.chmod(mode)
+
+PATHS = {
+    "LOCUS_IDENTITY_TLS_DIR": "identity",
+    "LOCUS_DEV_REALM_FILE": "identity/realm.json",
+    "LOCUS_DEV_API_CERT": "api/tls.crt",
+    "LOCUS_DEV_API_KEY": "api/tls.key",
+}
+REQUIRED = set(PATHS) | {
+    "LOCUS_DEV_DB_PASSWORD", "LOCUS_IDENTITY_ADMIN", "LOCUS_IDENTITY_PASSWORD",
+    "LOCUS_DEV_SUBJECT", "LOCUS_DEV_DEMO_REQUEST",
+}
+OPTIONAL = {"LOCUS_DEV_SECOND_SUBJECT"}
+
+def rebase_bootstrap(bootstrap):
+    # Never source archived shell code. Accept only the exact generated
+    # export schema and rewrite it as shell-quoted literal values.
+    env_path = bootstrap / "env.sh"
+    if private_file(env_path) > 65536:
+        raise ValueError("Oversized bootstrap config")
+    values = {}
+    for line in env_path.read_text(encoding="utf-8").splitlines():
+        words = shlex.split(line)
+        if len(words) != 2 or words[0] != "export" or "=" not in words[1]:
+            raise ValueError("Unexpected bootstrap shell syntax")
+        key, value = words[1].split("=", 1)
+        if key not in REQUIRED | OPTIONAL or key in values or not value:
+            raise ValueError("Unexpected bootstrap setting")
+        values[key] = value
+    if not REQUIRED <= values.keys() or not re.fullmatch(r"[a-fA-F0-9]{32,128}", values["LOCUS_DEV_DB_PASSWORD"]):
+        raise ValueError("Incomplete bootstrap")
+    for key in ("LOCUS_DEV_SUBJECT", "LOCUS_DEV_DEMO_REQUEST", "LOCUS_DEV_SECOND_SUBJECT"):
+        if key in values and str(uuid.UUID(values[key])) != values[key]:
+            raise ValueError("Invalid generated UUID")
+    for key, relative in PATHS.items():
+        target = bootstrap / relative
+        if key == "LOCUS_IDENTITY_TLS_DIR":
+            if not target.is_dir():
+                raise ValueError("Missing identity directory")
+        elif not target.is_file():
+            raise ValueError("Missing bootstrap material")
+        values[key] = str(target)
+    if (bootstrap / "generated").read_text(encoding="utf-8") != "1\n":
+        raise ValueError("Not a generated private stand")
+    temporary = bootstrap / ".env.restore"
+    with temporary.open("x", encoding="utf-8") as output:
+        temporary.chmod(0o600)
+        for key, value in values.items():
+            output.write("export " + key + "=" + shlex.quote(value) + "\n")
+        output.flush()
+        os.fsync(output.fileno())
+    temporary.replace(env_path)
+    return values["LOCUS_DEV_SUBJECT"]
+
+def restore_files(source, destination, commit):
+    source, destination = private_root(source), private_root(destination)
+    if (source == destination or source in destination.parents or destination in source.parents or
+            any(destination.iterdir())):
+        raise ValueError("Restore requires a separate empty root")
+    manifest = verified_manifest(source)
+    if manifest["commit"] != commit:
+        raise ValueError("Restore requires the backup checkout version")
+    os.umask(0o077)
+    extract_private_tree(source / "objects.tar", destination / "objects")
+    extract_private_tree(source / "bootstrap.tar", destination / "bootstrap")
+    subject = rebase_bootstrap(destination / "bootstrap")
+    return {"subject": subject, "identityImage": manifest["identityImage"]}
 
 if __name__ == "__main__":
     try:
@@ -153,6 +271,8 @@ if __name__ == "__main__":
             seal(*sys.argv[2:])
         elif len(sys.argv) == 3 and sys.argv[1] == "verify":
             print(json.dumps(verify(sys.argv[2])))
+        elif len(sys.argv) == 5 and sys.argv[1] == "restore-files":
+            print(json.dumps(restore_files(*sys.argv[2:])))
         else:
             raise ValueError("Expected seal or verify")
     except (OSError, ValueError, TypeError, AttributeError, KeyError, tarfile.TarError):

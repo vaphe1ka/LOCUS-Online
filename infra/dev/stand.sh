@@ -55,11 +55,11 @@ auto_config(){
     source "$bootstrap/env.sh"
 }
 if [[ -e "$bootstrap" || -L "$bootstrap" ]]; then
-    case "${1:-help}" in init|help|verify-backup) ;; *) auto_config ;; esac
+    case "${1:-help}" in init|help|verify-backup|restore-backup) ;; *) auto_config ;; esac
 fi
 # Distinct compose projects for the automatic stand; never reuse the
 # previous manually provisioned realm or database by accident.
-if [[ -f "$bootstrap/generated" && "${1:-help}" != init && "${1:-help}" != help && "${1:-help}" != verify-backup ]]; then
+if [[ -f "$bootstrap/generated" && "${1:-help}" != init && "${1:-help}" != help && "${1:-help}" != verify-backup && "${1:-help}" != restore-backup ]]; then
     [[ "$LOCUS_DEV_SUBJECT" =~ ^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$ ]] ||
         die "Invalid generated subject."
     project="locus-playtest-${LOCUS_DEV_SUBJECT//-/}"
@@ -77,7 +77,7 @@ case "${1:-help}" in
         exec 8<"$root"
         flock -sn 8 || die "Offline stand maintenance active."
         ;;
-    backup)
+    backup|restore-backup)
         private_dir "$root"
         exec 8<"$root"
         flock -xn 8 || die "Stop API, scheduler and all other stand commands first."
@@ -302,7 +302,7 @@ case "${1:-help}" in
     stop-identity)
         db_env
         local_docker
-        id_compose stop identity
+        id_compose stop -t 60 identity
         ;;
     backup)
         [[ $# == 3 && "$3" == --offline ]] || die "Usage: stand.sh backup ABSOLUTE_NEW_DIRECTORY --offline"
@@ -371,6 +371,66 @@ case "${1:-help}" in
         [[ $# == 2 ]] || die "Usage: stand.sh verify-backup ABSOLUTE_DIRECTORY"
         exec python3 "$repo/infra/dev/backup_bundle.py" verify "$2"
         ;;
+    restore-backup)
+        [[ $# == 3 && "$3" == --fresh ]] || die "Usage: stand.sh restore-backup ABSOLUTE_BACKUP --fresh"
+        [[ -z "$(find "$root" -mindepth 1 -maxdepth 1 -print -quit)" ]] ||
+            die "Restore requires a new empty LOCUS_DEV_ROOT."
+        [[ -f "$dll" && -z "$(git -C "$repo" status --porcelain --untracked-files=no)" ]] ||
+            die "Build a clean checkout of the backup commit first."
+        local_docker
+        backup="$2"
+        [[ "$backup" = /* && "$backup" = "$(realpath -e -- "$backup")" ]] ||
+            die "Expected a canonical backup directory."
+        restored="$(python3 "$repo/infra/dev/backup_bundle.py" restore-files "$backup" "$root" "$(git -C "$repo" rev-parse HEAD)")"
+        expected_image="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["identityImage"])' <<<"$restored")"
+        auto_config
+        db_env
+        [[ "$LOCUS_DEV_SUBJECT" =~ ^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$ ]] ||
+            die "Invalid restored identity."
+        project="locus-playtest-${LOCUS_DEV_SUBJECT//-/}"
+        db_compose(){ docker compose -p "$project-db" -f "$repo/infra/dev/compose.yaml" "$@"; }
+        id_compose(){ docker compose -p "$project-identity" -f "$repo/infra/identity/compose.yaml" "$@"; }
+        # The original subject deliberately retains its project identity.
+        # Never reuse or remove a preexisting project or volume.
+        [[ -z "$(docker ps -aq --filter "label=com.docker.compose.project=$project-db")" &&
+           -z "$(docker ps -aq --filter "label=com.docker.compose.project=$project-identity")" ]] ||
+            die "Restore project already exists; use a fresh host."
+        existing_volumes="$(docker volume ls --format '{{.Name}}')"
+        for volume in "${project}-db_postgres-data" "${project}-identity_identity-data"; do
+            if grep -Fxq -- "$volume" <<<"$existing_volumes"; then
+                die "Restore volume already exists; never overwrite it."
+            fi
+        done
+        # The imported bootstrap secrets remain private. Match the exact
+        # identity image before restoring its raw embedded database state.
+        sudo chgrp 0 "$LOCUS_IDENTITY_TLS_DIR" "$LOCUS_IDENTITY_TLS_DIR/tls.key" "$LOCUS_DEV_REALM_FILE"
+        chmod 0750 "$LOCUS_IDENTITY_TLS_DIR"
+        chmod 0640 "$LOCUS_IDENTITY_TLS_DIR/tls.key" "$LOCUS_DEV_REALM_FILE"
+        chmod 0644 "$LOCUS_IDENTITY_TLS_DIR/tls.crt"
+        id_compose pull identity
+        id_compose create identity
+        identity="$(id_compose ps -aq identity)"
+        [[ "$identity" =~ ^[a-f0-9]{64}$ &&
+           "$(docker inspect --format '{{.Image}}' "$identity")" == "$expected_image" ]] ||
+            die "Identity image differs from the backup; do not start it."
+        volume="$(docker inspect --format '{{range .Mounts}}{{if and (eq .Type "volume") (eq .Destination "/opt/keycloak/data")}}{{.Name}}{{end}}{{end}}' "$identity")"
+        [[ "$volume" == "${project}-identity_identity-data" &&
+           -z "$(docker ps -q --filter "volume=$volume")" ]] ||
+            die "Restored identity volume is not exclusively stopped."
+        db_compose up -d --wait postgres
+        postgres="$(db_compose ps -q postgres)"
+        [[ "$postgres" =~ ^[a-f0-9]{64}$ ]] || die "Expected one new PostgreSQL container."
+        pg_image="$(docker inspect --format '{{.Image}}' "$postgres")"
+        db_compose exec -T postgres pg_restore -U locus -d locus --no-owner --exit-on-error --single-transaction <"$backup/postgres.dump"
+        docker run --rm -i --network none --read-only --entrypoint tar \
+            --mount "type=volume,source=$volume,target=/data" "$pg_image" \
+            --numeric-owner --same-owner --same-permissions -C /data -xf - <"$backup/identity.tar"
+        audit="$(dotnet "$dll" object reference-audit)"
+        python3 -c 'import json,sys; a=json.load(sys.stdin); sys.exit(0 if not a["busy"] and not any(a[k] for k in ("missingRequired","sizeMismatches","conflictingDigests")) else 1)' <<<"$audit" ||
+            die "Restored database/object references are inconsistent."
+        printf '%s\n' "Restore files and volumes verified. Identity, API and scheduler remain stopped."
+        printf '%s\n' "Trust the restored CA, then run services and storage; do not regenerate or prepare."
+        ;;
     stop-services)
         db_env
         local_docker
@@ -385,7 +445,7 @@ case "${1:-help}" in
         if mountpoint -q "$stage"; then sudo umount "$stage"; fi
         ;;
     help)
-        printf '%s\n' "init | trust-linux | build | prepare | api | scheduler | status | queue-status | object COMMAND | stop-identity | backup DEST --offline | verify-backup DEST | stop-services | unmount --scheduler-stopped" "Manual setup: services | storage | migrate | refresh-ranking | ranking revision UUID rank|unrank | ranking score UUID approve|publish|revoke | provision SUBJECT NAME | demo PLAYER_UUID"
+        printf '%s\n' "init | trust-linux | build | prepare | api | scheduler | status | queue-status | object COMMAND | stop-identity | backup DEST --offline | verify-backup DEST | restore-backup BACKUP --fresh | stop-services | unmount --scheduler-stopped" "Manual setup: services | storage | migrate | refresh-ranking | ranking revision UUID rank|unrank | ranking score UUID approve|publish|revoke | provision SUBJECT NAME | demo PLAYER_UUID"
         ;;
     *) die "Unknown command; use help." ;;
 esac

@@ -348,6 +348,38 @@ corruption, not malicious replacement of both data and manifest.
 Do not run direct SQL, raw dotnet, Docker or unwrapped services during backup;
 the stand lease cannot control external processes. Older running stand
 processes started before this lease was introduced must be stopped manually.
-The procedure is offline, not a hot/distributed snapshot. A fresh-host
-restore command and end-to-end recovery/RPO/RTO evidence remain pending;
-do not treat a sealed archive alone as a proven recovery path.
+The procedure is offline, not a hot/distributed snapshot.
+
+### Restore to a new private stand
+
+On a fresh Linux host, install the prerequisites, check out the exact Git
+commit in the backup manifest and build it with the existing stand build
+command. The PostgreSQL logical dump targets the same major version (17);
+the embedded Keycloak data requires the exact recorded identity image.
+Use an empty, canonical, owner-only root and the private backup directory:
+
+```sh
+export LOCUS_DEV_ROOT="$HOME/.local/share/locus-restored"
+bash infra/dev/stand.sh build
+bash infra/dev/stand.sh restore-backup /absolute/private-backups/backup-001 --fresh
+bash infra/dev/stand.sh trust-linux
+bash infra/dev/stand.sh services
+bash infra/dev/stand.sh storage
+```
+
+The restore verifies every archived object, rejects unsafe archive members,
+recreates local bootstrap paths without sourcing archived shell text,
+refuses existing Compose containers or volumes, restores PostgreSQL in a
+single transaction and the stopped identity data to a newly created volume.
+It then audits database/object references. It never deletes or overwrites
+an existing stand. On any failure, inspect the partially restored fresh
+root and project; do not rerun against them. Do not run `init` or `prepare`
+on restored data. Restore is for trusted private backup media only, not
+untrusted archive import.
+
+Trust the restored public CA on the Windows client as usual, then start
+the API and scheduler. Verify both logins, existing maps and replay
+playback, a new verified attempt, leaderboard and historical data. Record
+wall-clock restore duration and the gap between last committed data and
+the backup snapshot. Actual fresh-host restore/RPO/RTO acceptance remains
+open; the implemented restore path is not a production recovery guarantee.
