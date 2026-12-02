@@ -49,3 +49,20 @@ Use independent authenticated two-account acceptance as well.
   and offline backup; read-only HTTP is not enough.
 - Approve legal/content/privacy/support and recovery processes before
   inviting real users. No public deployment is performed by this probe.
+
+## Windows distribution candidate
+
+Ordinary Windows CI builds offline; manual workflow dispatch can select the
+two trusted release origins. The executable's `--version` reports its
+version and compiled public origins. The CI candidate contains the exact
+tested ZIP and a manifest (commit, version, origins, byte length, SHA-256).
+No signing key, automatic tag, GitHub Release or public publishing action
+is added. Verify the manifest against the actual ZIP and trusted CI run.
+
+The package includes the original project license/creator notice, direct
+dependency notices and a separate SoundTouch DLL with full pinned source
+and the actual CMake target recipe. CI builds a replacement DLL from the
+unpacked source kit and checks that the executable loads it. This is not a
+claim that the artifact satisfies all license obligations; transitive
+notices and a legal review remain required. Do not equate source-pinned
+rebuilds with byte-identical reproducibility.
