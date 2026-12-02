@@ -1709,15 +1709,17 @@ try:
     assert any(e["Route"] == "(unmatched)" and e["StatusCode"] == 401 for e in events)
     assert any(e["Route"] == "(unmatched)" and e["StatusCode"] == 404 for e in events)
     assert all(e["ElapsedMs"] >= 0 and e["RequestId"] for e in events)
+    # Alpha was deliberately unlinked above; exercise the production
+    # email/lifetime policy with the independent still-linked subject.
     with running(dict(env,Auth__MaxAccessTokenSeconds="120",Auth__RequireVerifiedEmail="true",
                       Registration__InvitesEnabled="true")):
-        def production_token(subject="alpha",**claims):
+        def production_token(subject="beta",**claims):
             now=int(time.time())
             values=dict(iat=now,exp=now+120,email_verified=True)
             values.update(claims)
             return token(subject,**values)
-        assert request(bearer=production_token())["id"]==alpha
-        request(bearer=token(email_verified=True),expected=401)
+        assert request(bearer=production_token())["id"]==beta
+        request(bearer=token("beta",email_verified=True),expected=401)
         now=int(time.time())
         for invalid in (production_token(iat=now+60,exp=now+120),
                         production_token(iat=None),production_token(exp=now+121,iat=now)):
