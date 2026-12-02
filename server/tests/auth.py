@@ -936,6 +936,9 @@ def verification_tests(env, valid, path, random_path, revision):
     case=report(report_path,body)
     assert case["state"]=="open" and case["version"]==0 and case["reporterId"]==beta
     assert report(report_path,body,expected=200)==case
+    assert request("/api/v1/reports",beta_token)["items"]==[case]
+    assert request("/api/v1/reports",valid)["items"]==[]
+    assert request("/api/v1/reports?after="+report_id,beta_token)["items"]==[]
     report(report_path,dict(body,reason="Different"),expected=409)
     report("/api/v1/reports/"+str(uuid.uuid4()),body,expected=409)
     request(report_path,valid,404)

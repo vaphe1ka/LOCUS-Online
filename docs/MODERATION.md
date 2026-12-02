@@ -100,3 +100,9 @@ Selected maps expose MODERATE SET and other player profiles expose MODERATE.
 Use the reason field and the authorized actions. A server rejection always
 wins over local button visibility (for example map-owner score review or
 privileged-account suspension). Refresh after an ambiguous response.
+
+Players can report a selected map, profile or public score in ONLINE. The
+worker creates one cryptographic request UUID; an ambiguous response is
+reconciled by reading that UUID (never resending a write automatically).
+MY REPORTS shows the account's own cases and supports the single appeal.
+The server remains authoritative for admission limits and case transitions.

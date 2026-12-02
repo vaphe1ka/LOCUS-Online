@@ -29,6 +29,7 @@ internal static class ReportApi
     internal static void Map(WebApplication app)
     {
         var reports=app.MapGroup("/api/v1/reports").RequireAuthorization(PlayerAuth.Policy);
+        reports.MapGet("",OwnListAsync);
         reports.MapPut("/{id:guid}",SubmitAsync);
         reports.MapGet("/{id:guid}",OwnGetAsync);
         reports.MapPut("/{id:guid}/appeal",AppealAsync);
@@ -110,6 +111,21 @@ internal static class ReportApi
         var result=await OneAsync(q,ct);
         if(result is null)return Results.Conflict();
         await tx.CommitAsync(ct);return Results.Created("/api/v1/reports/"+id.ToString("D"),result);
+    }
+
+    private static async Task<IResult> OwnListAsync(Guid? after,int? limit,CurrentPlayer actor,NpgsqlDataSource db,CancellationToken ct)
+    {
+        var count=limit??50;if(count is <1 or >100||after==Guid.Empty)return Results.BadRequest();
+        await using var c=await db.OpenConnectionAsync(ct);await using var tx=await c.BeginTransactionAsync(ct);
+        if(!await ActiveAsync(c,tx,actor,ct))return Results.Forbid();
+        await using var q=Command(c,tx,$"""
+            SELECT {Columns} FROM player_reports WHERE reporter_id=@owner
+                AND (NOT @hasAfter OR request_id>@after) ORDER BY request_id LIMIT @limit
+            """,("owner",actor.Value!.Id),("hasAfter",after.HasValue),("after",after??Guid.Empty),("limit",count+1));
+        var items=new List<Case>(count+1);
+        await using(var rows=await q.ExecuteReaderAsync(ct))while(await rows.ReadAsync(ct))items.Add(Read(rows));
+        var more=items.Count>count;if(more)items.RemoveAt(count);
+        await tx.CommitAsync(ct);return Results.Ok(new{items,next=more?items[^1].RequestId:(Guid?)null});
     }
 
     private static async Task<IResult> OwnGetAsync(Guid id,CurrentPlayer actor,NpgsqlDataSource db,CancellationToken ct)

@@ -1327,6 +1327,16 @@ paths:
       responses:
         '200': {description: Pending and Qualified current competitions in stable competition-ID order}
         '403': {description: Reviewer or moderator required}
+  /api/v1/reports:
+    get:
+      summary: Private own report list, ordered by request UUID
+      security: [{PlayerBearer: []}]
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - {name: after, in: query, schema: {type: string, format: uuid}}
+      responses:
+        '200': {description: Own report page}
+        '403': {description: Active account required}
   /api/v1/reports/{id}:
     put:
       summary: Submit an idempotent private report by request UUID
