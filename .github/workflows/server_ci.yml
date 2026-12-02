@@ -64,6 +64,9 @@ jobs:
           bash -n infra/dev/stand.sh
           python3 server/tests/dev_bootstrap.py
           python3 server/tests/backup_manifest.py
+          python3 -m venv build/protocol-check
+          build/protocol-check/bin/python -m pip install --disable-pip-version-check PyYAML==6.0.2
+          build/protocol-check/bin/python server/tests/openapi_contract.py
       - name: Build backend
         run: dotnet build server/Locus.Server.csproj -c Release
       - name: Build real worker
