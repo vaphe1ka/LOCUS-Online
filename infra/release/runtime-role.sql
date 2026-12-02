@@ -3,14 +3,23 @@
 -- role memberships. No password is accepted or stored by this script.
 -- psql -X -v ON_ERROR_STOP=1 -v runtime_role=locus_api -f runtime-role.sql
 \set ON_ERROR_STOP on
+\if :{?runtime_profile}
+\else
+\set runtime_profile combined
+\endif
 BEGIN;
 SELECT set_config('locus.runtime_role', :'runtime_role', true);
+SELECT set_config('locus.runtime_profile', :'runtime_profile', true);
 DO $grant$
 DECLARE
     runtime_name text := current_setting('locus.runtime_role');
+    profile text := current_setting('locus.runtime_profile');
     runtime_oid oid;
     rel record;
 BEGIN
+    IF profile NOT IN ('api','scheduler','combined') THEN
+        RAISE EXCEPTION 'Unknown LOCUS runtime profile';
+    END IF;
     SELECT oid INTO runtime_oid FROM pg_roles
     WHERE rolname=runtime_name AND rolcanlogin AND NOT rolsuper
       AND NOT rolcreatedb AND NOT rolcreaterole AND NOT rolreplication AND NOT rolbypassrls;
@@ -33,12 +42,28 @@ BEGIN
     EXECUTE format('GRANT USAGE ON SCHEMA public TO %I',runtime_name);
     EXECUTE format('REVOKE ALL ON ALL TABLES IN SCHEMA public FROM %I',runtime_name);
     EXECUTE format('REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM %I',runtime_name);
+    -- Table-level REVOKE does not clear separately granted column ACLs.
+    FOR rel IN SELECT c.relname,a.attname FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+        JOIN pg_attribute a ON a.attrelid=c.oid
+        WHERE n.nspname='public' AND c.relkind IN ('r','p','v','m')
+            AND a.attnum>0 AND NOT a.attisdropped
+    LOOP
+        EXECUTE format('REVOKE ALL (%I) ON TABLE public.%I FROM %I',rel.attname,rel.relname,runtime_name);
+    END LOOP;
     -- Current schema only. Reapply explicitly after each migration; views
     -- are read-only and the append-only checksum manifest is read-only.
     FOR rel IN SELECT c.relname,c.relkind FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
         WHERE n.nspname='public' AND c.relkind IN ('r','p','v','m','S')
     LOOP
-        IF rel.relkind='S' THEN
+        IF profile='api' AND rel.relname='worker_daemon_binding' THEN
+            CONTINUE;
+        ELSIF profile='scheduler' AND (rel.relname IN
+            ('player_identities','account_invitations','privacy_requests','privacy_requests_sequence_seq',
+             'player_capabilities','moderation_audit','moderation_audit_id_seq')) THEN
+            CONTINUE;
+        ELSIF rel.relname='worker_daemon_binding' THEN
+            EXECUTE format('GRANT SELECT, UPDATE(mode) ON TABLE public.worker_daemon_binding TO %I',runtime_name);
+        ELSIF rel.relkind='S' THEN
             EXECUTE format('GRANT USAGE, SELECT ON SEQUENCE public.%I TO %I',rel.relname,runtime_name);
         ELSIF rel.relkind IN ('r','p') AND rel.relname<>'schema_migrations' THEN
             EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.%I TO %I',rel.relname,runtime_name);
