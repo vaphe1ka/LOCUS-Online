@@ -69,6 +69,17 @@ try:
     start(runtime,False)
 finally:
     sql(f"REVOKE UPDATE ON schema_migrations FROM {role}")
+# A table-level privilege test alone misses a column-only ACL.
+sql(f"GRANT UPDATE(checksum) ON schema_migrations TO {role}")
+try:
+    start(runtime,False)
+finally:
+    sql(f"REVOKE UPDATE(checksum) ON schema_migrations FROM {role}")
+sql(f"GRANT SELECT(display_name) ON players TO {role} WITH GRANT OPTION")
+try:
+    start(runtime,False)
+finally:
+    sql(f"REVOKE GRANT OPTION FOR SELECT(display_name) ON players FROM {role}")
 sql(f"GRANT pg_read_all_data TO {role}")
 try:
     start(runtime,False)
