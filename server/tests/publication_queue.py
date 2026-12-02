@@ -232,4 +232,34 @@ assert sql(f"SELECT state FROM publication_jobs WHERE id='{referenced['id']}'") 
 retained = invoke("object", "reference-audit")
 assert retained["referencedObjects"] == after_ref["referencedObjects"]
 assert blob_path.exists()
+
+# Legacy replay records have a digest but no recorded byte length. Their
+# existing bytes are still references, not unowned GC candidates.
+legacy_path = root / "legacy-replay-audit"
+legacy_path.write_bytes(uuid.uuid4().bytes)
+legacy_digest, legacy_bytes = put(legacy_path)
+legacy_id = str(uuid.uuid4())
+legacy_revision = sql("SELECT id FROM revisions ORDER BY id LIMIT 1")
+legacy_baseline = invoke("object", "reference-audit")
+sql(f"""INSERT INTO attempts(id,player_id,revision_id,idempotency_key,rate_percent,
+    mod_flags,mod_seed,judgement_version,replay_key,replay_sha256,received_at,state)
+    VALUES ('{legacy_id}','{owner}','{legacy_revision}','{uuid.uuid4()}',100,0,0,1,
+    'sha256/{legacy_digest}','{legacy_digest}',now(),'legacy')""")
+legacy_object = store / legacy_digest[:2] / legacy_digest
+legacy_backup = root / "legacy-replay-backup"
+try:
+    legacy_ref = invoke("object", "reference-audit")
+    assert legacy_ref["referencedObjects"] == legacy_baseline["referencedObjects"] + 1
+    assert legacy_ref["unreferencedObjects"] == legacy_baseline["unreferencedObjects"] - 1
+    assert legacy_ref["sizeMismatches"] == legacy_baseline["sizeMismatches"]
+    legacy_object.rename(legacy_backup)
+    missing_legacy = invoke("object", "reference-audit")
+    assert missing_legacy["missingRequired"] == legacy_ref["missingRequired"]
+    assert missing_legacy["missingOptional"] == legacy_ref["missingOptional"] + 1
+finally:
+    if legacy_backup.exists():
+        legacy_backup.rename(legacy_object)
+    sql(f"DELETE FROM attempts WHERE id='{legacy_id}'")
+    legacy_object.unlink()
+
 print("Durable publication queue passed.")
