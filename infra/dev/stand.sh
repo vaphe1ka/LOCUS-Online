@@ -72,7 +72,7 @@ export LOCUS_DEV_ROOT="$root"
 # mutations, including the foreground API and scheduler after exec.
 # Direct dotnet, Docker and SQL commands are outside this private contract.
 case "${1:-help}" in
-    prepare|services|storage|migrate|ranking|refresh-ranking|provision|demo|api|scheduler|object|stop-services|stop-identity|unmount)
+    prepare|services|storage|migrate|ranking|refresh-ranking|provision|invitations|privacy|demo|api|scheduler|object|stop-services|stop-identity|unmount)
         private_dir "$root"
         exec 8<"$root"
         flock -sn 8 || die "Offline stand maintenance active."
