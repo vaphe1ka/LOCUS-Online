@@ -91,3 +91,29 @@ This is a live sweep, not a snapshot: a concurrent insertion behind a cursor
 is covered by the next sweep. Unknown shard layout fails closed; pending files
 are ignored. A failed digest is a repair/restore signal, not authorization to
 replace or delete the object. No database or network connection is needed.
+
+### Explicit orphan quarantine and sweep (private single host)
+
+`object quarantine-orphans` and `object sweep-orphans` are dry runs by
+default. Add `--apply` to move/delete at most 256 eligible files per command.
+Only canonical objects with no retained SQL reference and a modification time
+at least 24 hours old may enter quarantine. The atomic same-shard rename
+records a separate UTC quarantine timestamp; only unreferenced quarantined
+objects at least seven days old may be swept. Each pass takes exclusive root
+ownership, re-reads every historical reference and validates the full layout
+before any mutation. Missing required objects, conflicting lengths or size
+mismatches block all mutation. A newly referenced quarantine object is never
+swept, even if the reference is optional. No history or retained job/replay
+row is removed; quota retention policy is separate.
+
+`object restore-orphan SHA256` verifies the quarantined bytes, then restores
+the canonical name without replacing an existing object. Ambiguous copies
+fail closed. Inventory includes quarantine bytes separately; scrub checks
+canonical objects only. Quarantine does not free capacity; sweep reports
+logical bytes removed. Use trusted clocks and a private filesystem; do not
+run direct SQL or separate operator put/enqueue workflows concurrently with
+maintenance. Use `publication-queue enqueue-file PLAYER REQUEST PATH SHA256
+BYTES` to protect the full private put-to-reference interval; the stand uses
+this command. Ordinary HTTP and worker writes already hold shared ownership.
+This layout adds private quarantine names; use only the updated server tools
+against a root containing them. No client, HTTP or replay format changes.

@@ -147,8 +147,7 @@ case "${1:-help}" in
         [[ -f "$archive" && ! -L "$archive" ]] || die "Incomplete demo generation; inspect $demo."
         digest="$(sha256sum "$archive" | cut -d ' ' -f 1)"
         bytes="$(stat -c %s "$archive")"
-        dotnet "$dll" object put "$archive" "$digest" "$bytes"
-        dotnet "$dll" publication-queue enqueue "$player" "$LOCUS_DEV_DEMO_REQUEST" "$digest" "$bytes"
+        dotnet "$dll" publication-queue enqueue-file "$player" "$LOCUS_DEV_DEMO_REQUEST" "$archive" "$digest" "$bytes"
         printf 'Player UUID: %s\nLogin file: %s\nStart scheduler and API in two terminals.\n' "$player" "$bootstrap/login.txt"
         ;;
 
@@ -218,8 +217,7 @@ case "${1:-help}" in
         archive="$demo/online-test.locuspack"
         digest="$(sha256sum "$archive" | cut -d ' ' -f 1)"
         bytes="$(stat -c %s "$archive")"
-        dotnet "$dll" object put "$archive" "$digest" "$bytes"
-        dotnet "$dll" publication-queue enqueue "$2" "$(cat /proc/sys/kernel/random/uuid)" "$digest" "$bytes"
+        dotnet "$dll" publication-queue enqueue-file "$2" "$(cat /proc/sys/kernel/random/uuid)" "$archive" "$digest" "$bytes"
         printf 'Playable source pack: %s\n' "$archive"
         ;;
     api)
@@ -247,10 +245,10 @@ case "${1:-help}" in
         exec dotnet "$dll" queues run "$stage" "$input"
         ;;
     object)
-        [[ $# -ge 2 ]] || die "Usage: stand.sh object inventory|reference-audit|reap-pending|scrub ..."
+        [[ $# -ge 2 ]] || die "Usage: stand.sh object inventory|reference-audit|reap-pending|scrub|quarantine-orphans|sweep-orphans|restore-orphan ..."
         case "$2" in
-            reference-audit) db_env ;;
-            inventory|reap-pending|scrub) ;;
+            reference-audit|quarantine-orphans|sweep-orphans) db_env ;;
+            inventory|reap-pending|scrub|restore-orphan) ;;
             *) die "Unsupported maintenance command." ;;
         esac
         exec dotnet "$dll" object "${@:2}"

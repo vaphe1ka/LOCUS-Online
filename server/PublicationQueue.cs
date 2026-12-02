@@ -292,6 +292,19 @@ internal static class PublicationQueue
             throw new InvalidOperationException("Database schema not ready.");
         switch (args)
         {
+            case ["enqueue-file", var filePlayer, var fileRequest, var path, var fileHash, var fileBytes]:
+            {
+                var digest = new WorkerContract.Digest(long.Parse(fileBytes, NumberStyles.None, CultureInfo.InvariantCulture), fileHash);
+                var store = FileBlobStore.Open(Environment.GetEnvironmentVariable("LOCUS_OBJECT_ROOT"));
+                using var references = store.TryLockIngress(exclusive: false) ??
+                    throw new IOException("Object store maintenance active.");
+                var source = WorkerContainer.SafePath(path,false);
+                store.RequireSeparate(source);
+                var blob = await PackageStorage.PutFileAsync(store,source,digest,token);
+                WorkerProcess.Write(await EnqueueAsync(db, Guid.ParseExact(filePlayer,"D"),
+                    Guid.ParseExact(fileRequest,"D"),blob,token));
+                return 0;
+            }
             case ["enqueue", var player, var request, var hash, var bytes]:
             {
                 var digest = new WorkerContract.Digest(long.Parse(bytes, NumberStyles.None, CultureInfo.InvariantCulture), hash);

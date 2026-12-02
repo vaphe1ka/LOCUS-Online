@@ -1,9 +1,10 @@
+using System.Globalization;
 using Npgsql;
 
 namespace Locus.Server;
 
-// Pending files are never referenced by a DB row or content key. Keep this
-// maintenance separate from future reference-aware committed-object GC.
+// All destructive operations validate the bounded layout and hold exclusive
+// root ownership. Committed content additionally requires a fresh DB reference scan.
 internal static class StorageMaintenance
 {
     private const int MaxEntries = 1_000_000;
@@ -12,7 +13,8 @@ internal static class StorageMaintenance
 
     internal sealed record Inventory(bool Busy, long Objects, long ObjectBytes,
         long Pending, long PendingBytes, long ReclaimablePending, long ReclaimablePendingBytes,
-        long Removed, long RemovedBytes, long CapacityBytes, long FreeBytes);
+        long Removed, long RemovedBytes, long CapacityBytes, long FreeBytes,
+        long Quarantined, long QuarantinedBytes);
 
     private static bool Hex(string value, int length) =>
         value.Length == length && value.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f');
@@ -20,15 +22,17 @@ internal static class StorageMaintenance
     internal static Inventory Inspect(FileBlobStore store, bool apply, CancellationToken ct)
     {
         using var lease = store.TryLockIngress(exclusive: true);
-        if (lease is null) return new(true, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+        if (lease is null) return new(true, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
         return Scan(store, apply, ct);
     }
 
     private static Inventory Scan(FileBlobStore store, bool apply, CancellationToken ct,
-        Action<string,long>? visitObject = null)
+        Action<string,long>? visitObject = null,
+        Action<string,string,long,long>? visitQuarantine = null)
     {
         var cutoff = DateTime.UtcNow - Grace;
         long objects = 0, objectBytes = 0, pending = 0, pendingBytes = 0;
+        long quarantined = 0, quarantinedBytes = 0;
         long reclaimable = 0, reclaimableBytes = 0, removed = 0, removedBytes = 0;
         var batch = new List<(string Path, long Bytes)>(BatchSize);
         var shards = 0;
@@ -42,7 +46,7 @@ internal static class StorageMaintenance
             foreach (var path in Directory.EnumerateFileSystemEntries(shard))
             {
                 ct.ThrowIfCancellationRequested();
-                if (objects + pending >= MaxEntries)
+                if (objects + pending + quarantined >= MaxEntries)
                     throw new IOException("Object inventory entry budget exceeded.");
                 var name = Path.GetFileName(path);
                 if (name.StartsWith(".pending-", StringComparison.Ordinal) && Hex(name[9..], 32))
@@ -56,6 +60,13 @@ internal static class StorageMaintenance
                         reclaimableBytes += bytes;
                         if (apply && batch.Count < BatchSize) batch.Add((path, bytes));
                     }
+                }
+                else if (TryQuarantineName(name, prefix, out var digest, out var marked))
+                {
+                    var bytes = LinuxPrivateFiles.RegularSize(path, BlobReference.MaxBytes, stored: true);
+                    quarantined++;
+                    quarantinedBytes += bytes;
+                    visitQuarantine?.Invoke(path, digest, bytes, marked);
                 }
                 else
                 {
@@ -82,7 +93,8 @@ internal static class StorageMaintenance
         foreach (var shard in changed) LinuxPrivateFiles.SyncDirectory(shard);
         var volume = new DriveInfo(store.Root);
         return new(false, objects, objectBytes, pending, pendingBytes,
-            reclaimable, reclaimableBytes, removed, removedBytes, volume.TotalSize, volume.AvailableFreeSpace);
+            reclaimable, reclaimableBytes, removed, removedBytes, volume.TotalSize, volume.AvailableFreeSpace,
+            quarantined, quarantinedBytes);
     }
 
     internal sealed record Audit(bool Busy, Inventory? Inventory, int ReferenceDigests,
@@ -90,16 +102,18 @@ internal static class StorageMaintenance
         int MissingRequired, int MissingOptional, int SizeMismatches, int ConflictingDigests,
         IReadOnlyList<string> MissingRequiredSample, IReadOnlyList<string> UnreferencedSample);
 
-    // All historical publications and retained attempts/jobs protect their
-    // existing bytes, even if withdrawn, suspended or terminal. A failed
-    // upload may legitimately have no committed object, unlike queued work.
-    // Dry run only: never convert this snapshot into a deletion plan.
-    internal static async Task<Audit> AuditAsync(FileBlobStore store, NpgsqlDataSource db, CancellationToken ct)
+    private sealed record ContentReference(long? Minimum, long? Maximum, bool Required)
     {
-        using var lease = store.TryLockIngress(exclusive: true);
-        if (lease is null) return new(true,null,0,0,0,0,0,0,0,0,0,[],[]);
-        var refs = new Dictionary<string,(long? Minimum,long? Maximum,bool Required)>(StringComparer.Ordinal);
-        var conflicts = 0;
+        internal bool Matches(long bytes) => Minimum is null || (bytes == Minimum && bytes == Maximum);
+    }
+
+    // All historical publications and retained attempts/jobs protect their
+    // existing bytes, even if withdrawn, suspended or terminal. Call only
+    // under exclusive root ownership; new references cannot race this scan.
+    private static async Task<Dictionary<string,ContentReference>> ReadReferencesAsync(
+        NpgsqlDataSource db, CancellationToken ct)
+    {
+        var refs = new Dictionary<string,ContentReference>(StringComparer.Ordinal);
         await using (var connection = await db.OpenConnectionAsync(ct))
         await using (var tx = await connection.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, ct))
         {
@@ -126,13 +140,21 @@ internal static class StorageMaintenance
                     long? maximum = rows.IsDBNull(2) ? null : rows.GetInt64(2);
                     if (!Hex(digest,64) || minimum is < 1 || maximum is > BlobReference.MaxBytes)
                         throw new IOException("Invalid retained content identity.");
-                    if (minimum != maximum) conflicts++;
                     var required = rows.GetBoolean(3);
                     if (required && minimum is null) throw new IOException("Required content length missing.");
-                    refs.Add(digest, (minimum, maximum, required));
+                    refs.Add(digest, new(minimum, maximum, required));
                 }
             await tx.CommitAsync(ct);
         }
+        return refs;
+    }
+
+    internal static async Task<Audit> AuditAsync(FileBlobStore store, NpgsqlDataSource db, CancellationToken ct)
+    {
+        using var lease = store.TryLockIngress(exclusive: true);
+        if (lease is null) return new(true,null,0,0,0,0,0,0,0,0,0,[],[]);
+        var refs = await ReadReferencesAsync(db, ct);
+        var conflicts = refs.Values.Count(r => r.Minimum != r.Maximum);
         var referenceCount = refs.Count;
         long referenced = 0, referencedBytes = 0, unreferenced = 0, unreferencedBytes = 0;
         var mismatches = 0;
@@ -145,8 +167,7 @@ internal static class StorageMaintenance
                 referencedBytes += bytes;
                 // Legacy attempts retained a digest but no byte length. They
                 // still protect existing bytes; only known lengths can disagree.
-                if (reference.Minimum is not null &&
-                    (bytes != reference.Minimum || bytes != reference.Maximum)) mismatches++;
+                if (!reference.Matches(bytes)) mismatches++;
             }
             else
             {
@@ -160,6 +181,131 @@ internal static class StorageMaintenance
             missing, refs.Count-missing, mismatches, conflicts,
             refs.Where(entry => entry.Value.Required).Take(32).Select(entry => entry.Key).ToArray(),
             unreferencedSample.AsReadOnly());
+    }
+
+    private const string QuarantinePrefix = ".quarantine-";
+    private static readonly TimeSpan OrphanGrace = TimeSpan.FromDays(1);
+    private static readonly TimeSpan QuarantineGrace = TimeSpan.FromDays(7);
+
+    private static bool TryQuarantineName(string name, string shard, out string digest, out long marked)
+    {
+        digest = "";
+        marked = 0;
+        if (!name.StartsWith(QuarantinePrefix, StringComparison.Ordinal)) return false;
+        // Name contains the exact digest and the UTC ticks of the atomic move,
+        // not the object's potentially much older modification timestamp.
+        var body = name[QuarantinePrefix.Length..];
+        if (body.Length != 84 || body[64] != '-' || !Hex(body[..64], 64) ||
+            !body.StartsWith(shard, StringComparison.Ordinal) ||
+            !long.TryParse(body.AsSpan(65), NumberStyles.None, CultureInfo.InvariantCulture, out marked) ||
+            marked <= 0 || marked > DateTime.MaxValue.Ticks)
+            throw new IOException("Invalid quarantine identity.");
+        digest = body[..64];
+        return true;
+    }
+
+    internal sealed record OrphanResult(bool Busy, bool Blocked, bool Apply, string Phase,
+        long Eligible, long EligibleBytes, long Changed, long ChangedBytes,
+        int MissingRequired, int SizeMismatches, int ConflictingDigests, long ProtectedQuarantine,
+        IReadOnlyList<string> Sample);
+
+    // Explicit operator command. Never delete referenced content, including
+    // optional/legacy references; repeat SQL + filesystem validation before
+    // each batch. No destructive operation follows a stale exported manifest.
+    internal static async Task<OrphanResult> CollectOrphansAsync(FileBlobStore store,
+        NpgsqlDataSource db, bool sweep, bool apply, CancellationToken ct)
+    {
+        var phase = sweep ? "sweep" : "quarantine";
+        using var lease = store.TryLockIngress(exclusive: true);
+        if (lease is null) return new(true,false,apply,phase,0,0,0,0,0,0,0,0,[]);
+        var refs = await ReadReferencesAsync(db, ct);
+        var missing = refs.Where(x => x.Value.Required).Select(x => x.Key).ToHashSet(StringComparer.Ordinal);
+        var conflicts = refs.Values.Count(r => r.Minimum != r.Maximum);
+        var now = DateTime.UtcNow;
+        long eligible = 0, eligibleBytes = 0, protectedQuarantine = 0;
+        var mismatches = 0;
+        var batch = new List<(string Path,string Digest,long Bytes)>(BatchSize);
+        void Candidate(string path, string digest, long bytes)
+        {
+            eligible++;
+            eligibleBytes += bytes;
+            if (batch.Count < BatchSize) batch.Add((path,digest,bytes));
+        }
+        Scan(store, false, ct, (digest,bytes) =>
+        {
+            if (refs.TryGetValue(digest, out var reference))
+            {
+                missing.Remove(digest);
+                if (!reference.Matches(bytes)) mismatches++;
+                return;
+            }
+            if (sweep) return;
+            var path = Path.Combine(store.Root, digest[..2], digest);
+            if (File.GetLastWriteTimeUtc(path) <= now - OrphanGrace)
+                Candidate(path,digest,bytes);
+        }, (path,digest,bytes,marked) =>
+        {
+            if (refs.ContainsKey(digest))
+            {
+                protectedQuarantine++;
+                return;
+            }
+            if (sweep && marked <= (now - QuarantineGrace).Ticks)
+                Candidate(path,digest,bytes);
+        });
+        var blocked = missing.Count != 0 || mismatches != 0 || conflicts != 0;
+        long changed = 0, changedBytes = 0;
+        if (apply && !blocked)
+        {
+            foreach (var item in batch)
+            {
+                ct.ThrowIfCancellationRequested();
+                var shard = Path.GetDirectoryName(item.Path)!;
+                if (sweep) File.Delete(item.Path);
+                else
+                {
+                    var target = Path.Combine(shard, QuarantinePrefix + item.Digest + "-" +
+                        now.Ticks.ToString("D19", CultureInfo.InvariantCulture));
+                    if (!LinuxPrivateFiles.Publish(item.Path,target))
+                        throw new IOException("Quarantine destination already exists.");
+                }
+                LinuxPrivateFiles.SyncDirectory(shard);
+                changed++;
+                changedBytes += item.Bytes;
+            }
+        }
+        return new(false,blocked,apply,phase,eligible,eligibleBytes,changed,changedBytes,
+            missing.Count,mismatches,conflicts,protectedQuarantine,
+            batch.Take(32).Select(x => x.Digest).ToArray());
+    }
+
+    // Restore is explicit and verifies the actual content before moving it.
+    // Never replace an active object or choose between ambiguous copies.
+    internal static async Task<BlobReference> RestoreOrphanAsync(FileBlobStore store,
+        string digest, CancellationToken ct)
+    {
+        if (!Hex(digest,64)) throw new ArgumentException("Invalid quarantine digest.");
+        using var lease = store.TryLockIngress(exclusive: true) ??
+            throw new IOException("Object store busy.");
+        string? found = null;
+        long size = 0;
+        Scan(store,false,ct,visitQuarantine:(path,key,bytes,_) =>
+        {
+            if (key != digest) return;
+            if (found is not null) throw new IOException("Multiple quarantine copies.");
+            found = path;
+            size = bytes;
+        });
+        if (found is null) throw new IOException("Quarantine object missing.");
+        var expected = new WorkerContract.Digest(size,digest);
+        var reference = BlobReference.FromDigest(expected);
+        await using (var verified = await FileBlobStore.OpenVerifiedPathAsync(found,reference,ct)) { }
+        ct.ThrowIfCancellationRequested();
+        var shard = Path.GetDirectoryName(found)!;
+        if (!LinuxPrivateFiles.Publish(found,Path.Combine(shard,digest)))
+            throw new IOException("Active object already exists.");
+        LinuxPrivateFiles.SyncDirectory(shard);
+        return reference;
     }
 
     internal sealed record ScrubPage(bool Busy, string Shard, string? Next,
@@ -198,6 +344,7 @@ internal static class StorageMaintenance
             // Writers may create/remove a pending name during this scan.
             if (name.StartsWith(".pending-", StringComparison.Ordinal) && Hex(name[9..], 32))
                 continue;
+            if (TryQuarantineName(name,prefix,out _,out _)) continue;
             if (!Hex(name, 64) || !name.StartsWith(prefix, StringComparison.Ordinal))
                 throw new IOException("Unexpected object store entry.");
             if (after is not null && string.CompareOrdinal(name, after) <= 0) continue;

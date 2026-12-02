@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import time
 import uuid
 
 dll, root = map(lambda s: Path(s).resolve(), sys.argv[1:3])
@@ -262,4 +263,69 @@ finally:
     sql(f"DELETE FROM attempts WHERE id='{legacy_id}'")
     legacy_object.unlink()
 
+# Quarantine only unreferenced aged bytes, and never sweep until the
+# independent quarantine grace has elapsed. The old timestamp is a fixture.
+gc_source = root / "gc-orphan"
+gc_source.write_bytes(uuid.uuid4().bytes)
+gc_hash, gc_bytes = put(gc_source)
+gc_path = store / gc_hash[:2] / gc_hash
+os.utime(gc_path, (time.time()-172800, time.time()-172800))
+gc_dry = invoke("object","quarantine-orphans")
+assert not gc_dry["blocked"] and gc_dry["eligible"] >= 1 and gc_dry["changed"] == 0
+assert gc_path.exists()
+gc_apply = invoke("object","quarantine-orphans","--apply")
+assert not gc_apply["blocked"] and gc_apply["changed"] >= 1 and not gc_path.exists()
+quarantined = list(gc_path.parent.glob(".quarantine-"+gc_hash+"-*"))
+assert len(quarantined) == 1
+assert invoke("object","inventory")["quarantined"] >= 1
+assert invoke("object","sweep-orphans")["eligible"] == 0
+assert invoke("object","restore-orphan",gc_hash)["bytes"] == gc_bytes
+assert gc_path.read_bytes() == gc_source.read_bytes() and not quarantined[0].exists()
+# Re-quarantine and age the quarantine timestamp, not the file mtime.
+os.utime(gc_path, (time.time()-172800, time.time()-172800))
+assert invoke("object","quarantine-orphans","--apply")["changed"] >= 1
+quarantined = next(gc_path.parent.glob(".quarantine-"+gc_hash+"-*"))
+old_ticks = int((time.time()-8*86400)*10_000_000) + 621355968000000000
+aged = gc_path.parent / f".quarantine-{gc_hash}-{old_ticks:019d}"
+quarantined.rename(aged)
+assert invoke("object","sweep-orphans")["eligible"] >= 1 and aged.exists()
+# A newly retained optional reference must protect quarantined bytes,
+# even though the canonical object is absent.
+guard_id = str(uuid.uuid4())
+sql(f"""INSERT INTO attempts(id,player_id,revision_id,idempotency_key,rate_percent,
+    mod_flags,mod_seed,judgement_version,replay_key,replay_sha256,received_at,state)
+    VALUES ('{guard_id}','{owner}','{legacy_revision}','{uuid.uuid4()}',100,0,0,1,
+    'sha256/{gc_hash}','{gc_hash}',now(),'legacy')""")
+try:
+    protected = invoke("object","sweep-orphans","--apply")
+    assert protected["protectedQuarantine"] >= 1 and aged.exists()
+finally:
+    sql(f"DELETE FROM attempts WHERE id='{guard_id}'")
+# Missing required bytes block the whole mutation.
+blob_path.rename(backup)
+try:
+    blocked = invoke("object","sweep-orphans","--apply")
+    # The earlier rejected job is optional; use a guaranteed live archive instead.
+finally:
+    backup.rename(blob_path)
+live_hash, live_size = good
+live_path = store / live_hash[:2] / live_hash
+live_backup = root / "gc-live-backup"
+live_path.rename(live_backup)
+try:
+    blocked = invoke("object","sweep-orphans","--apply")
+    assert blocked["blocked"] and blocked["changed"] == 0 and aged.exists()
+finally:
+    live_backup.rename(live_path)
+swept = invoke("object","sweep-orphans","--apply")
+assert not swept["blocked"] and swept["changed"] >= 1 and swept["changedBytes"] >= gc_bytes
+assert not aged.exists() and not gc_path.exists()
+# Atomic private file admission protects the put-to-reference interval.
+atomic_source = root / "atomic-enqueue-file"
+atomic_source.write_bytes(uuid.uuid4().bytes)
+atomic_hash = hashlib.sha256(atomic_source.read_bytes()).hexdigest()
+atomic_job = invoke("publication-queue","enqueue-file",owner,str(uuid.uuid4()),
+                    atomic_source,atomic_hash,atomic_source.stat().st_size)
+assert atomic_job["state"] == "queued"
+assert run()["id"] == atomic_job["id"]
 print("Durable publication queue passed.")

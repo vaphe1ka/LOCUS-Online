@@ -118,7 +118,11 @@ internal sealed class FileBlobStore : IBlobStore
         ct.ThrowIfCancellationRequested();
         var shard = Shard(reference);
         LinuxPrivateFiles.RequirePrivateDirectory(shard);
-        var path = Path.Combine(shard, reference.Sha256);
+        return await OpenVerifiedPathAsync(Path.Combine(shard, reference.Sha256), reference, ct);
+    }
+
+    internal static async Task<Stream> OpenVerifiedPathAsync(string path, BlobReference reference, CancellationToken ct)
+    {
         if (LinuxPrivateFiles.RegularSize(path, reference.Bytes, stored: true) != reference.Bytes)
             throw new IOException("Stored object length mismatch.");
         var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read,

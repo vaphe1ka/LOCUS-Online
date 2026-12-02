@@ -80,6 +80,28 @@ internal static class PackageStorage
                 args.Length == 3 ? args[2] : null, scrubBudget.Token));
             return 0;
         }
+        if (args.Length is 1 or 2 && args[0] is "quarantine-orphans" or "sweep-orphans")
+        {
+            if (args.Length == 2 && args[1] != "--apply")
+                throw new ArgumentException("Expected --apply.");
+            var gcStore = FileBlobStore.Open(Environment.GetEnvironmentVariable("LOCUS_OBJECT_ROOT"));
+            using var gcBudget = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            gcBudget.CancelAfter(TimeSpan.FromMinutes(2));
+            await using var gcDb = Database.Connect(Environment.GetEnvironmentVariable("ConnectionStrings__Locus"));
+            if (!await Database.ReadyAsync(gcDb,gcBudget.Token)) throw new InvalidOperationException("Database schema not ready.");
+            var result = await StorageMaintenance.CollectOrphansAsync(gcStore,gcDb,
+                args[0] == "sweep-orphans", args.Length == 2, gcBudget.Token);
+            WorkerProcess.Write(result);
+            return 0;
+        }
+        if (args is ["restore-orphan", var orphanDigest])
+        {
+            var gcStore = FileBlobStore.Open(Environment.GetEnvironmentVariable("LOCUS_OBJECT_ROOT"));
+            using var gcBudget = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            gcBudget.CancelAfter(TimeSpan.FromMinutes(2));
+            WorkerProcess.Write(await StorageMaintenance.RestoreOrphanAsync(gcStore,orphanDigest,gcBudget.Token));
+            return 0;
+        }
         if (args is ["reference-audit"])
         {
             var auditStore = FileBlobStore.Open(Environment.GetEnvironmentVariable("LOCUS_OBJECT_ROOT"));
