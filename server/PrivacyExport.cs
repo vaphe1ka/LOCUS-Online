@@ -67,6 +67,7 @@ internal static class PrivacyExport
 
     internal static async Task<int> WriteAsync(NpgsqlDataSource db,Guid request,string output,CancellationToken ct)
     {
+        if(!OperatingSystem.IsLinux())throw new PlatformNotSupportedException("Private metadata export requires Linux.");
         if(request==Guid.Empty||!Path.IsPathFullyQualified(output)||Path.GetFullPath(output)!=output||
             Path.GetExtension(output)!=".json")
             throw new ArgumentException("Expected a new absolute JSON output path.");
