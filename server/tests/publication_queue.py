@@ -385,9 +385,11 @@ try:
     assert (store / raw_hash[:2] / raw_hash).exists()
 finally:
     sql(f"DELETE FROM attempts WHERE id='{attempt_id}'")
-# SIGTERM is the normal systemd stop signal. Hold the ranking transaction
-# lock while the first real publication reaches running. The signal must
-# drain that claim, leave the second queued, and release all scratch locks.
+# SIGTERM is the normal systemd stop signal. Fence publication writes,
+# not the shared ranking/ingress advisory lock: startup ingress maintenance
+# also needs that lock before any job can be claimed. A SHARE table lock
+# permits reads but blocks the publication transaction's INSERT/UPDATE.
+# Drain the first claim, leave the second queued and release scratch locks.
 draining = enqueue(owner,str(uuid.uuid4()),good)
 next_job = enqueue(owner,str(uuid.uuid4()),good)
 locker = subprocess.Popen(["psql","-X","-qAt","-v","ON_ERROR_STOP=1",
@@ -395,15 +397,15 @@ locker = subprocess.Popen(["psql","-X","-qAt","-v","ON_ERROR_STOP=1",
     stdout=subprocess.PIPE,text=True)
 supervisor=None
 try:
-    locker.stdin.write("SELECT pg_advisory_lock(1279872086); SELECT 'held';\n")
+    locker.stdin.write("BEGIN; LOCK TABLE map_publications IN SHARE MODE; SELECT 'held';\n")
     locker.stdin.flush()
-    assert locker.stdout.readline().strip()==""
     assert locker.stdout.readline().strip()=="held"
     supervisor=subprocess.Popen(["dotnet",str(dll),"queues","run",str(stage),str(inputs)],
         env=env,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
     deadline=time.monotonic()+50
     while time.monotonic()<deadline:
-        assert supervisor.poll() is None
+        if supervisor.poll() is not None:
+            raise AssertionError(("Supervisor exited before claim", supervisor.communicate()))
         if sql(f"SELECT state FROM publication_jobs WHERE id='{draining['id']}'")=="running":
             break
         time.sleep(.15)
@@ -412,9 +414,9 @@ try:
     supervisor.send_signal(signal.SIGTERM)
     time.sleep(.5)
     assert supervisor.poll() is None
-    locker.stdin.write("SELECT pg_advisory_unlock(1279872086);\n")
+    locker.stdin.write("COMMIT; SELECT 'released';\n")
     locker.stdin.flush()
-    assert locker.stdout.readline().strip()=="t"
+    assert locker.stdout.readline().strip()=="released"
     out,err=supervisor.communicate(timeout=90)
     assert supervisor.returncode==0,(out,err)
     assert any(json.loads(line).get("state")=="supervisor-ready" for line in out.splitlines())
