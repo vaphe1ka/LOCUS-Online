@@ -246,14 +246,22 @@ def boundary(dll, *, transport=True):
         with tempfile.TemporaryDirectory(prefix="locus-broker-",dir="/tmp") as raw:
             root=Path(raw)
             root.chmod(0o755)
-            fixture=Boundary(dll,root)
             try:
-                fixture.start()
-                if transport:
-                    fixture.verify_transport()
-                yield fixture
+                fixture=Boundary(dll,root)
+                try:
+                    fixture.start()
+                    if transport:
+                        fixture.verify_transport()
+                    yield fixture
+                finally:
+                    fixture.stop()
             finally:
-                fixture.stop()
+                # The isolated UID owns its mode-0700 HOME. Remove it
+                # with the same trusted fixture privilege used to create
+                # it, before TemporaryDirectory cleans the runner's root.
+                # This also handles partial initialization and test failure.
+                subprocess.run(["sudo","-n","rm","-rf","--",str(root/"api-home")],
+                               check=True,timeout=15)
     finally:
         subprocess.run(["sudo","-n","userdel",USER],check=True)
 
