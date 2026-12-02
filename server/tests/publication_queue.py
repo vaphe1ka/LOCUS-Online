@@ -23,8 +23,8 @@ owner = "00000000-0000-0000-0000-000000000011"
 other = "00000000-0000-0000-0000-000000000012"
 disabled = "00000000-0000-0000-0000-000000000013"
 
-def invoke(*args, expected=0):
-    p = subprocess.run(["dotnet", str(dll), *map(str, args)], env=env,
+def invoke(*args, expected=0, custom_env=None):
+    p = subprocess.run(["dotnet", str(dll), *map(str, args)], env=custom_env or env,
                        capture_output=True, text=True, timeout=500)
     assert p.returncode == expected, (args, p.returncode, p.stdout, p.stderr)
     if expected:
@@ -468,4 +468,21 @@ assert sql("SELECT mode FROM worker_daemon_binding WHERE singleton")=="rootless"
 sql(f"UPDATE publication_jobs SET state='queued' WHERE id='{blocked['id']}'")
 assert invoke("queues","rebind-daemon",stage,inputs,"rootless","--offline")=={"previous":"rootless","mode":"rootful"}
 assert run()["id"]==blocked["id"]
+# CI provisions two separate database logins. Verify a real publication
+# runs under the worker profile while the HTTP and combined logins are
+# rejected before claiming anything when separation is required.
+if "LOCUS_TEST_SCHEDULER_CONNECTION" in env:
+    scheduler_env = dict(env,ConnectionStrings__Locus=env["LOCUS_TEST_SCHEDULER_CONNECTION"],
+                         Deployment__SeparatedDatabaseRoles="true")
+    api_env = dict(scheduler_env,ConnectionStrings__Locus=env["LOCUS_TEST_API_CONNECTION"])
+    separated_job = enqueue(owner,str(uuid.uuid4()),good)
+    invoke("queues","cycle",stage,inputs,expected=1,custom_env=api_env)
+    invoke("queues","cycle",stage,inputs,expected=1,
+           custom_env=dict(env,Deployment__SeparatedDatabaseRoles="true"))
+    assert sql(f"SELECT state||':'||runs FROM publication_jobs WHERE id='{separated_job['id']}'")=="queued:0"
+    completed = invoke("queues","cycle",stage,inputs,custom_env=scheduler_env)
+    assert completed["id"]==separated_job["id"] and completed["state"]=="succeeded"
+    assert not list(stage.iterdir()) and not list(inputs.iterdir())
+    assert invoke("queues","cycle",stage,inputs,custom_env=scheduler_env)["state"]=="idle"
+
 print("Durable publication queue, SIGTERM drain and daemon binding passed.")
