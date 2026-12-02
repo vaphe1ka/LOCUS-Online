@@ -125,6 +125,7 @@ internal static class PlayerAuth
             await using var row = await command.ExecuteReaderAsync(request.RequestAborted);
             if (!await row.ReadAsync(request.RequestAborted)) return;
             current.Value = new(row.GetGuid(0), row.GetString(1), row.GetDateTime(2));
+            current.Issuer=issuer;current.Subject=subject;
             context.Succeed(requirement);
         }
 
@@ -142,4 +143,6 @@ internal sealed record PlayerIdentity(Guid Id, string DisplayName, DateTime Crea
 internal sealed class CurrentPlayer
 {
     internal PlayerIdentity? Value { get; set; }
+    internal string? Issuer { get; set; }
+    internal string? Subject { get; set; }
 }

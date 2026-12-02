@@ -1140,6 +1140,109 @@ paths:
                     items: {$ref: '#/components/schemas/Score'}
         '400': {description: Invalid limit}
         '404': {description: Missing, unpublished or unranked revision}
+  /api/v1/moderation/capabilities:
+    get:
+      operationId: moderationCapabilities
+      security: [{PlayerBearer: []}]
+      responses:
+        '200':
+          description: Live independent capabilities of the requesting account
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: {type: array, items: {type: string, enum: [administrator, moderator, ranking-reviewer]}}
+        '401': {description: Authentication required}
+        '403': {description: Inactive identity}
+  /api/v1/moderation/players/{id}/capability/{capability}:
+    put:
+      operationId: changeCapability
+      security: [{PlayerBearer: []}]
+      parameters:
+        - $ref: '#/components/parameters/Id'
+        - {name: capability, in: path, required: true, schema: {type: string, enum: [administrator, moderator, ranking-reviewer]}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [enabled, expectedEnabled, reason]
+              properties:
+                enabled: {type: boolean}
+                expectedEnabled: {type: boolean}
+                reason: {type: string, minLength: 1, maxLength: 256}
+      responses:
+        '200': {description: Capability decision committed and audited}
+        '400': {description: Invalid request}
+        '401': {description: Authentication required}
+        '403': {description: Administrator required}
+        '404': {description: Missing target}
+        '409': {description: Stale or ineligible target}
+  /api/v1/moderation/ranking/{target}/{id}:
+    put:
+      operationId: reviewRanking
+      security: [{PlayerBearer: []}]
+      parameters:
+        - $ref: '#/components/parameters/Id'
+        - {name: target, in: path, required: true, schema: {type: string, enum: [revision, score]}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [operation, expectedState, reason]
+              properties:
+                operation: {type: string, enum: [rank, unrank, approve, publish, revoke]}
+                expectedState: {type: string, enum: [ranked, unranked, private, public, approved]}
+                reason: {type: string, minLength: 1, maxLength: 256}
+      responses:
+        '200': {description: Ranking decision committed and audited}
+        '400': {description: Invalid request}
+        '401': {description: Authentication required}
+        '403': {description: Missing capability or positive self-review}
+        '404': {description: Missing target}
+        '409': {description: Stale or ineligible target}
+  /api/v1/moderation/audit:
+    get:
+      operationId: moderationAudit
+      security: [{PlayerBearer: []}]
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - {name: before, in: query, schema: {type: integer, format: int64, minimum: 1}}
+      responses:
+        '200':
+          description: Private newest-first audit page
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, next]
+                properties:
+                  next: {type: [integer, 'null'], format: int64}
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, actorId, actorKind, target, targetId, action, previousState, nextState, reason, changedAt]
+                      properties:
+                        id: {type: integer, format: int64}
+                        actorId: {type: [string, 'null'], format: uuid}
+                        actorKind: {type: string, enum: [player, operator]}
+                        target: {type: string}
+                        targetId: {type: string, format: uuid}
+                        action: {type: string}
+                        previousState: {type: string}
+                        nextState: {type: string}
+                        reason: {type: string}
+                        changedAt: {type: string, format: date-time}
+        '401': {description: Authentication required}
+        '403': {description: Moderation capability required}
 components:
   securitySchemes:
     PlayerBearer:

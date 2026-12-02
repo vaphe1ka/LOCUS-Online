@@ -31,7 +31,7 @@ dotnet run --project server
 Default URL: http://127.0.0.1:5080. Do not expose externally. The migration
 is explicit, transactionally applied under an advisory lock, and records
 a checksum. Re-running it is safe; an incompatible migration history
-fails. The schema is now version 22. Numbered embedded migrations are append-only;
+fails. The schema is now version 26. Numbered embedded migrations are append-only;
 a valid older prefix is upgraded atomically. Gaps, unknown versions and
 checksum mismatches are rejected. Readiness checks the complete history,
 not just its largest version. Production will require distinct migration
@@ -599,4 +599,4 @@ An indexed PostgreSQL materialized view stores the weighted aggregate of each ac
 
 ### Private rank moderation
 
-`ranking revision UUID rank|unrank` and `ranking score UUID approve|revoke` are operator-only CLI commands (also available through stand.sh). Ranking requires a published deliverable current-rule revision; approval requires a real server-issued, verified, current-rule attempt with an active owner and ranked revision. Unrank hides ranked results without erasing them; re-ranking restores still-approved scores. Revocation clears the approval flag. Each operation refreshes the ranking snapshot in the same transaction. For trusted local playtests only, `LOCUS_DEV_AUTO_RANK=1 bash infra/dev/stand.sh scheduler` approves newly verified attempts on eligible ranked revisions and refreshes atomically. Off by default; replay verification is not cheat detection. Existing scores are not automatically approved. Full snapshot refresh per approved score is a private-scale implementation; replace with incremental projection before high traffic. No public moderation endpoint, moderator identity/audit log or anomaly review yet.
+`ranking revision UUID rank|unrank [REASON]`, `ranking score UUID approve|publish|revoke [REASON]` remain private operator commands, now audited. The API also supports independently authorized ranking reviews; see [moderation](../docs/MODERATION.md). Projection updates are incremental and transactional. `LOCUS_PRIVATE_AUTO_RANK=1` is private test policy only; never proof of human play.

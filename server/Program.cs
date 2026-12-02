@@ -45,6 +45,15 @@ if (args.Length > 0 && args[0] == "recalculate-scores")
     }
     catch(Exception) { Console.Error.WriteLine("Score recalculation failed; inspect generation and worker workspace before retry."); return 1; }
 }
+if (args.Length > 0 && args[0] == "moderation")
+{
+    try
+    {
+        using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        return await ModerationAccess.RunAsync(args[1..],timeout.Token);
+    }
+    catch(Exception) { Console.Error.WriteLine("Moderation operation failed."); return 1; }
+}
 if (args.Length > 0 && args[0] == "ranking")
 {
     try
@@ -121,6 +130,7 @@ app.Use(async (context, next) =>
         context.Request.Path.StartsWithSegments("/api/v1/attempts", StringComparison.OrdinalIgnoreCase) ||
         context.Request.Path.StartsWithSegments("/api/v1/revisions", StringComparison.OrdinalIgnoreCase) ||
         context.Request.Path.StartsWithSegments("/api/v1/scores", StringComparison.OrdinalIgnoreCase) ||
+        context.Request.Path.StartsWithSegments("/api/v1/moderation", StringComparison.OrdinalIgnoreCase) ||
         context.Request.Path.StartsWithSegments("/api/v1/players", StringComparison.OrdinalIgnoreCase) ||
         context.Request.Path.StartsWithSegments("/api/v1/rankings", StringComparison.OrdinalIgnoreCase) ||
         context.Request.Path.StartsWithSegments("/api/v1/maps", StringComparison.OrdinalIgnoreCase))
@@ -131,6 +141,7 @@ app.UseAuthentication();
 app.UseAuthorization();
 ReadApi.Map(app);
 PlayerAuth.Map(app);
+ModerationApi.Map(app);
 OwnerLibraryApi.Map(app);
 PublicationApi.Map(app);
 AttemptApi.Map(app);

@@ -865,7 +865,45 @@ def verification_tests(env, valid, path, random_path, revision):
     command("recalculate-scores","activate","original")
     command("recalculate-scores","discard",generation)
     command("ranking","score",foreign[0]["attemptId"],"publish")
-    print("Transactional replay verification, public history and generation recalculation passed.")
+    # Role grants and revocations are checked against the live account, not JWT claims.
+    moderation="/api/v1/moderation"
+    def put_decision(target, body, bearer=valid, expected=200):
+        return request(moderation+target,bearer,expected,"PUT",json.dumps(body).encode(),
+                       {"Content-Type":"application/json"})
+    def grant(owner,role,enabled,expected_enabled,bearer=valid,expected=200):
+        return put_decision(f"/players/{owner}/capability/{role}",
+            {"enabled":enabled,"expectedEnabled":expected_enabled,"reason":"Integration test"},
+            bearer,expected)
+    target="/ranking/score/"+all_scores[0]["attemptId"]
+    decision={"operation":"publish","expectedState":"private","reason":"Independent replay review"}
+    request(moderation+"/capabilities",None,401)
+    assert request(moderation+"/capabilities",valid)=={"items":[]}
+    request(moderation+"/audit",valid,403)
+    put_decision(target,decision,valid,403)
+    put_decision(target,decision,token("alpha",roles=["administrator","ranking-reviewer"]),403)
+    grant(beta,"ranking-reviewer",True,False,expected=403)
+    command("moderation","grant",alpha,"administrator","CI bootstrap")
+    assert request(moderation+"/capabilities",valid)=={"items":["administrator"]}
+    grant(beta,"ranking-reviewer",True,False)
+    assert request(moderation+"/capabilities",beta_token)=={"items":["ranking-reviewer"]}
+    put_decision(target,decision,valid,403)
+    own="/ranking/score/"+foreign[0]["attemptId"]
+    put_decision(own,{"operation":"publish","expectedState":"public","reason":"Self review"},beta_token,403)
+    assert put_decision(target,decision,beta_token)["state"]=="public"
+    put_decision(target,decision,beta_token,409)
+    revoke={"operation":"revoke","expectedState":"public","reason":"Review withdrawn"}
+    assert put_decision(target,revoke,beta_token)["state"]=="private"
+    logs=request(moderation+"/audit?limit=2",valid)
+    assert len(logs["items"])==2 and logs["next"]==logs["items"][-1]["id"]
+    assert logs["items"][0]["actorId"]==beta and logs["items"][0]["reason"]=="Review withdrawn"
+    assert logs["items"][0]["previousState"]=="public" and logs["items"][0]["nextState"]=="private"
+    assert request(moderation+"/audit?limit=2&before="+str(logs["next"]),valid)["items"][0]["id"]<logs["next"]
+    grant(beta,"ranking-reviewer",False,True)
+    request(moderation+"/audit",beta_token,403)
+    put_decision(target,decision,beta_token,403)
+    assert request(moderation+"/capabilities",beta_token)=={"items":[]}
+    command("moderation","revoke",alpha,"administrator","CI cleanup")
+    print("Transactional replay verification, generation recalculation and moderation authorization passed.")
 
 def publication_updates(env, valid):
     work = Path(sys.argv[3]).resolve()

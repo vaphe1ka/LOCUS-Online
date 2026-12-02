@@ -2,7 +2,7 @@ using Npgsql;
 
 namespace Locus.Server;
 
-// Private operator-only policy. No HTTP write surface, and no inference
+// Shared operator and authorized review policy. No inference
 // of cheat-free play from deterministic replay verification.
 internal static class RankPolicy
 {
@@ -44,21 +44,49 @@ internal static class RankPolicy
         return await map.ExecuteScalarAsync(ct) is Guid;
     }
 
-    internal static async Task<int> RunAsync(string[] args,CancellationToken ct)
+    internal static bool ValidOperation(string target,string operation) =>
+        target=="revision"&&operation is ("rank" or "unrank") ||
+        target=="score"&&operation is ("approve" or "publish" or "revoke");
+
+    internal sealed class Conflict : Exception { }
+    internal sealed class Missing : Exception { }
+    internal sealed class SelfReview : Exception { }
+
+    private sealed record TargetState(string State,Guid Owner,Guid MapOwner);
+    private static async Task<TargetState> StateAsync(NpgsqlConnection connection,NpgsqlTransaction tx,
+        string target,Guid id,CancellationToken ct)
     {
-        if(args.Length!=3||!Guid.TryParseExact(args[1],"D",out var id)||id==Guid.Empty)
-            throw new ArgumentException("Usage: ranking revision UUID rank|unrank; ranking score UUID approve|publish|revoke");
-        var revision=args[0]=="revision";
-        if(!(revision&&args[2] is ("rank" or "unrank"))&&
-            !(args[0]=="score"&&args[2] is ("approve" or "publish" or "revoke")))
+        await using var q=Command(connection,tx,target=="revision"?"""
+            SELECT CASE WHEN r.ranked THEN 'ranked' ELSE 'unranked' END,s.owner_id,s.owner_id
+            FROM revisions r JOIN difficulties d ON d.id=r.difficulty_id JOIN song_sets s ON s.id=d.set_id
+            WHERE r.id=@id
+            """:"""
+            SELECT CASE WHEN v.rank_approved THEN 'approved' WHEN v.board_approved THEN 'public' ELSE 'private' END,
+                a.player_id,s.owner_id
+            FROM verified_scores v JOIN attempts a ON a.id=v.attempt_id
+            JOIN revisions r ON r.id=a.revision_id JOIN difficulties d ON d.id=r.difficulty_id
+            JOIN song_sets s ON s.id=d.set_id WHERE a.id=@id
+            """,("id",id));
+        await using var row=await q.ExecuteReaderAsync(ct);
+        if(!await row.ReadAsync(ct))throw new Missing();
+        return new(row.GetString(0),row.GetGuid(1),row.GetGuid(2));
+    }
+
+    // Caller holds ranking lock and has checked actor capability. The exact
+    // target state, decision, audit and projection commit together.
+    internal static async Task<string> ApplyAsync(NpgsqlConnection connection,NpgsqlTransaction tx,
+        string target,Guid id,string operation,string? expected,string reason,Guid? actor,CancellationToken ct)
+    {
+        if(id==Guid.Empty||!ValidOperation(target,operation)||!ModerationAccess.ValidReason(reason))
             throw new ArgumentException("Invalid ranking operation.");
-        var enable=args[2] is "rank" or "approve" or "publish";
-        var boardOnly=args[2]=="publish";
-        await using var db=Database.Connect(Environment.GetEnvironmentVariable("ConnectionStrings__Locus"));
-        if(!await Database.ReadyAsync(db,ct))throw new InvalidOperationException("Database schema not ready.");
-        await using var connection=await db.OpenConnectionAsync(ct);
-        await using var tx=await connection.BeginTransactionAsync(ct);
-        await GlobalRanking.LockAsync(connection,tx,ct);
+        var revision=target=="revision";
+        var enable=operation is "rank" or "approve" or "publish";
+        var boardOnly=operation=="publish";
+        var before=await StateAsync(connection,tx,target,id,ct);
+        if(expected is not null&&expected!=before.State)throw new Conflict();
+        // Positive competitive decisions cannot be self-reviewed. An
+        // independent moderator may always remove visibility/eligibility.
+        if(enable&&actor.HasValue&&(actor==before.Owner||actor==before.MapOwner))throw new SelfReview();
         bool changed;
         if(revision)
         {
@@ -69,7 +97,8 @@ internal static class RankPolicy
                 WHERE member.competition_id=(
                     SELECT r.competition_id FROM revisions r WHERE r.id=@id
                       AND (NOT @enable OR (r.publication='published' AND r.difficulty_version=@difficulty
-                        AND EXISTS(SELECT 1 FROM map_publications p WHERE p.id=r.package_publication_id
+                        AND EXISTS(SELECT 1 FROM map_publications p JOIN song_sets s ON s.id=p.set_id
+                            WHERE p.id=r.package_publication_id AND s.visibility='published'
                             AND ({MapDelivery.Deliverable}))))
                 ) AND (NOT @enable OR member.publication='published')
                 RETURNING member.id
@@ -92,11 +121,11 @@ internal static class RankPolicy
                     ("difficulty",WorkerContract.DifficultyVersion),("performance",WorkerContract.PerformanceVersion)))
                 {
                     await using var row=await select.ExecuteReaderAsync(ct);
-                    if(!await row.ReadAsync(ct))throw new InvalidOperationException("Score is not an eligible verified attempt.");
+                    if(!await row.ReadAsync(ct))throw new Conflict();
                     owner=row.GetGuid(0);map=row.GetGuid(1);
                 }
                 if(!await EligibleAsync(connection,tx,owner,map,ct,!boardOnly))
-                    throw new InvalidOperationException("Score owner or revision is not eligible.");
+                    throw new Conflict();
             }
             await using var update=Command(connection,tx,
                 """
@@ -106,9 +135,25 @@ internal static class RankPolicy
                 """,("id",id),("enable",enable),("boardOnly",boardOnly));
             changed=await update.ExecuteScalarAsync(ct) is Guid;
         }
-        if(!changed)throw new InvalidOperationException("Ranking target not found or ineligible.");
+        if(!changed)throw new Conflict();
         if(revision)await GlobalRanking.RefreshRevisionLockedAsync(connection,tx,id,ct);
         else if(!boardOnly)await GlobalRanking.RefreshScoreLockedAsync(connection,tx,id,ct);
+        var after=await StateAsync(connection,tx,target,id,ct);
+        await ModerationAccess.AuditAsync(connection,tx,actor,target,id,operation,before.State,after.State,reason,ct);
+        return after.State;
+    }
+
+    internal static async Task<int> RunAsync(string[] args,CancellationToken ct)
+    {
+        if(args.Length is not (3 or 4)||!Guid.TryParseExact(args[1],"D",out var id)||id==Guid.Empty||
+            !ValidOperation(args[0],args[2]))throw new ArgumentException("Invalid ranking operation.");
+        var reason=args.Length==4?args[3]:"Private operator ranking command";
+        await using var db=Database.Connect(Environment.GetEnvironmentVariable("ConnectionStrings__Locus"));
+        if(!await Database.ReadyAsync(db,ct))throw new InvalidOperationException("Database schema not ready.");
+        await using var connection=await db.OpenConnectionAsync(ct);
+        await using var tx=await connection.BeginTransactionAsync(ct);
+        await GlobalRanking.LockAsync(connection,tx,ct);
+        await ApplyAsync(connection,tx,args[0],id,args[2],null,reason,null,ct);
         await tx.CommitAsync(ct);
         WorkerProcess.Write(new { id, target=args[0], operation=args[2] });
         return 0;
