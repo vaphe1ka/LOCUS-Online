@@ -91,7 +91,7 @@ internal static class SetVisibilityApi
             """,("set",id),("version",actual+1),("owner",owner),("publication",publication),
             ("old",state),("desired",desired)))
             await audit.ExecuteNonQueryAsync(ct);
-        await GlobalRanking.RefreshLockedAsync(connection,tx,ct);
+        await GlobalRanking.RefreshSetLockedAsync(connection,tx,id,ct);
         await tx.CommitAsync(ct);
         return Results.Ok(new {setId=id,publicationId=publication,visibility=desired,visibilityVersion=actual+1});
     }

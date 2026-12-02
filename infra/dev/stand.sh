@@ -285,7 +285,7 @@ case "${1:-help}" in
         if mountpoint -q "$stage"; then sudo umount "$stage"; fi
         ;;
     help)
-        printf '%s\n' "init | trust-linux | build | prepare | api | scheduler | status | stop-services | unmount --scheduler-stopped" "Manual setup: services | storage | migrate | refresh-ranking | ranking revision UUID rank|unrank | ranking score UUID approve|revoke | provision SUBJECT NAME | demo PLAYER_UUID"
+        printf '%s\n' "init | trust-linux | build | prepare | api | scheduler | status | stop-services | unmount --scheduler-stopped" "Manual setup: services | storage | migrate | refresh-ranking | ranking revision UUID rank|unrank | ranking score UUID approve|publish|revoke | provision SUBJECT NAME | demo PLAYER_UUID"
         ;;
     *) die "Unknown command; use help." ;;
 esac

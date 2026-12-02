@@ -706,6 +706,7 @@ def verification_tests(env, valid, path, random_path, revision):
         command("ranking","score",first["id"],"approve")
         assert request(path+"/score",valid)["rankApproved"]
         assert request(board_path)["items"][0]["attemptId"]==first["id"]
+        assert scalar("SELECT count(*) FROM ((SELECT * FROM global_ranking_v1 EXCEPT SELECT * FROM global_ranking_computed_v1) UNION ALL (SELECT * FROM global_ranking_computed_v1 EXCEPT SELECT * FROM global_ranking_v1)) diff")=="0"
         assert request(f"/api/v1/players/{alpha}/profile")["rankedRevisions"]>=1
         # Approval of a visible but obsolete competition is historical only.
         assert request("/api/v1/rankings/players")["items"]==before_rank["items"]

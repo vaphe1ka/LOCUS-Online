@@ -548,11 +548,11 @@ Public `/api/v1/players/{id}/profile` returns active player identity and join da
 and top ten best results (one per competition, PP/accuracy/attempt ID order,
 with exact package revision on the score). The existing identity route is unchanged. The query reads only approved ranked scores in a single statement snapshot; no private attempts, replay paths, credentials or aggregate PP are exposed. Native ONLINE PROFILE opens the current player's public profile, and selecting a player from a leaderboard opens theirs with a return-to-board action. The account worker binds the bounded public response to the selected UUID and discards late results on cancellation/logout. Global PP aggregation is supplied separately by Ranking V1 below.
 
-Global Ranking V1 uses a rebuildable indexed PostgreSQL materialized view
-(schema 21) with one best positive rank-approved Performance V4 score per
-stable difficulty in its active ranked competition only. The top 100 weighted contributions decay by 0.95; total rounded to six decimals, ties ordered by UUID. Bounded read endpoint returns snapshot and refresh timestamp. Explicit operator command refreshes concurrently, atomically commits timestamp and preserves the previous snapshot on failure. Active players checked live. Supported private moderation commands now refresh atomically; out-of-band edits require explicit refresh. Public deployment is not supported. Native ONLINE / RANKING displays the top 50 with total PP, ranked difficulty count and snapshot UTC timestamp. Clicking a player opens the public profile; return restores the ranking snapshot. Reads use the existing account worker and public HTTPS endpoint without bearer; leaving cancels pending work.
+Global Ranking V1 uses a rebuildable indexed PostgreSQL projection table
+(schema 24) with one best positive rank-approved Performance V4 score per
+stable difficulty in its active ranked competition only. The top 100 weighted contributions decay by 0.95; total rounded to six decimals, ties ordered by UUID. Bounded read endpoint returns snapshot and refresh timestamp. Explicit operator command rebuilds atomically under the ranking lock, commits timestamp and preserves the previous snapshot on failure. Active players checked live. Supported private moderation commands now refresh atomically; out-of-band edits require explicit refresh. Public deployment is not supported. Native ONLINE / RANKING displays the top 50 with total PP, ranked difficulty count and snapshot UTC timestamp. Clicking a player opens the public profile; return restores the ranking snapshot. Reads use the existing account worker and public HTTPS endpoint without bearer; leaving cancels pending work.
 
-Private rank moderation now has operator CLI commands for rank/unrank and approve/revoke. Only deliverable current-rule revisions and real server-issued verified scores with active owners qualify. Mutations serialize on a ranking advisory lock and refresh the global snapshot in the same transaction, so failure rolls back both. The explicitly opted-in trusted local scheduler can approve newly verified eligible scores at persistence time; default verification still stores unapproved results. No public write routes, audit trail, anomaly detection or incremental refresh yet. Full concurrent view refresh on each approval is intentionally limited to the private test scale.
+Private rank moderation now has operator CLI commands for rank/unrank and approve/revoke. Only deliverable current-rule revisions and real server-issued verified scores with active owners qualify. Mutations serialize on a ranking advisory lock and refresh the global snapshot in the same transaction, so failure rolls back both. The explicitly opted-in trusted local scheduler can approve newly verified eligible scores at persistence time; default verification still stores unapproved results. No public write routes, audit trail or anomaly detection yet. Normal mutations now update affected players only; the canonical view is shared by profile and full rebuild. Map invalidation selects affected owners inside PostgreSQL.
 
 Current set detail includes `authoringDifficultyId` on each difficulty. Clients
 match an installed snapshot by origin, set, publication and authored difficulty
@@ -579,3 +579,11 @@ and `next` (last best attempt UUID when another page exists). Filters are exact
 rate and/or modifier mask, applied before best-per-player selection. Each response
 uses one repeatable-read snapshot; stale/non-best cursors return an empty page.
 Native board can refresh, select all or current mods, advance and see own rank.
+
+Schema 24 replaces the materialized global ranking view with an indexed projection
+using the canonical `ranked_best_v1` and `global_ranking_computed_v1` views.
+Ranked best-play identity, positive PP, top 100 and 0.95 decay remain unchanged;
+profile count/top use that same eligibility. Score writes update one player;
+competition/set changes update affected players only. Mutation, projection and
+snapshot stamp commit together under the existing advisory lock. Operator
+`refresh-ranking` is a full MVCC-safe rebuild; no routine full rebuild is needed.

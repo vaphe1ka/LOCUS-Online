@@ -145,7 +145,7 @@ internal static class ReplayVerification
             """, ("id", job.Id), ("state", state)))
             if (await update.ExecuteNonQueryAsync(ct) != 1)
                 throw new InvalidOperationException("Verification claim lost.");
-        if(approved)await GlobalRanking.RefreshLockedAsync(connection,tx,ct);
+        if(approved)await GlobalRanking.RefreshPlayerLockedAsync(connection,tx,job.Owner,ct);
         await tx.CommitAsync(ct);
         return new(job.Id, state);
     }

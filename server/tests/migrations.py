@@ -37,7 +37,7 @@ try:
 finally:
     assert first.wait(timeout=130) == 0
 migrate()
-assert psql("SELECT string_agg(version::text, ',' ORDER BY version) FROM schema_migrations") == "1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23"
+assert psql("SELECT string_agg(version::text, ',' ORDER BY version) FROM schema_migrations") == "1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24"
 
 # Reconstruct exactly the previously shipped schema, including its checksum.
 psql("CREATE DATABASE locus_upgrade")
@@ -55,7 +55,7 @@ VALUES ('aaaaaaaa-0000-0000-0000-000000000001','Existing','existing');
 migrate("locus_upgrade")
 migrate("locus_upgrade")
 assert psql("SELECT display_name FROM players", "locus_upgrade") == "Existing"
-assert psql("SELECT count(*) FROM schema_migrations", "locus_upgrade") == "23"
+assert psql("SELECT count(*) FROM schema_migrations", "locus_upgrade") == "24"
 
 # Reject altered checksums, missing prefixes, unknown versions.
 for damage, restore in [
@@ -63,8 +63,8 @@ for damage, restore in [
      f"UPDATE schema_migrations SET checksum='{checksum('001_initial.sql')}' WHERE version=1"),
     ("DELETE FROM schema_migrations WHERE version=1",
      f"INSERT INTO schema_migrations(version,checksum) VALUES (1,'{checksum('001_initial.sql')}')"),
-    ("INSERT INTO schema_migrations(version,checksum) VALUES (24,'unknown')",
-     "DELETE FROM schema_migrations WHERE version=24"),
+    ("INSERT INTO schema_migrations(version,checksum) VALUES (25,'unknown')",
+     "DELETE FROM schema_migrations WHERE version=25"),
 ]:
     psql(damage, "locus_upgrade")
     migrate("locus_upgrade", expected=False)
@@ -110,7 +110,26 @@ FROM generate_series(7,9) n;
 INSERT INTO verified_scores(attempt_id,perfect,good,bad,miss,max_combo,accuracy_percent,difficulty_version,performance_version,pp,rank_approved,board_approved)
 SELECT ('40000000-0000-0000-0000-00000000000'||n)::uuid,3,0,0,0,3,100,7,4,
     CASE WHEN n=7 THEN 30 WHEN n=9 THEN 999 ELSE 10 END,true,true FROM generate_series(7,9) n;
-REFRESH MATERIALIZED VIEW global_ranking_v1;
+DELETE FROM global_ranking_v1;
+INSERT INTO global_ranking_v1(player_id,ranked_difficulties,total_pp)
+SELECT player_id,ranked_difficulties,total_pp FROM global_ranking_computed_v1;
+-- Recompute one owner's contribution and prove that the incremental
+-- projection is identical to the full canonical calculation.
+UPDATE verified_scores SET rank_approved=false WHERE attempt_id='40000000-0000-0000-0000-000000000007';
+DELETE FROM global_ranking_v1 WHERE player_id='00000000-0000-0000-0000-000000000001';
+INSERT INTO global_ranking_v1(player_id,ranked_difficulties,total_pp)
+SELECT player_id,ranked_difficulties,total_pp FROM global_ranking_computed_v1
+WHERE player_id='00000000-0000-0000-0000-000000000001';
+DO $check$ BEGIN
+IF EXISTS((SELECT * FROM global_ranking_v1 EXCEPT SELECT * FROM global_ranking_computed_v1)
+    UNION ALL (SELECT * FROM global_ranking_computed_v1 EXCEPT SELECT * FROM global_ranking_v1))
+THEN RAISE EXCEPTION 'Incremental ranking differs from full rebuild'; END IF;
+END $check$;
+UPDATE verified_scores SET rank_approved=true WHERE attempt_id='40000000-0000-0000-0000-000000000007';
+DELETE FROM global_ranking_v1 WHERE player_id='00000000-0000-0000-0000-000000000001';
+INSERT INTO global_ranking_v1(player_id,ranked_difficulties,total_pp)
+SELECT player_id,ranked_difficulties,total_pp FROM global_ranking_computed_v1
+WHERE player_id='00000000-0000-0000-0000-000000000001';
 SELECT string_agg(p.display_name||':'||g.total_pp::text||':'||g.ranked_difficulties::text,',' ORDER BY g.total_pp DESC)
 FROM global_ranking_v1 g JOIN players p ON p.id=g.player_id;
 ROLLBACK;

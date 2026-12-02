@@ -210,7 +210,7 @@ internal static class MapPublication
             }
             // Metadata-only replacements keep the same contributions. A
             // removed/changed ranked competition must disappear at commit.
-            if (removedRanked.Count > 0) await GlobalRanking.RefreshLockedAsync(connection, tx, ct);
+            if (removedRanked.Count > 0) await GlobalRanking.RefreshCompetitionsLockedAsync(connection, tx, removedRanked.ToArray(), ct);
         }
 
         // The trusted operator may retrieve historical immutable identities.
