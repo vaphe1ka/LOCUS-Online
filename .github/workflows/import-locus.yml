@@ -1,0 +1,28 @@
+name: Import filtered LOCUS Online history
+on:
+  push:
+    branches: [migration/import]
+    paths: [.github/workflows/import-locus.yml]
+permissions:
+  contents: write
+jobs:
+  import:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - run: |
+          set -euo pipefail
+          python3 -m pip install git-filter-repo==2.47.0
+          git clone --single-branch --branch migration/baseline-1c2add18 https://github.com/vaphe1ka/LOCUS.git "$RUNNER_TEMP/filtered"
+          git -C "$RUNNER_TEMP/filtered" filter-repo --force --path .gitignore --path LICENSE --path server/ --path workers/ --path infra/ --path protocol/ --path .github/workflows/server_ci.yml --path tests/worker_fixture.cpp --path tests/worker_protocol_test.cmake --path docs/ONLINE_ARCHITECTURE.md --path docs/ONLINE_COMPETITION_POLICY.md --path docs/MODERATION.md --filename-callback 'return None if filename in (b"infra/release/verify_candidate.py", b"server/tests/release_candidate.py") else filename'
+          cp online.patch "$RUNNER_TEMP/online.patch"
+          git fetch origin main
+          git fetch "$RUNNER_TEMP/filtered" HEAD
+          git switch --detach FETCH_HEAD
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git apply --index "$RUNNER_TEMP/online.patch"
+          git commit -m "Build and deploy LOCUS Online independently with the pinned SDK"
+          git merge -s ours --no-ff --allow-unrelated-histories origin/main -m "Import LOCUS Online history"
+          git push origin HEAD:refs/heads/migration/candidate
