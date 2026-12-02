@@ -111,3 +111,8 @@ Suspension also closes queued/retryable work transactionally. Active upload
 writers retain exclusive reservations until normal finalization; finalization
 checks the account epoch under a player lock. Interrupted running claims are
 closed only after normal scheduler reconciliation. No staging claim is stolen.
+
+Native sign-in/restore/refresh reads own account status after a 403 and
+shows a bounded suspension reason if confirmed by the signed-account API.
+Failed credentials still follow the ordinary revocation/forget path; no
+suspended session is published or remembered.
