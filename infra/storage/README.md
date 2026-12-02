@@ -63,3 +63,14 @@ and invalid files fail closed before mutation. No committed object is deleted.
 Put checks available space including a 64 MiB reserve and requests file
 preallocation; provision a dedicated hard-capacity filesystem for actual
 aggregate disk limits. The free-space check alone is not a concurrent quota.
+
+`object reference-audit` additionally reads a repeatable-read PostgreSQL
+snapshot of all publication archives/assets/thumbnails, retained publication
+jobs and replay attempts (including historical/withdrawn/terminal rows).
+It reports referenced/unreferenced counts and bytes, missing required versus
+optional objects, size mismatches and conflicting digest lengths, with bounded
+samples. It never deletes complete objects or treats a failed upload's missing
+object as corruption. Publication and operator admission hold the shared root
+lease until their SQL references commit, preventing a concurrent audit from
+observing newly committed bytes without their in-flight reference. This is a
+size/metadata audit, not a full SHA-256 scrub or a GC deletion manifest.

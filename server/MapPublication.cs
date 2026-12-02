@@ -278,6 +278,9 @@ internal static class MapPublication
             if (await check.ExecuteScalarAsync(budget.Token) is not Guid)
                 throw new UnauthorizedAccessException("Inactive publication owner.");
         }
+        var store = FileBlobStore.Open(Environment.GetEnvironmentVariable("LOCUS_OBJECT_ROOT"));
+        using var references = store.TryLockIngress(exclusive: false) ??
+            throw new IOException("Object store maintenance active.");
         var package = await PackageStorage.StoreAsync(args[1], args[2], budget.Token);
         if (package is null)
         {

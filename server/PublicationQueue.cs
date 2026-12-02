@@ -222,6 +222,10 @@ internal static class PublicationQueue
         using var workspace = WorkerScheduler.Workspace.Open(stagePath, inputPath);
         await using var scheduler = await WorkerScheduler.OpenAsync(ct);
         await workspace.RequireCleanAsync(ct);
+        // A complete package may create several objects before the SQL
+        // publication references are committed. Protect the entire interval.
+        using var references = workspace.Store.TryLockIngress(exclusive: false) ??
+            throw new IOException("Object store maintenance active.");
         var job = await ClaimAsync(scheduler, ct);
         if (job is null) return null;
         // No cleanup on unexpected infrastructure errors: an orphan may
@@ -292,6 +296,8 @@ internal static class PublicationQueue
                 var digest = new WorkerContract.Digest(long.Parse(bytes, NumberStyles.None, CultureInfo.InvariantCulture), hash);
                 var blob = BlobReference.FromDigest(digest);
                 var store = FileBlobStore.Open(Environment.GetEnvironmentVariable("LOCUS_OBJECT_ROOT"));
+                using var references = store.TryLockIngress(exclusive: false) ??
+                    throw new IOException("Object store maintenance active.");
                 await using (var verified = await store.OpenVerifiedAsync(digest, token)) { }
                 WorkerProcess.Write(await EnqueueAsync(db, Guid.ParseExact(player, "D"), Guid.ParseExact(request, "D"), blob, token));
                 return 0;

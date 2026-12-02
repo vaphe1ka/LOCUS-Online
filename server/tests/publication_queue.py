@@ -186,4 +186,30 @@ recovered = invoke("queues", "reconcile-ingress", stage, inputs)
 assert not recovered["busy"] and recovered["publications"] == 1
 assert sql(f"SELECT state||':'||upload_runs FROM publication_jobs WHERE id='{upload['id']}'") == "retryable:1"
 assert invoke("queues", "reconcile-ingress", stage, inputs)["publications"] == 0
+# Reference audit protects every historical/terminal reference, but also
+# identifies missing required bytes without treating failed ingress as corruption.
+before = invoke("object", "reference-audit")
+assert not before["busy"]
+orphan_path = root / "reference-audit-blob"
+orphan_path.write_bytes(uuid.uuid4().bytes)
+orphan_blob = put(orphan_path)
+after = invoke("object", "reference-audit")
+assert after["unreferencedObjects"] == before["unreferencedObjects"] + 1
+referenced = enqueue(owner, str(uuid.uuid4()), orphan_blob)
+after_ref = invoke("object", "reference-audit")
+assert after_ref["unreferencedObjects"] == before["unreferencedObjects"]
+assert after_ref["referencedObjects"] == before["referencedObjects"] + 1
+blob_path = store / orphan_blob[0][:2] / orphan_blob[0]
+backup = root / "reference-audit-backup"
+blob_path.rename(backup)
+try:
+    missing = invoke("object", "reference-audit")
+    assert missing["missingRequired"] == after_ref["missingRequired"] + 1
+finally:
+    backup.rename(blob_path)
+assert run()["id"] == referenced["id"]
+assert sql(f"SELECT state FROM publication_jobs WHERE id='{referenced['id']}'") == "rejected"
+retained = invoke("object", "reference-audit")
+assert retained["referencedObjects"] == after_ref["referencedObjects"]
+assert blob_path.exists()
 print("Durable publication queue passed.")

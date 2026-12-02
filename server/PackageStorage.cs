@@ -71,6 +71,16 @@ internal static class PackageStorage
     // A raw blob is NOT a validated map, replay, or publication.
     internal static async Task<int> ObjectCommandAsync(string[] args, CancellationToken ct)
     {
+        if (args is ["reference-audit"])
+        {
+            var auditStore = FileBlobStore.Open(Environment.GetEnvironmentVariable("LOCUS_OBJECT_ROOT"));
+            using var auditBudget = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            auditBudget.CancelAfter(TimeSpan.FromMinutes(2));
+            await using var db = Database.Connect(Environment.GetEnvironmentVariable("ConnectionStrings__Locus"));
+            if (!await Database.ReadyAsync(db, auditBudget.Token)) throw new InvalidOperationException("Database schema not ready.");
+            WorkerProcess.Write(await StorageMaintenance.AuditAsync(auditStore, db, auditBudget.Token));
+            return 0;
+        }
         if (args is ["inventory"] or ["reap-pending", "--apply"])
         {
             var maintenanceStore = FileBlobStore.Open(Environment.GetEnvironmentVariable("LOCUS_OBJECT_ROOT"));

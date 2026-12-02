@@ -1,3 +1,5 @@
+using Npgsql;
+
 namespace Locus.Server;
 
 // Pending files are never referenced by a DB row or content key. Keep this
@@ -19,6 +21,12 @@ internal static class StorageMaintenance
     {
         using var lease = store.TryLockIngress(exclusive: true);
         if (lease is null) return new(true, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+        return Scan(store, apply, ct);
+    }
+
+    private static Inventory Scan(FileBlobStore store, bool apply, CancellationToken ct,
+        Action<string,long>? visitObject = null)
+    {
         var cutoff = DateTime.UtcNow - Grace;
         long objects = 0, objectBytes = 0, pending = 0, pendingBytes = 0;
         long reclaimable = 0, reclaimableBytes = 0, removed = 0, removedBytes = 0;
@@ -53,8 +61,10 @@ internal static class StorageMaintenance
                 {
                     if (!Hex(name, 64) || !name.StartsWith(prefix, StringComparison.Ordinal))
                         throw new IOException("Unexpected object store entry.");
-                    objectBytes += LinuxPrivateFiles.RegularSize(path, BlobReference.MaxBytes, stored: true);
+                    var bytes = LinuxPrivateFiles.RegularSize(path, BlobReference.MaxBytes, stored: true);
+                    objectBytes += bytes;
                     objects++;
+                    visitObject?.Invoke(name, bytes);
                 }
             }
         }
@@ -73,5 +83,77 @@ internal static class StorageMaintenance
         var volume = new DriveInfo(store.Root);
         return new(false, objects, objectBytes, pending, pendingBytes,
             reclaimable, reclaimableBytes, removed, removedBytes, volume.TotalSize, volume.AvailableFreeSpace);
+    }
+
+    internal sealed record Audit(bool Busy, Inventory? Inventory, int ReferenceDigests,
+        long ReferencedObjects, long ReferencedBytes, long UnreferencedObjects, long UnreferencedBytes,
+        int MissingRequired, int MissingOptional, int SizeMismatches, int ConflictingDigests,
+        IReadOnlyList<string> MissingRequiredSample, IReadOnlyList<string> UnreferencedSample);
+
+    // All historical publications and retained attempts/jobs protect their
+    // existing bytes, even if withdrawn, suspended or terminal. A failed
+    // upload may legitimately have no committed object, unlike queued work.
+    // Dry run only: never convert this snapshot into a deletion plan.
+    internal static async Task<Audit> AuditAsync(FileBlobStore store, NpgsqlDataSource db, CancellationToken ct)
+    {
+        using var lease = store.TryLockIngress(exclusive: true);
+        if (lease is null) return new(true,null,0,0,0,0,0,0,0,0,0,[],[]);
+        var refs = new Dictionary<string,(long Minimum,long Maximum,bool Required)>(StringComparer.Ordinal);
+        var conflicts = 0;
+        await using (var connection = await db.OpenConnectionAsync(ct))
+        await using (var tx = await connection.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, ct))
+        {
+            await using var query = new NpgsqlCommand("""
+                WITH refs AS (
+                    SELECT archive_sha256 AS digest,archive_bytes AS bytes,true AS required FROM map_publications
+                    UNION ALL SELECT sha256,bytes,true FROM map_publication_files
+                    UNION ALL SELECT thumbnail_sha256,@thumbnailBytes,true FROM map_publications
+                        WHERE thumbnail_sha256 IS NOT NULL
+                    UNION ALL SELECT archive_sha256,archive_bytes,state IN ('queued','running','succeeded')
+                        FROM publication_jobs
+                    UNION ALL SELECT replay_sha256,replay_bytes,state IN ('queued','running','verified')
+                        FROM attempts WHERE replay_sha256 IS NOT NULL AND replay_bytes IS NOT NULL
+                )
+                SELECT digest,min(bytes),max(bytes),bool_or(required) FROM refs GROUP BY digest
+                """, connection, tx);
+            query.Parameters.AddWithValue("thumbnailBytes", (long)WorkerMedia.ThumbnailBytes);
+            await using (var rows = await query.ExecuteReaderAsync(ct))
+                while (await rows.ReadAsync(ct))
+                {
+                    if (refs.Count == MaxEntries) throw new IOException("Reference inventory budget exceeded.");
+                    var digest = rows.GetString(0);
+                    var minimum = rows.GetInt64(1);
+                    var maximum = rows.GetInt64(2);
+                    if (!Hex(digest,64) || minimum < 1 || maximum > BlobReference.MaxBytes)
+                        throw new IOException("Invalid retained content identity.");
+                    if (minimum != maximum) conflicts++;
+                    refs.Add(digest, (minimum, maximum, rows.GetBoolean(3)));
+                }
+            await tx.CommitAsync(ct);
+        }
+        var referenceCount = refs.Count;
+        long referenced = 0, referencedBytes = 0, unreferenced = 0, unreferencedBytes = 0;
+        var mismatches = 0;
+        var unreferencedSample = new List<string>(32);
+        var inventory = Scan(store, false, ct, (digest,bytes) =>
+        {
+            if (refs.Remove(digest, out var reference))
+            {
+                referenced++;
+                referencedBytes += bytes;
+                if (bytes != reference.Minimum || bytes != reference.Maximum) mismatches++;
+            }
+            else
+            {
+                unreferenced++;
+                unreferencedBytes += bytes;
+                if (unreferencedSample.Count < 32) unreferencedSample.Add(digest);
+            }
+        });
+        var missing = refs.Count(entry => entry.Value.Required);
+        return new(false, inventory, referenceCount, referenced, referencedBytes, unreferenced, unreferencedBytes,
+            missing, refs.Count-missing, mismatches, conflicts,
+            refs.Where(entry => entry.Value.Required).Take(32).Select(entry => entry.Key).ToArray(),
+            unreferencedSample.AsReadOnly());
     }
 }
