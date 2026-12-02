@@ -1759,6 +1759,20 @@ try:
             retirement_operator("privacy","retire",retirement_request,"--offline","--provider-disabled",expected=1)
             assert request("/api/v1/me",bearer)["id"]==retirement_player
         retirement_operator("privacy","retire",retirement_request,expected=1)
+        # Keep a separate-role connection open explicitly, independent of
+        # HTTP pool timing. The offline guard must see another role even
+        # when its backend_type is hidden by PostgreSQL's stats permissions.
+        with subprocess.Popen(["psql","-X","-qAt","-v","ON_ERROR_STOP=1","-h","127.0.0.1",
+                               "-U","locus","-d","locus"],stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE,text=True) as peer:
+            try:
+                peer.stdin.write("SELECT 'held';\n")
+                peer.stdin.flush()
+                assert peer.stdout.readline().strip()=="held"
+                retirement_operator("privacy","retire",retirement_request,"--offline","--provider-disabled",expected=1)
+            finally:
+                peer.stdin.close()
+                assert peer.wait(timeout=10)==0
         retired=retirement_operator("privacy","retire",retirement_request,"--offline","--provider-disabled")
         assert retired=={"requestId":retirement_request,"playerId":retirement_player,"state":"retired"}
         assert retirement_operator("privacy","retire",retirement_request,"--offline","--provider-disabled")==retired

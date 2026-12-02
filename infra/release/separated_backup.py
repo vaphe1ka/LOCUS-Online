@@ -131,9 +131,11 @@ def require_client_major(version,tools=("pg_dump","pg_restore")):
 
 
 def no_other_clients():
+    # backend_type may be hidden for other roles. Count all visible PIDs
+    # in this database; a concurrent maintenance backend also blocks capture.
     value=command("psql","-X","-qAt","-w","-v","ON_ERROR_STOP=1","-c",
         "SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() "
-        "AND pid<>pg_backend_pid() AND backend_type='client backend'")
+        "AND pid<>pg_backend_pid()")
     if value.strip()!=b"0":
         raise ValueError("Other game database clients are connected")
 

@@ -589,3 +589,9 @@ automatically. Never use live accounts for destructive acceptance.
 
 Use [the integrated acceptance checklist](../../docs/ACCEPTANCE.md) to
 record one candidate's complete Windows, W7–W12 and deployment results.
+
+Offline database guards count all other backend PIDs in the selected
+database, not backend_type (which may be hidden from restricted roles).
+A concurrent maintenance backend also prevents capture/retirement;
+retry only after it has finished. The check is conservative, not a
+substitute for stopping services and preventing reconnection.

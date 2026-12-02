@@ -16,9 +16,12 @@ internal static class AccountRetirement
         // stop all game processes; a connection probe is a defensive check,
         // not a mechanism to prevent a future connection.
         await GlobalRanking.LockAsync(c,tx,ct);
+        // A non-superuser cannot see backend_type for another role.
+        // Database identity and PID remain visible; conservatively reject
+        // every other backend in this database, including maintenance work.
         await using(var peers=Command(c,tx,"""
             SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE datname=current_database()
-                AND pid<>pg_backend_pid() AND backend_type='client backend')
+                AND pid<>pg_backend_pid())
             """))
             if(await peers.ExecuteScalarAsync(ct) is true)return 1;
         Guid player;
