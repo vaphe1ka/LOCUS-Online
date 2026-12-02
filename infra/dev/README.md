@@ -316,7 +316,8 @@ worker or staging lock; it is included in `stand.sh status`.
 Use `bash infra/dev/stand.sh object inventory`, `object reference-audit`,
 `object scrub HH [AFTER_SHA256]` and `object reap-pending --apply` via the
 same stand wrapper. See [storage maintenance](../storage/README.md) for
-limits and busy/retry semantics. No committed-object removal is enabled.
+limits and busy/retry semantics. Committed orphan removal is an explicit,
+reference-checked quarantine/sweep operation; never delete files manually.
 
 ### Offline backup (generated stand only)
 

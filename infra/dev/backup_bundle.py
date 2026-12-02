@@ -13,7 +13,7 @@ FILES = ("postgres.dump", "identity.tar", "objects.tar", "bootstrap.tar")
 MANIFEST = "manifest.json"
 CHUNK = 1024 * 1024
 MAX_BLOB = 320 * 1024 * 1024
-MAX_ENTRIES = 1_000_256
+MAX_ENTRIES = 1_000_257
 
 def private_root(root):
     root = Path(root)
@@ -134,8 +134,14 @@ def verify(root):
         raise ValueError("Oversized backup manifest")
     manifest = json.loads((root / MANIFEST).read_text(encoding="utf-8"))
     if (manifest.get("formatVersion") != 1 or
-            not re.fullmatch(r"[a-f0-9]{40}", manifest.get("commit", ""))):
+            not re.fullmatch(r"[a-f0-9]{40}", manifest.get("commit", "")) or
+            not Path(manifest.get("originalRoot", "")).is_absolute() or
+            not all(re.fullmatch(r"sha256:[a-f0-9]{64}", manifest.get(key, ""))
+                    for key in ("postgresImage", "identityImage"))):
         raise ValueError("Unsupported backup manifest")
+    created = datetime.datetime.fromisoformat(manifest["createdUtc"])
+    if created.utcoffset() != datetime.timedelta(0):
+        raise ValueError("Invalid backup creation timestamp")
     files, storage = inspect(root)
     if manifest.get("files") != files or manifest.get("storage") != storage:
         raise ValueError("Backup manifest mismatch")
@@ -149,5 +155,5 @@ if __name__ == "__main__":
             print(json.dumps(verify(sys.argv[2])))
         else:
             raise ValueError("Expected seal or verify")
-    except (OSError, ValueError, TypeError, AttributeError, tarfile.TarError):
+    except (OSError, ValueError, TypeError, AttributeError, KeyError, tarfile.TarError):
         raise SystemExit("Backup validation failed; inspect private backup without exposing secrets.")

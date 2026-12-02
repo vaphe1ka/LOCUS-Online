@@ -325,8 +325,12 @@ case "${1:-help}" in
             die "Expected one existing identity and running PostgreSQL container."
         [[ "$(docker inspect --format '{{.State.Status}}' "$identity")" == exited ]] ||
             die "Stop identity gracefully using stand.sh stop-identity."
-        [[ "$(docker inspect --format '{{.State.ExitCode}}' "$identity")" == 0 ]] ||
-            die "Identity did not stop cleanly; inspect before backing up."
+        identity_exit="$(docker inspect --format '{{.State.ExitCode}}' "$identity")"
+        # Java may report 128+SIGTERM after running shutdown hooks.
+        # Reject forced SIGKILL, OOM and other abnormal exits.
+        [[ "$identity_exit" == 0 || "$identity_exit" == 143 ]] &&
+            [[ "$(docker inspect --format '{{.State.OOMKilled}}' "$identity")" == false ]] ||
+            die "Identity did not stop normally; inspect before backing up."
         [[ -z "$(docker ps -aq --filter label=org.locus.worker=1)" ]] ||
             die "Reconcile all worker containers before backup."
         volume="$(docker inspect --format '{{range .Mounts}}{{if and (eq .Type "volume") (eq .Destination "/opt/keycloak/data")}}{{.Name}}{{end}}{{end}}' "$identity")"

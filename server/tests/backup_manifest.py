@@ -48,6 +48,8 @@ with tempfile.TemporaryDirectory() as tmp:
     reject(lambda: backup.check_objects(objects))
     write_objects(data, "../escape")
     reject(lambda: backup.check_objects(objects))
+    write_objects(data, ".quarantine-" + key + "-0639000000000000000")
+    assert backup.check_objects(objects) == {"objects": 0, "quarantined": 1}
     write_objects(data)
     image = "sha256:" + "a"*64
     backup.seal(root, "b"*40, "/private/stand", image, image)
