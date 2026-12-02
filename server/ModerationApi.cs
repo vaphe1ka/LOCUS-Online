@@ -55,7 +55,7 @@ internal static class ModerationApi
         return Results.Ok(new {items,next=more?items[^1].Id:(long?)null});
     }
 
-    private static async Task<(JsonElement Body,int Error)> BodyAsync(HttpContext http,CancellationToken ct,params string[] shape)
+    internal static async Task<(JsonElement Body,int Error)> BodyAsync(HttpContext http,CancellationToken ct,params string[] shape)
     {
         var error=BinaryIngress.SetBodyLimit(http,2048,"application/json",out _);
         if(error!=0)return (default,error);
@@ -98,7 +98,7 @@ internal static class ModerationApi
     private static async Task<IResult> ReviewAsync(string target,Guid id,HttpContext http,
         CurrentPlayer actor,NpgsqlDataSource db)
     {
-        if(id==Guid.Empty||target is not ("revision" or "score"))return Results.BadRequest();
+        if(id==Guid.Empty||target!="score")return Results.BadRequest();
         using var budget=CancellationTokenSource.CreateLinkedTokenSource(http.RequestAborted);
         budget.CancelAfter(TimeSpan.FromSeconds(30));var ct=budget.Token;
         var (body,error)=await BodyAsync(http,ct,"operation","expectedState","reason");
@@ -108,7 +108,7 @@ internal static class ModerationApi
             reason=body.GetProperty("reason").GetString();}
         catch(InvalidOperationException){return Results.BadRequest();}
         if(operation is null||!RankPolicy.ValidOperation(target,operation)||reason is null||!ValidReason(reason)||
-            (target=="revision"?expected is not ("ranked" or "unranked"):expected is not ("private" or "public" or "approved")))
+            expected is not ("private" or "public" or "approved"))
             return Results.BadRequest();
         await using var c=await db.OpenConnectionAsync(ct);
         await using var tx=await c.BeginTransactionAsync(ct);

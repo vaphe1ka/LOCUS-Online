@@ -1188,7 +1188,7 @@ paths:
       security: [{PlayerBearer: []}]
       parameters:
         - $ref: '#/components/parameters/Id'
-        - {name: target, in: path, required: true, schema: {type: string, enum: [revision, score]}}
+        - {name: target, in: path, required: true, schema: {type: string, enum: [score]}}
       requestBody:
         required: true
         content:
@@ -1243,6 +1243,48 @@ paths:
                         changedAt: {type: string, format: date-time}
         '401': {description: Authentication required}
         '403': {description: Moderation capability required}
+  /api/v1/revisions/{id}/competition:
+    get:
+      operationId: competitionState
+      security: [{PlayerBearer: []}]
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200': {description: Current visible competition status and version}
+        '404': {description: No current deliverable revision}
+    put:
+      operationId: competitionDecision
+      security: [{PlayerBearer: []}]
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [operation, expectedVersion, reason]
+              properties:
+                operation: {type: string, enum: [submit, withdraw, qualify, rank, love, reject, unrank]}
+                expectedVersion: {type: integer, format: int64, minimum: 0}
+                reason: {type: string, minLength: 1, maxLength: 256}
+      responses:
+        '200': {description: Decision committed and audited}
+        '400': {description: Invalid operation}
+        '403': {description: Wrong owner, role or self-review}
+        '404': {description: Missing or no longer current revision}
+        '409': {description: Stale version or illegal transition}
+  /api/v1/moderation/reviews:
+    get:
+      operationId: competitionReviewQueue
+      security: [{PlayerBearer: []}]
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - {name: after, in: query, schema: {type: string, format: uuid}}
+      responses:
+        '200': {description: Pending and Qualified current competitions in stable competition-ID order}
+        '403': {description: Reviewer or moderator required}
 components:
   securitySchemes:
     PlayerBearer:

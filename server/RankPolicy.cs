@@ -79,7 +79,11 @@ internal static class RankPolicy
     {
         if(id==Guid.Empty||!ValidOperation(target,operation)||!ModerationAccess.ValidReason(reason))
             throw new ArgumentException("Invalid ranking operation.");
-        var revision=target=="revision";
+        if(target=="revision")
+        {
+            if(actor.HasValue)throw new Conflict(); // HTTP must use the versioned review workflow
+            return await CompetitionReview.OperatorChangeAsync(connection,tx,id,operation,reason,ct);
+        }
         var enable=operation is "rank" or "approve" or "publish";
         var boardOnly=operation=="publish";
         var before=await StateAsync(connection,tx,target,id,ct);
@@ -88,24 +92,6 @@ internal static class RankPolicy
         // independent moderator may always remove visibility/eligibility.
         if(enable&&actor.HasValue&&(actor==before.Owner||actor==before.MapOwner))throw new SelfReview();
         bool changed;
-        if(revision)
-        {
-            // Rank only a real, deliverable, current-version package revision.
-            // Historical revisions can remain ranked; unrank never deletes data.
-            await using var update=Command(connection,tx,$"""
-                UPDATE revisions member SET ranked=@enable
-                WHERE member.competition_id=(
-                    SELECT r.competition_id FROM revisions r WHERE r.id=@id
-                      AND (NOT @enable OR (r.publication='published' AND r.difficulty_version=@difficulty
-                        AND EXISTS(SELECT 1 FROM map_publications p JOIN song_sets s ON s.id=p.set_id
-                            WHERE p.id=r.package_publication_id AND s.visibility='published'
-                            AND ({MapDelivery.Deliverable}))))
-                ) AND (NOT @enable OR member.publication='published')
-                RETURNING member.id
-                """,("id",id),("enable",enable),("difficulty",WorkerContract.DifficultyVersion));
-            changed=await update.ExecuteScalarAsync(ct) is Guid;
-        }
-        else
         {
             if(enable)
             {
@@ -136,8 +122,7 @@ internal static class RankPolicy
             changed=await update.ExecuteScalarAsync(ct) is Guid;
         }
         if(!changed)throw new Conflict();
-        if(revision)await GlobalRanking.RefreshRevisionLockedAsync(connection,tx,id,ct);
-        else if(!boardOnly)await GlobalRanking.RefreshScoreLockedAsync(connection,tx,id,ct);
+        if(!boardOnly)await GlobalRanking.RefreshScoreLockedAsync(connection,tx,id,ct);
         var after=await StateAsync(connection,tx,target,id,ct);
         await ModerationAccess.AuditAsync(connection,tx,actor,target,id,operation,before.State,after.State,reason,ct);
         return after.State;

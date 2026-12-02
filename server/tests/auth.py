@@ -887,6 +887,32 @@ def verification_tests(env, valid, path, random_path, revision):
     grant(beta,"ranking-reviewer",True,False)
     assert request(moderation+"/capabilities",beta_token)=={"items":["ranking-reviewer"]}
     put_decision(target,decision,valid,403)
+    review_path=f"/api/v1/revisions/{revision}/competition"
+    initial=request(review_path,valid)
+    assert initial["status"]=="unranked"
+    def review(action,state,bearer,expected=200):
+        return request(review_path,bearer,expected,"PUT",json.dumps(
+            {"operation":action,"expectedVersion":state["version"],"reason":"Review workflow test"}).encode(),
+            {"Content-Type":"application/json"})
+    request(moderation+"/reviews",valid,403)
+    review("submit",initial,beta_token,403)
+    review("rank",initial,beta_token,409)
+    pending=review("submit",initial,valid)
+    assert pending["status"]=="pending" and pending["version"]==initial["version"]+1
+    assert any(x["revisionId"]==revision for x in request(moderation+"/reviews",beta_token)["items"])
+    review("qualify",initial,beta_token,409)
+    qualified=review("qualify",pending,beta_token)
+    assert qualified["status"]=="qualified"
+    put_decision("/ranking/revision/"+revision,{"operation":"rank","expectedState":"unranked","reason":"Bypass"},beta_token,400)
+    ranked=review("rank",qualified,beta_token)
+    assert ranked["status"]=="ranked" and request(board_path)["ranked"]
+    unranked=review("unrank",ranked,beta_token)
+    assert unranked["status"]=="unranked" and not request(board_path)["ranked"]
+    pending=review("submit",unranked,valid)
+    loved=review("love",pending,beta_token)
+    assert loved["status"]=="loved" and not request(board_path)["ranked"]
+    assert request(board_path)["items"]
+    review("unrank",loved,beta_token)
     own="/ranking/score/"+foreign[0]["attemptId"]
     put_decision(own,{"operation":"publish","expectedState":"public","reason":"Self review"},beta_token,403)
     assert put_decision(target,decision,beta_token)["state"]=="public"

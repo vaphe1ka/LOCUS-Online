@@ -37,7 +37,7 @@ try:
 finally:
     assert first.wait(timeout=130) == 0
 migrate()
-assert psql("SELECT string_agg(version::text, ',' ORDER BY version) FROM schema_migrations") == "1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26"
+assert psql("SELECT string_agg(version::text, ',' ORDER BY version) FROM schema_migrations") == "1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27"
 
 # Reconstruct exactly the previously shipped schema, including its checksum.
 psql("CREATE DATABASE locus_upgrade")
@@ -55,7 +55,7 @@ VALUES ('aaaaaaaa-0000-0000-0000-000000000001','Existing','existing');
 migrate("locus_upgrade")
 migrate("locus_upgrade")
 assert psql("SELECT display_name FROM players", "locus_upgrade") == "Existing"
-assert psql("SELECT count(*) FROM schema_migrations", "locus_upgrade") == "26"
+assert psql("SELECT count(*) FROM schema_migrations", "locus_upgrade") == "27"
 
 # Reject altered checksums, missing prefixes, unknown versions.
 for damage, restore in [
@@ -92,7 +92,7 @@ print("Migration and identity constraints passed.")
 # The fixture includes repeats, an inactive player, unapproved and old PP V3 scores.
 seed=(repo / "server" / "tests" / "seed.sql").read_text(encoding="utf-8")
 assert psql("BEGIN;\n"+seed+"""
-UPDATE revisions SET ranked=true WHERE id='30000000-0000-0000-0000-000000000002';
+UPDATE competition_reviews SET status='ranked',version=version+1 WHERE competition_id='30000000-0000-0000-0000-000000000002';
 INSERT INTO revisions(id,difficulty_id,title,gameplay_sha256,manifest_sha256,chart_sha256,audio_sha256,
     package_key,audio_duration_ms,difficulty_version,stars,key_presses,publication,ranked,is_current,published_at,competition_id)
 SELECT ('30000000-0000-0000-0000-00000000000'||n)::uuid,

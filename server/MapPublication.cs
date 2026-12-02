@@ -166,6 +166,7 @@ internal static class MapPublication
                 FROM difficulties d WHERE r.difficulty_id=d.id AND d.set_id=@set
                     AND r.publication='published' AND NOT (d.authoring_id=ANY(@members))
                 """, ("set", setId), ("members", members));
+            await CompetitionReview.ResetSetAsync(connection,tx,setId,ownerId,members,"Difficulty removed from publication",ct);
             await Execute("""
                 UPDATE revisions r SET is_current=false FROM difficulties d
                 WHERE r.difficulty_id=d.id AND d.set_id=@set AND r.is_current

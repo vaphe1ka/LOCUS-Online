@@ -36,7 +36,8 @@ internal static class Database
         Load(23, "023_score_board_visibility.sql"),
         Load(24, "024_incremental_global_ranking.sql"),
         Load(25, "025_score_recalculation.sql"),
-        Load(26, "026_moderation_capabilities.sql")
+        Load(26, "026_moderation_capabilities.sql"),
+        Load(27, "027_competition_reviews.sql")
     ];
     internal static int SchemaVersion => Migrations[^1].Version;
 

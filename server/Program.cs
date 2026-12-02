@@ -142,6 +142,7 @@ app.UseAuthorization();
 ReadApi.Map(app);
 PlayerAuth.Map(app);
 ModerationApi.Map(app);
+CompetitionReview.Map(app);
 OwnerLibraryApi.Map(app);
 PublicationApi.Map(app);
 AttemptApi.Map(app);

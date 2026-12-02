@@ -25,3 +25,23 @@ The audit is paginated by descending ID; never publicly exposed.
 
 This is W10.1 server groundwork. Native moderation screens, review queues,
 map status workflow, reports and account moderation are subsequent work.
+
+## Competition review (schema 27)
+
+The review state is canonical per immutable competition identity. Published
+revision `ranked` flags are a synchronous DB projection of Ranked. Metadata-only
+replacement preserves the competition; new gameplay starts Unranked. Owner
+withdrawal/removal resets review state and logs it. Historical competitions are
+not in the active queue. The client must use the exact current revision and
+expected review version.
+
+Owner: submit Unranked -> Pending; withdraw Pending/Qualified -> Unranked.
+Independent reviewer: qualify Pending -> Qualified; rank Qualified -> Ranked;
+love Pending/Qualified -> Loved; reject Pending/Qualified -> Unranked; unrank
+Ranked/Loved/Qualified -> Unranked. Moderator may reject/unrank, not approve.
+Loved has a public board but no global PP. Positive self-review is denied.
+`GET /api/v1/revisions/{id}/competition` reads the current state; PUT submits
+a version-bound decision with reason. `GET /api/v1/moderation/reviews` is a
+bounded reviewer/moderator queue. The old HTTP ranking revision endpoint is
+no longer writable; the private operator CLI override is still audited for
+maintenance and private fixtures, not a normal review path.
