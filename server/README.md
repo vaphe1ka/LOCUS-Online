@@ -31,7 +31,7 @@ dotnet run --project server
 Default URL: http://127.0.0.1:5080. Do not expose externally. The migration
 is explicit, transactionally applied under an advisory lock, and records
 a checksum. Re-running it is safe; an incompatible migration history
-fails. The schema is now version 35. Numbered embedded migrations are append-only;
+fails. The schema is now version 36. Numbered embedded migrations are append-only;
 a valid older prefix is upgraded atomically. Gaps, unknown versions and
 checksum mismatches are rejected. Readiness checks the complete history,
 not just its largest version. Production will require distinct migration
@@ -708,3 +708,22 @@ publication-outbox metadata is v2; v1 is rejected rather than silently
 redeclaring rights. Preserve old pending archives and reconcile their UUID
 with the private operator before starting a new explicitly confirmed job.
 This technical confirmation is not proof of rights or approved legal terms.
+
+### Private data-subject request workflow
+
+Signed linked identities, including inactive users, may GET
+/api/v1/account/privacy and PUT /api/v1/account/privacy/export or
+/deletion with {expectedVersion,confirm:true}. The current snapshot is
+the latest request per kind; null means none, version 0 for creation.
+One pending request per kind, serialized by player row and generation.
+Exact pending retries return the same receipt; stale versions conflict.
+Resolved kinds have a 24-hour repeat cooldown. This private request queue
+is not exposed to moderation capabilities or public profiles.
+Operators use `privacy list [AFTER]` (50 pending rows per page) and
+`privacy resolve ID fulfilled|declined` only after independently
+verifying the data-subject process and securely communicating the outcome.
+No password, email, reason text or export content is stored here.
+Fulfillment is an operator attestation, not automatic export, erasure,
+deactivation or proof of legal compliance. Requests and their terminal
+history survive restart. Account erasure, secure data delivery, provider
+data/recovery and deadlines require operator processes before public beta.

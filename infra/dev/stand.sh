@@ -216,6 +216,10 @@ case "${1:-help}" in
         db_env
         dotnet "$dll" refresh-ranking
         ;;
+    privacy)
+        db_env
+        dotnet "$dll" privacy "${@:2}"
+        ;;
     invitations)
         db_env
         dotnet "$dll" invitations "${@:2}"
@@ -450,7 +454,7 @@ case "${1:-help}" in
         if mountpoint -q "$stage"; then sudo umount "$stage"; fi
         ;;
     help)
-        printf '%s\n' "init | trust-linux | build | prepare | api | scheduler | status | queue-status | queue-check | object COMMAND | stop-identity | backup DEST --offline | verify-backup DEST | restore-backup BACKUP --fresh | stop-services | unmount --scheduler-stopped" "Manual setup: services | storage | migrate | refresh-ranking | ranking revision UUID rank|unrank | ranking score UUID approve|publish|revoke | provision SUBJECT NAME | invitations issue SUBJECT NAME | invitations revoke SUBJECT | demo PLAYER_UUID"
+        printf '%s\n' "init | trust-linux | build | prepare | api | scheduler | status | queue-status | queue-check | object COMMAND | stop-identity | backup DEST --offline | verify-backup DEST | restore-backup BACKUP --fresh | stop-services | unmount --scheduler-stopped" "Manual setup: services | storage | migrate | refresh-ranking | ranking revision UUID rank|unrank | ranking score UUID approve|publish|revoke | provision SUBJECT NAME | invitations issue SUBJECT NAME | invitations revoke SUBJECT | privacy list [AFTER] | privacy resolve ID fulfilled|declined | demo PLAYER_UUID"
         ;;
     *) die "Unknown command; use help." ;;
 esac

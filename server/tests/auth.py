@@ -112,7 +112,7 @@ def invitation_tests(env):
         return request(path,bearer,expected,"PUT",data,{"Content-Type":"application/json"})
     invite=operator("issue",subject,name)
     assert invite["state"]=="invited" and invite["expiresAt"]
-    operator("issue","alpha","AlreadyLinked",expected=1)
+    operator("issue","beta","AlreadyLinked",expected=1)
     operator("issue",alias,"Bad Name",expected=1)
     join(None,401)
     join(token(subject,scope=""),403)
@@ -149,6 +149,53 @@ def invitation_tests(env):
     finally:
         sql(f"DELETE FROM account_invitations WHERE subject='{subject}'; DELETE FROM player_identities WHERE player_id='{player}'; DELETE FROM players WHERE id='{player}'")
     print("Signed subject-bound invitations, expiry, races and suspension passed.")
+
+def privacy_tests(env):
+    from concurrent.futures import ThreadPoolExecutor
+    path="/api/v1/account/privacy"
+    bearer=token("beta")
+    inactive=token("disabled")
+    def submit(kind,version,expected=200,bearer=bearer,confirm=True):
+        return request(path+"/"+kind,bearer,expected,"PUT",
+            json.dumps(dict(expectedVersion=version,confirm=confirm)).encode(),{"Content-Type":"application/json"})
+    def operator(*args,expected=0):
+        proc=subprocess.run(["dotnet",str(dll),"privacy",*args],env=env,capture_output=True,text=True,timeout=40)
+        assert proc.returncode==expected,(proc.stdout,proc.stderr)
+        return json.loads(proc.stdout) if expected==0 else None
+    request(path,expected=401)
+    request(path,token("unknown"),403)
+    request(path,token("beta",scope=""),403)
+    assert request(path,inactive)=={"export":None,"deletion":None}
+    assert request(path,bearer)=={"export":None,"deletion":None}
+    submit("unknown",0,400)
+    submit("export",0,400,confirm=False)
+    submit("export",1,409)
+    submit("export",0,403,token("unknown"))
+    try:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            a,b=list(pool.map(lambda _:submit("export",0),range(2)))
+        assert a==b and a["export"]["version"]==1 and a["export"]["state"]=="pending"
+        assert a["deletion"] is None
+        export=a["export"]["id"]
+        assert request(path,inactive)=={"export":None,"deletion":None}
+        delete=submit("deletion",0,bearer=inactive)["deletion"]
+        assert delete["state"]=="pending" and request(path,bearer)["deletion"] is None
+        items=operator("list")["items"]
+        assert {export,delete["id"]}<={row["id"] for row in items}
+        assert operator("resolve",export,"fulfilled")["state"]=="fulfilled"
+        operator("resolve",export,"declined",expected=1)
+        submit("export",0,409)
+        submit("export",1,429)
+        sql(f"UPDATE privacy_requests SET created_at=now()-interval '2 days',resolved_at=now()-interval '25 hours' WHERE id='{export}'")
+        renewed=submit("export",1)["export"]
+        assert renewed["version"]==2 and renewed["id"]!=export
+        assert request(path,bearer)["export"]==renewed
+        assert operator("resolve",delete["id"],"declined")["state"]=="declined"
+        assert request(path,inactive)["deletion"]["state"]=="declined"
+        assert scalar(f"SELECT count(*) FROM players WHERE id IN ('{beta}','{disabled}')")=="2"
+    finally:
+        sql(f"DELETE FROM privacy_requests WHERE player_id IN ('{beta}','{disabled}')")
+    print("Private data-subject request ownership, inactive access, races and resolution passed.")
 
 def publication_tests(env, valid):
     work = Path(sys.argv[3]).resolve()
@@ -1631,6 +1678,7 @@ try:
     assert all(e["ElapsedMs"] >= 0 and e["RequestId"] for e in events)
     with running(dict(env,Registration__InvitesEnabled="true")):
         invitation_tests(env)
+        privacy_tests(env)
     # A separate constrained API process exercises pre-auth concurrency
     # without changing the budgets or data of the preceding full suite.
     limited = dict(env, Limits__ConcurrentRequests="1", Limits__RequestsPerSecond="512",

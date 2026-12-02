@@ -1145,6 +1145,46 @@ paths:
         '403': {description: No usable invitation or inactive/removed identity}
         '409': {description: Handle or identity conflict}
         '429': {description: Request admission exhausted}
+  /api/v1/account/privacy:
+    get:
+      summary: Own latest private export and deletion requests, including inactive accounts
+      security: [{PlayerBearer: []}]
+      responses:
+        '200':
+          description: Latest request for each kind or null
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PrivacySnapshot'}
+        '401': {description: Authentication required}
+        '403': {description: Invalid or unlinked identity}
+  /api/v1/account/privacy/{kind}:
+    put:
+      summary: Confirm a private data-subject request, without automatic deletion
+      security: [{PlayerBearer: []}]
+      parameters:
+        - {name: kind, in: path, required: true, schema: {type: string, enum: [export, deletion]}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [expectedVersion, confirm]
+              properties:
+                expectedVersion: {type: integer, minimum: 0, maximum: 2147483645}
+                confirm: {type: boolean, enum: [true]}
+      responses:
+        '200':
+          description: Idempotent pending request and latest snapshot
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PrivacySnapshot'}
+        '400': {description: Invalid kind or explicit confirmation}
+        '401': {description: Authentication required}
+        '403': {description: Invalid or unlinked identity}
+        '409': {description: Stale version, refresh status}
+        '429': {description: Request budget or repeat cooldown}
   /api/v1/account/status:
     get:
       summary: Own signed identity status, including suspension reason
@@ -1215,6 +1255,25 @@ components:
       required: true
       schema: {type: string, format: uuid}
   schemas:
+    PrivacySnapshot:
+      type: object
+      required: [export, deletion]
+      properties:
+        export:
+          oneOf:
+            - $ref: '#/components/schemas/PrivacyReceipt'
+            - {type: 'null'}
+        deletion:
+          oneOf:
+            - $ref: '#/components/schemas/PrivacyReceipt'
+            - {type: 'null'}
+    PrivacyReceipt:
+      type: object
+      required: [id, version, state]
+      properties:
+        id: {type: string, format: uuid}
+        version: {type: integer, minimum: 1, maximum: 2147483646}
+        state: {type: string, enum: [pending, fulfilled, declined]}
     OwnSet:
       type: object
       required: [setId, authoringId, publicationId, title, artist, visibility, visibilityVersion]

@@ -1,6 +1,16 @@
 using Locus.Server;
 using Npgsql;
 
+if (args.Length > 0 && args[0] == "privacy")
+{
+    try
+    {
+        using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        return await AccountPrivacy.RunAsync(args[1..],timeout.Token);
+    }
+    catch(Exception) { Console.Error.WriteLine("Privacy operation failed."); return 1; }
+}
+
 if (args.Length > 0 && args[0] == "invitations")
 {
     try
@@ -172,6 +182,7 @@ SetModerationApi.Map(app);
 ReportApi.Map(app);
 AccountModeration.Map(app);
 AccountInvitations.Map(app);
+AccountPrivacy.Map(app);
 OwnerLibraryApi.Map(app);
 PublicationApi.Map(app);
 AttemptApi.Map(app);

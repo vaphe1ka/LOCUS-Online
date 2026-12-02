@@ -172,7 +172,7 @@ bash infra/dev/stand.sh status
 curl --fail https://127.0.0.1:5445/api/v1/maps
 ```
 
-Expect schemaVersion 35 and a catalog containing LOCUS Test Pulse. Do not
+Expect schemaVersion 36 and a catalog containing LOCUS Test Pulse. Do not
 use `curl -k`. On Windows, the same HTTPS readiness URL must be trusted
 and reachable before launching the game.
 
@@ -426,3 +426,9 @@ private publication outbox v1 is not automatically migrated: preserve the
 record/archive and reconcile its server UUID, then explicitly confirm a new
 publication if appropriate. No previous job or operator import is treated
 as a rights declaration.
+
+Private data-subject inbox: `stand.sh privacy list [AFTER]` and
+`stand.sh privacy resolve ID fulfilled|declined`. Resolve only after
+actual delivery or separately verified disposition. Do not send personal
+data or operator queue output to public logs. This command does not erase
+data or produce an export by itself.
