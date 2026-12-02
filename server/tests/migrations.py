@@ -37,7 +37,7 @@ try:
 finally:
     assert first.wait(timeout=130) == 0
 migrate()
-assert psql("SELECT string_agg(version::text, ',' ORDER BY version) FROM schema_migrations") == "1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34"
+assert psql("SELECT string_agg(version::text, ',' ORDER BY version) FROM schema_migrations") == "1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35"
 
 # Reconstruct exactly the previously shipped schema, including its checksum.
 psql("CREATE DATABASE locus_upgrade")
@@ -55,7 +55,7 @@ VALUES ('aaaaaaaa-0000-0000-0000-000000000001','Existing','existing');
 migrate("locus_upgrade")
 migrate("locus_upgrade")
 assert psql("SELECT display_name FROM players", "locus_upgrade") == "Existing"
-assert psql("SELECT count(*) FROM schema_migrations", "locus_upgrade") == "34"
+assert psql("SELECT count(*) FROM schema_migrations", "locus_upgrade") == "35"
 
 # Reject altered checksums, missing prefixes, unknown versions.
 for damage, restore in [

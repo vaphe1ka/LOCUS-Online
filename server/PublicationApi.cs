@@ -23,7 +23,7 @@ internal static class PublicationApi
     private static object View(PublicationQueue.Job job) => new
     {
         job.Id, job.RequestId, job.ArchiveSha256, job.ArchiveBytes, job.State, job.Runs, job.PublicationId, job.UploadRuns,
-        job.HasPrecondition, job.ExpectedSetId, job.ExpectedBasePublicationId, job.FailureCode
+        job.HasPrecondition, job.ExpectedSetId, job.ExpectedBasePublicationId, job.FailureCode,job.RightsVersion
     };
 
     private static string Location(Guid request) => "/api/v1/map-publications/" + request.ToString("D");
@@ -42,14 +42,17 @@ internal static class PublicationApi
     private static bool ReadTarget(HttpRequest request, out PublicationQueue.Target? target)
     {
         target = null;
-        if (!request.Query.TryGetValue("base", out var bases) || bases.Count != 1) return false;
+        // A new HTTP receipt must explicitly acknowledge the current
+        // rights statement. Never infer consent from prior local records.
+        if (!request.Query.TryGetValue("rights",out var rights)||rights.Count!=1||rights[0]!="1"||
+            !request.Query.TryGetValue("base", out var bases) || bases.Count != 1) return false;
         if (bases[0] == "none")
         {
-            if (request.Query.Count != 1) return false;
+            if (request.Query.Count != 2) return false;
             target = new(null, null);
             return true;
         }
-        if (request.Query.Count != 2 || !request.Query.TryGetValue("set", out var sets) || sets.Count != 1 ||
+        if (request.Query.Count != 3 || !request.Query.TryGetValue("set", out var sets) || sets.Count != 1 ||
             !Guid.TryParseExact(bases[0], "D", out var basis) || basis == Guid.Empty ||
             !Guid.TryParseExact(sets[0], "D", out var set) || set == Guid.Empty) return false;
         target = new(set, basis);

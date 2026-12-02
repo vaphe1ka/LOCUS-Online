@@ -31,7 +31,7 @@ dotnet run --project server
 Default URL: http://127.0.0.1:5080. Do not expose externally. The migration
 is explicit, transactionally applied under an advisory lock, and records
 a checksum. Re-running it is safe; an incompatible migration history
-fails. The schema is now version 34. Numbered embedded migrations are append-only;
+fails. The schema is now version 35. Numbered embedded migrations are append-only;
 a valid older prefix is upgraded atomically. Gaps, unknown versions and
 checksum mismatches are rejected. Readiness checks the complete history,
 not just its largest version. Production will require distinct migration
@@ -691,3 +691,20 @@ cannot create a replacement. No password, email, invite secret or Keycloak
 admin credential reaches the API. Real Keycloak CI covers first login of
 the second invited user. Public self-registration, SMTP and recovery are
 not enabled by this change.
+
+### Publication rights declaration (W12.2)
+
+New authenticated publication PUTs require the exact query parameter
+rights=1 in addition to the base/set precondition. Native editor confirmation
+states that approval declares permission to distribute the complete saved
+pack including music, artwork and charts. The first reservation freezes the
+declaration version with owner, digest, length, UUID and creation time.
+Missing/unknown/duplicate versions fail before body admission; a legacy
+UUID cannot acquire a new declaration by retrying. Receipt rightsVersion
+is 1 for new HTTP jobs; 0 identifies pre-declaration/trusted operator history.
+No existing content is retroactively certified. Operator imports and old
+published content require separate review before public hosting. Local
+publication-outbox metadata is v2; v1 is rejected rather than silently
+redeclaring rights. Preserve old pending archives and reconcile their UUID
+with the private operator before starting a new explicitly confirmed job.
+This technical confirmation is not proof of rights or approved legal terms.

@@ -163,7 +163,7 @@ def publication_tests(env, valid):
         headers = {"Content-Type": "application/octet-stream",
                    "X-Content-SHA256": digest or hashlib.sha256(data).hexdigest()}
         headers.update(extra or {})
-        return request(path + "?base=none", bearer, expected, "PUT", data, headers)
+        return request(path + "?base=none&rights=1", bearer, expected, "PUT", data, headers)
     def run_job():
         p = subprocess.run(["dotnet", str(dll), "publication-queue", "run-one", str(stage), str(inputs)],
                            env=env, capture_output=True, text=True, timeout=500)
@@ -171,6 +171,10 @@ def publication_tests(env, valid):
         return json.loads(p.stdout)
 
     path = route()
+    headers={"Content-Type":"application/octet-stream","X-Content-SHA256":good_hash}
+    for query in ("?base=none","?base=none&rights=0","?base=none&rights=2","?base=none&rights=1&rights=1"):
+        request(path+query,valid,400,"PUT",good,headers)
+    request(path,valid,404)
     upload(path, good, bearer=None, expected=401)
     upload(path, good, bearer=token("disabled"), expected=403)
     request(path, valid, 404)
@@ -184,7 +188,7 @@ def publication_tests(env, valid):
     wrong = hashlib.sha256(b"not the transmitted bytes").hexdigest()
     upload(mismatch, good, expected=400, digest=wrong)
     retry = request(mismatch, valid)
-    assert retry["state"] == "retryable" and retry["uploadRuns"] == 1
+    assert retry["state"] == "retryable" and retry["uploadRuns"] == 1 and retry["rightsVersion"]==1
     assert not (store / wrong[:2] / wrong).exists()
     upload(mismatch, good, expected=409)
     upload(mismatch, good, expected=400, digest=wrong)
@@ -198,7 +202,7 @@ def publication_tests(env, valid):
     # must be denied without disturbing the first reservation.
     stream = http.client.HTTPConnection("127.0.0.1", 5080, timeout=20)
     try:
-        stream.putrequest("PUT", path + "?base=none")
+        stream.putrequest("PUT", path + "?base=none&rights=1")
         stream.putheader("Authorization", "Bearer " + token(player_id=beta))
         stream.putheader("Content-Type", "application/octet-stream")
         stream.putheader("Content-Length", str(len(good)))
@@ -640,7 +644,7 @@ def attempt_tests(valid, publication):
             time.sleep(.05)
         else:
             raise AssertionError("Second account replay reservation was not visible")
-        request(map_path + "?base=none", beta_token, 429, "PUT", b"map",
+        request(map_path + "?base=none&rights=1", beta_token, 429, "PUT", b"map",
                 {"Content-Type": "application/octet-stream",
                  "X-Content-SHA256": hashlib.sha256(b"map").hexdigest()})
         request(map_path, beta_token, 404)
@@ -1114,7 +1118,7 @@ def publication_updates(env, valid):
     def path():
         return "/api/v1/map-publications/" + str(uuid.uuid4())
     def put(route, data, target=None, expected=202):
-        query = "?base=none" if target is None else "?base=" + target["publicationId"] + "&set=" + target["setId"]
+        query = "?base=none&rights=1" if target is None else "?base=" + target["publicationId"] + "&set=" + target["setId"] + "&rights=1"
         return request(route+query, bearer, expected, "PUT", data, {
             "Content-Type": "application/octet-stream", "X-Content-SHA256": hashlib.sha256(data).hexdigest()})
     def run():
@@ -1130,7 +1134,7 @@ def publication_updates(env, valid):
     assert request(library, bearer)["items"] == []
     first = path()
     queued = put(first, good)
-    assert queued["hasPrecondition"] and queued["expectedSetId"] is None
+    assert queued["hasPrecondition"] and queued["expectedSetId"] is None and queued["rightsVersion"]==1
     assert run()["state"] == "succeeded"
     original = request(first, bearer)
     entry = request(library, bearer)["items"][0]

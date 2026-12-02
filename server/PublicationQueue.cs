@@ -22,20 +22,21 @@ internal static class PublicationQueue
     internal sealed record Admission(Job Job, bool Created);
     // Null Target is reserved for the trusted operator path. A non-null
     // Target with null IDs explicitly means create, not blind update.
+    internal const int RightsVersion = 1;
     internal sealed record Target(Guid? SetId, Guid? BasePublicationId);
 
     internal sealed record Job(Guid Id, Guid OwnerId, Guid RequestId,
         string ArchiveSha256, long ArchiveBytes, string State, int Runs, Guid? PublicationId, int UploadRuns,
-        bool HasPrecondition, Guid? ExpectedSetId, Guid? ExpectedBasePublicationId, string? FailureCode, long? ExpectedVisibilityVersion);
+        bool HasPrecondition, Guid? ExpectedSetId, Guid? ExpectedBasePublicationId, string? FailureCode, long? ExpectedVisibilityVersion,int RightsVersion);
 
     private const string Columns = "id,owner_id,request_id,archive_sha256,archive_bytes,state,runs,publication_id,upload_runs," +
-        "has_precondition,expected_set_id,expected_base_publication_id,failure_code,expected_visibility_version";
+        "has_precondition,expected_set_id,expected_base_publication_id,failure_code,expected_visibility_version,rights_version";
 
     private static Job Read(NpgsqlDataReader row) => new(row.GetGuid(0), row.GetGuid(1),
         row.GetGuid(2), row.GetString(3), row.GetInt64(4), row.GetString(5), row.GetInt32(6),
         row.IsDBNull(7) ? null : row.GetGuid(7), row.GetInt32(8), row.GetBoolean(9),
         row.IsDBNull(10) ? null : row.GetGuid(10), row.IsDBNull(11) ? null : row.GetGuid(11),
-        row.IsDBNull(12) ? null : row.GetString(12),row.IsDBNull(13)?null:row.GetInt64(13));
+        row.IsDBNull(12) ? null : row.GetString(12),row.IsDBNull(13)?null:row.GetInt64(13),row.GetInt32(14));
 
     private static NpgsqlCommand Command(NpgsqlConnection connection, NpgsqlTransaction? tx,
         string sql, params (string Name, object Value)[] values)
@@ -83,6 +84,7 @@ internal static class PublicationQueue
         {
             if (existing.ArchiveSha256 != blob.Sha256 || existing.ArchiveBytes != blob.Bytes ||
                 existing.HasPrecondition != (target is not null) ||
+                existing.RightsVersion!=(uploading?RightsVersion:0) ||
                 existing.ExpectedSetId != target?.SetId || existing.ExpectedBasePublicationId != target?.BasePublicationId)
                 throw new RequestConflict();
             if (existing.State != "retryable" || !uploading)
@@ -151,13 +153,13 @@ internal static class PublicationQueue
         Job job;
         await using (var insert = Command(connection, tx, """
             INSERT INTO publication_jobs(id,owner_id,request_id,archive_sha256,archive_bytes,state,http_ingress,upload_runs,
-                has_precondition,expected_set_id,expected_base_publication_id,expected_visibility_version)
+                has_precondition,expected_set_id,expected_base_publication_id,expected_visibility_version,rights_version)
             VALUES (@id,@owner,@request,@hash,@bytes,@state,@http,@uploadRuns,@checked,@set,@base,
-                (SELECT visibility_version FROM song_sets WHERE id=@set AND owner_id=@owner AND visibility='published')) RETURNING
+                (SELECT visibility_version FROM song_sets WHERE id=@set AND owner_id=@owner AND visibility='published'),@rights) RETURNING
             """ + " " + Columns, ("id", Guid.NewGuid()), ("owner", owner), ("request", request),
             ("hash", blob.Sha256), ("bytes", blob.Bytes),
             ("state", uploading ? "uploading" : "queued"), ("http", uploading), ("uploadRuns", uploading ? 1 : 0),
-            ("checked", target is not null)))
+            ("checked", target is not null),("rights",uploading?RightsVersion:0)))
         {
             insert.Parameters.Add("set", NpgsqlTypes.NpgsqlDbType.Uuid).Value = (object?)target?.SetId ?? DBNull.Value;
             insert.Parameters.Add("base", NpgsqlTypes.NpgsqlDbType.Uuid).Value = (object?)target?.BasePublicationId ?? DBNull.Value;
@@ -217,7 +219,7 @@ internal static class PublicationQueue
             RETURNING
             """ + " " + Columns + ", (extract(epoch FROM running_at-queued_at)*1000)::double precision"))
         await using (var row=await claim.ExecuteReaderAsync(ct))
-            result=await row.ReadAsync(ct) ? new(Read(row),row.IsDBNull(14)?null:row.GetDouble(14)) : null;
+            result=await row.ReadAsync(ct) ? new(Read(row),row.IsDBNull(15)?null:row.GetDouble(15)) : null;
         await tx.CommitAsync(ct);
         return result;
     }
