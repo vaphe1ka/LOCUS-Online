@@ -76,6 +76,22 @@ third = enqueue(other, req, bad)
 assert third["id"] != first["id"]
 assert sql("SELECT count(*) FROM publication_jobs WHERE state='queued'") == "3"
 
+# The operational snapshot includes all eight buckets, including zeros,
+# without requiring an idle workspace or exposing individual job IDs.
+def queue_bucket(status, kind, state):
+    return next(b for b in status["queues"] if b["kind"] == kind and b["state"] == state)
+
+status = invoke("queues", "status")
+assert len(status["queues"]) == 8
+assert status["storageCapacityBytes"] >= status["storageFreeBytes"] > 0
+assert status["snapshotUtc"] and status["rankingRefreshedUtc"]
+queued = queue_bucket(status, "publication", "queued")
+assert queued["count"] == 3 and queued["logicalBytes"] == 2*good[1] + bad[1]
+assert queued["oldestActivityUtc"]
+empty = queue_bucket(status, "publication", "running")
+assert empty["count"] == empty["logicalBytes"] == 0 and empty["oldestActivityUtc"] is None
+
+
 result = run()
 assert result["id"] == first["id"] and result["state"] == "succeeded" and result["runs"] == 1
 assert enqueue(owner, req, good) == result
@@ -116,6 +132,9 @@ backup = root / "queue-raw-backup"
 path.rename(backup)
 run(expected=1)
 assert sql(f"SELECT state||':'||runs FROM publication_jobs WHERE id='{interrupted['id']}'") == "running:1"
+status = invoke("queues", "status")
+assert queue_bucket(status, "publication", "running")["count"] == 1
+assert queue_bucket(status, "publication", "queued")["count"] == 1
 run(expected=1)
 assert sql(f"SELECT state FROM publication_jobs WHERE id='{waiting['id']}'") == "queued"
 # No orphan was started because verification failed before creating input.
@@ -185,6 +204,7 @@ finally:
 recovered = invoke("queues", "reconcile-ingress", stage, inputs)
 assert not recovered["busy"] and recovered["publications"] == 1
 assert sql(f"SELECT state||':'||upload_runs FROM publication_jobs WHERE id='{upload['id']}'") == "retryable:1"
+assert queue_bucket(invoke("queues", "status"), "publication", "retryable")["count"] >= 1
 assert invoke("queues", "reconcile-ingress", stage, inputs)["publications"] == 0
 # Reference audit protects every historical/terminal reference, but also
 # identifies missing required bytes without treating failed ingress as corruption.
