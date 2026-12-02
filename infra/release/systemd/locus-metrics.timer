@@ -1,0 +1,10 @@
+[Unit]
+Description=Collect private LOCUS operational metrics
+PartOf=locus-online.target
+After=locus-online.target
+
+[Timer]
+OnActiveSec=30s
+OnUnitInactiveSec=30s
+AccuracySec=5s
+Unit=locus-metrics.service

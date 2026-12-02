@@ -1,0 +1,19 @@
+[Unit]
+Description=Publish LOCUS private queue metrics
+After=locus-scheduler.service
+RequiresMountsFor=/var/lib/locus/objects
+
+[Service]
+Type=oneshot
+User=locus-storage
+Group=locus-metrics
+WorkingDirectory=/opt/locus/current
+Environment=PATH=/usr/share/dotnet:/usr/bin:/bin
+EnvironmentFile=/etc/locus/storage.env
+EnvironmentFile=/etc/locus/scheduler.env
+ExecStart=/usr/bin/python3 /opt/locus/current/ops/publish_metrics.py /var/lib/locus/metrics/locus.prom /opt/locus/current/Locus.Server.dll
+TimeoutStartSec=35s
+UMask=0027
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
