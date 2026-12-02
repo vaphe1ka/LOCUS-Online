@@ -727,3 +727,11 @@ Fulfillment is an operator attestation, not automatic export, erasure,
 deactivation or proof of legal compliance. Requests and their terminal
 history survive restart. Account erasure, secure data delivery, provider
 data/recovery and deadlines require operator processes before public beta.
+
+Desktop HOME / ACCOUNT DATA opens the native request panel for a signed-in
+player. The player explicitly requests export or deletion and refreshes
+receipt state; a failed write never triggers automatic replay. The
+operator still delivers or dispositions the request separately. The API
+allows inactive linked identities; the current native client does not
+keep a gameplay session for them, so provide a separate verified support
+route before beta.
