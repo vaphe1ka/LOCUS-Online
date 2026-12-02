@@ -206,11 +206,26 @@ def publication_tests(env, valid):
     assert run_job()["state"] == "idle"
     assert not list(stage.iterdir()) and not list(inputs.iterdir())
 
-    # Terminal ingress jobs still count against the retained-job quota.
-    # Three already exist; five failed reservations exhaust the account.
-    for _ in range(5):
-        upload(route(), b"wrong content", expected=400, digest=wrong)
-    upload(route(), good, expected=429)
+    # Old successful receipts retain their package references but do not
+    # consume a permanent raw admission slot. Recent UUIDs still count,
+    # including success and terminal failures.
+    sql(f"""
+        INSERT INTO publication_jobs(id,owner_id,request_id,archive_sha256,archive_bytes,state,
+            runs,publication_id,created_at,finished_at,http_ingress,upload_runs)
+        SELECT md5('old-publish-job'||n)::uuid,'{alpha}',md5('old-publish-request'||n)::uuid,
+            '{good_hash}',{len(good)},'succeeded',1,'{done["publicationId"]}',
+            now()-interval '3 days',now()-interval '3 days',true,1
+        FROM generate_series(1,9) n;
+    """)
+    try:
+        # Three recent jobs already exist; five further reservations
+        # exhaust the rolling daily account cap even with old history.
+        for _ in range(5):
+            upload(route(), b"wrong content", expected=400, digest=wrong)
+        upload(route(), good, expected=429)
+        assert upload(path, good, expected=200) == done
+    finally:
+        sql("DELETE FROM publication_jobs WHERE id IN (SELECT md5('old-publish-job'||n)::uuid FROM generate_series(1,9) n)")
     # The current identity is discoverable independently of the original job.
     library = "/api/v1/me/sets"
     request(library, expected=401)
@@ -469,6 +484,37 @@ def attempt_tests(valid, publication):
 
     data = (work / "valid.replay").read_bytes()
     digest = hashlib.sha256(data).hexdigest()
+    # More than the old lifetime count and byte limits of verified replay
+    # metadata must not prevent a new attempt or a replay reservation.
+    # Disposable rows only; no fake replay is delivered or reverified.
+    sql(f"""
+        INSERT INTO attempts(id,player_id,revision_id,idempotency_key,rate_percent,mod_flags,mod_seed,
+            judgement_version,replay_key,replay_sha256,received_at,state,issued_at,expires_at,
+            difficulty_version,performance_version,replay_bytes,upload_runs,verification_runs)
+        SELECT md5('old-quota-attempt'||n)::uuid,'{alpha}','{revision}',md5('old-quota-request'||n)::uuid,
+            100,0,0,1,'sha256/'||repeat('f',64),repeat('f',64),now()-interval '3 days','verified',
+            now()-interval '4 days',now()-interval '2 days',7,4,4194304,1,1
+        FROM generate_series(1,40) n;
+        INSERT INTO verified_scores(attempt_id,perfect,good,bad,miss,max_combo,
+            accuracy_percent,difficulty_version,performance_version,pp)
+        SELECT md5('old-quota-attempt'||n)::uuid,3,0,0,0,3,100,7,4,1
+        FROM generate_series(1,40) n;
+    """)
+    quota_path = route()
+    try:
+        new_quota = issue(quota_path)
+        assert new_quota["state"] == "issued"
+        replay(quota_path, data, expected=400, digest=hashlib.sha256(uuid.uuid4().bytes).hexdigest())
+        assert request(quota_path,valid)["state"] == "retryable"
+        assert scalar("SELECT count(*) FROM attempts WHERE id IN (SELECT md5('old-quota-attempt'||n)::uuid FROM generate_series(1,40) n) AND state='verified'") == "40"
+    finally:
+        sql(f"""
+            DELETE FROM verified_scores WHERE attempt_id IN
+                (SELECT md5('old-quota-attempt'||n)::uuid FROM generate_series(1,40) n);
+            DELETE FROM attempts WHERE id IN
+                (SELECT md5('old-quota-attempt'||n)::uuid FROM generate_series(1,40) n)
+                OR (player_id='{alpha}' AND idempotency_key='{quota_path.rsplit("/",1)[1]}');
+        """)
     replay(route(), data, expected=404)
     replay(path, data, bearer=token("disabled"), expected=403)
     bad_path = route()

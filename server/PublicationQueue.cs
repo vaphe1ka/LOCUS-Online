@@ -10,8 +10,10 @@ internal static class PublicationQueue
     private const int MaxPending = 32;
     private const int MaxOwnerPending = 2;
     private const long MaxPendingBytes = 2L * 1024 * 1024 * 1024;
-    private const int MaxHttpJobs = 128;
-    private const int MaxOwnerHttpJobs = 8;
+    private const int MaxDailyHttpJobs = 128;
+    private const int MaxOwnerDailyHttpJobs = 8;
+    private const int MaxRetainedHttpJobs = 128;
+    private const int MaxOwnerRetainedHttpJobs = 8;
     private const long MaxHttpBytes = 16L * 1024 * 1024 * 1024;
     private const long MaxOwnerHttpBytes = 2L * 1024 * 1024 * 1024;
 
@@ -103,9 +105,10 @@ internal static class PublicationQueue
                 row.GetInt64(1) >= MaxOwnerPending || row.GetInt64(2) > MaxPendingBytes - blob.Bytes)
                 throw new CapacityExceeded();
         }
-        // Terminal HTTP jobs still reserve their logical storage budget.
-        // Until reference-aware GC exists, repeated submissions cannot
-        // grow raw stored objects or database rows without a finite bound.
+        // Successful publication bytes are retained by immutable package
+        // references and physical storage admission, not an eternal upload
+        // slot. Unresolved and unsuccessful raw requests remain bounded;
+        // every new UUID also consumes a rolling daily admission budget.
         if (uploading)
         {
             if (!await IngressAdmission.HasUploadSlotAsync(connection, tx, owner, ct))
@@ -126,12 +129,22 @@ internal static class PublicationQueue
                 SELECT count(*), count(*) FILTER (WHERE owner_id=@owner),
                        COALESCE(sum(archive_bytes),0)::bigint,
                        COALESCE(sum(archive_bytes) FILTER (WHERE owner_id=@owner),0)::bigint
-                FROM publication_jobs WHERE http_ingress
+                FROM publication_jobs WHERE http_ingress AND state<>'succeeded'
                 """, ("owner", owner));
-            await using var row = await retained.ExecuteReaderAsync(ct);
-            if (!await row.ReadAsync(ct) || row.GetInt64(0) >= MaxHttpJobs ||
-                row.GetInt64(1) >= MaxOwnerHttpJobs || row.GetInt64(2) > MaxHttpBytes - blob.Bytes ||
-                row.GetInt64(3) > MaxOwnerHttpBytes - blob.Bytes)
+            await using (var row = await retained.ExecuteReaderAsync(ct))
+            {
+                if (!await row.ReadAsync(ct) || row.GetInt64(0) >= MaxRetainedHttpJobs ||
+                    row.GetInt64(1) >= MaxOwnerRetainedHttpJobs || row.GetInt64(2) > MaxHttpBytes - blob.Bytes ||
+                    row.GetInt64(3) > MaxOwnerHttpBytes - blob.Bytes)
+                    throw new CapacityExceeded();
+            }
+            await using var recent = Command(connection,tx,"""
+                SELECT count(*), count(*) FILTER (WHERE owner_id=@owner)
+                FROM publication_jobs WHERE http_ingress AND created_at>now()-interval '24 hours'
+                """, ("owner",owner));
+            await using var recentRow = await recent.ExecuteReaderAsync(ct);
+            if (!await recentRow.ReadAsync(ct) || recentRow.GetInt64(0)>=MaxDailyHttpJobs ||
+                recentRow.GetInt64(1)>=MaxOwnerDailyHttpJobs)
                 throw new CapacityExceeded();
         }
         Job job;

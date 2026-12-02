@@ -172,7 +172,7 @@ bash infra/dev/stand.sh status
 curl --fail https://127.0.0.1:5445/api/v1/maps
 ```
 
-Expect schemaVersion 30 and a catalog containing LOCUS Test Pulse. Do not
+Expect schemaVersion 31 and a catalog containing LOCUS Test Pulse. Do not
 use `curl -k`. On Windows, the same HTTPS readiness URL must be trusted
 and reachable before launching the game.
 
@@ -222,9 +222,11 @@ The following broader scenarios have not all been confirmed manually.
 - Check that online scores do not appear in offline history and that
   local PLAY/editor/import remain usable.
 
-The current test service has conservative quotas (32 retained attempts
-per player, four active); use a fresh disposable account when exhausted.
-No automated reset or deletion of server records is supplied. Private ranking approval, online score history, profiles, revision leaderboards
+The current test service has conservative quotas (32 unresolved attempts
+per player, four active, 128 new attempt identities per rolling 24 hours).
+Verified history no longer exhausts unfinished admission capacity. Failed
+raw records still consume their bounded retention budget; do not reset or
+delete real records to bypass it. Private ranking approval, online score history, profiles, revision leaderboards
 and global ranking are implemented. Also test editor SET publication, download by a second account, and the
 ranking/profile updates after explicit operator approval. For W7.2, interrupt a publication during upload and again during validation,
 restart and sign in as the same owner; it must recover the original UUID.

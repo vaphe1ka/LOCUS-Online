@@ -10,14 +10,14 @@ internal static class ServerAttempts
 {
     internal const long MaxReplayBytes = 18_000_036; // LOCREP04 transport limit
     private const int MaxOwnerActive = 4;
-    private const int MaxOwnerRetained = 32;
-    private const int MaxRetained = 1024;
+    private const int MaxOwnerUnresolved = 32;
+    private const int MaxUnresolved = 1024;
     private const int MaxOwnerDailyIssued = 128;
     private const int MaxDailyIssued = 4096;
     private const int MaxReplayPending = 32;
     private const int MaxOwnerReplayPending = 2;
-    private const long MaxReplayRetainedBytes = 2L * 1024 * 1024 * 1024;
-    private const long MaxOwnerReplayRetainedBytes = 128L * 1024 * 1024;
+    private const long MaxUnverifiedReplayBytes = 2L * 1024 * 1024 * 1024;
+    private const long MaxOwnerUnverifiedReplayBytes = 128L * 1024 * 1024;
 
     internal sealed class Missing : Exception { }
     internal sealed class Conflict : Exception { }
@@ -161,6 +161,8 @@ internal static class ServerAttempts
             visibilityVersion=epoch;
         }
 
+        // Verified replays are immutable score history, not unfinished
+        // admission reservations. Keep their bytes and daily request history.
         await using (var quota = Command(connection, tx, """
             WITH retained AS (
                 SELECT a.player_id, a.state, a.expires_at,
@@ -169,7 +171,7 @@ internal static class ServerAttempts
                 FROM attempts a JOIN revisions r ON r.id=a.revision_id
                 JOIN difficulties d ON d.id=r.difficulty_id JOIN song_sets s ON s.id=d.set_id
                 JOIN players account ON account.id=a.player_id
-                WHERE a.issued_at IS NOT NULL AND (a.replay_sha256 IS NOT NULL OR
+                WHERE a.issued_at IS NOT NULL AND ((a.replay_sha256 IS NOT NULL AND a.state<>'verified') OR
                     (a.state='issued' AND a.expires_at>now() AND r.publication='published'
                         AND s.visibility='published' AND a.visibility_version=s.visibility_version AND a.account_epoch=account.account_epoch))
             )
@@ -180,8 +182,8 @@ internal static class ServerAttempts
             """, ("owner", owner)))
         await using (var row = await quota.ExecuteReaderAsync(ct))
         {
-            if (!await row.ReadAsync(ct) || row.GetInt64(0)>=MaxRetained ||
-                row.GetInt64(1)>=MaxOwnerRetained || row.GetInt64(2)>=MaxOwnerActive)
+            if (!await row.ReadAsync(ct) || row.GetInt64(0)>=MaxUnresolved ||
+                row.GetInt64(1)>=MaxOwnerUnresolved || row.GetInt64(2)>=MaxOwnerActive)
                 throw new Capacity();
         }
 
@@ -269,13 +271,14 @@ internal static class ServerAttempts
                 count(*) FILTER (WHERE player_id=@owner AND state IN ('uploading','queued','running')),
                 COALESCE(sum(replay_bytes),0)::bigint,
                 COALESCE(sum(replay_bytes) FILTER (WHERE player_id=@owner),0)::bigint
-            FROM attempts WHERE issued_at IS NOT NULL
+            FROM attempts WHERE issued_at IS NOT NULL AND replay_sha256 IS NOT NULL
+                AND state<>'verified'
             """, ("owner", owner)))
         await using (var row = await quota.ExecuteReaderAsync(ct))
         {
             if (!await row.ReadAsync(ct) || row.GetInt64(0) >= MaxReplayPending ||
-                row.GetInt64(1) >= MaxOwnerReplayPending || row.GetInt64(2) > MaxReplayRetainedBytes - additionalBytes ||
-                row.GetInt64(3) > MaxOwnerReplayRetainedBytes - additionalBytes)
+                row.GetInt64(1) >= MaxOwnerReplayPending || row.GetInt64(2) > MaxUnverifiedReplayBytes - additionalBytes ||
+                row.GetInt64(3) > MaxOwnerUnverifiedReplayBytes - additionalBytes)
                 throw new Capacity();
         }
 

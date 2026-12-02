@@ -31,7 +31,7 @@ dotnet run --project server
 Default URL: http://127.0.0.1:5080. Do not expose externally. The migration
 is explicit, transactionally applied under an advisory lock, and records
 a checksum. Re-running it is safe; an incompatible migration history
-fails. The schema is now version 30. Numbered embedded migrations are append-only;
+fails. The schema is now version 31. Numbered embedded migrations are append-only;
 a valid older prefix is upgraded atomically. Gaps, unknown versions and
 checksum mismatches are rejected. Readiness checks the complete history,
 not just its largest version. Production will require distinct migration
@@ -338,11 +338,13 @@ Pending jobs return 202 from PUT with Location, terminal jobs return
 The scheduler returns the final publication ID after validation.
 
 In addition to pending quotas, HTTP reserves at most two simultaneous
-uploads globally and one per account. All retained HTTP jobs (including
-failed/terminal jobs) count against 128 jobs / 16 GiB of declared archive
-bytes globally and eight jobs / 2 GiB per account. This intentionally
-bounds growth until a reference-aware retention and GC policy exists;
-actual extracted objects and pending files also need filesystem quotas.
+uploads globally and one per account. New HTTP UUIDs are capped at 128
+globally and eight per account per rolling 24 hours, regardless of outcome.
+Unresolved and unsuccessful retained HTTP jobs count separately against
+128 jobs / 16 GiB globally and eight jobs / 2 GiB per account. Successful
+receipts and package references are retained but no longer consume this
+raw admission budget. Physical object capacity is separately enforced;
+unsuccessful raw retention policy is still pending.
 These private defaults are not a public service capacity promise.
 Quota exhaustion returns 429 without streaming a new archive to storage.
 For actual isolation use distinct security domains (e.g. separate services
@@ -402,11 +404,14 @@ the upload fails. Exact retries return state without another write.
 No worker is run in the HTTP process.
 
 The initial private budgets are four active attempts per account,
-32 retained attempts with replay data per account and 1024 globally;
+32 unresolved attempts per account and 1024 globally;
 128 new attempt identities per account and 4096 globally per rolling 24 hours
 (including pre-issuance abandonment tombstones); 32 pending replay
-jobs globally, two per account; retained replay references are capped
-at 2 GiB globally and 128 MiB per account. Both map and replay uploads
+jobs globally, two per account; unverified replay references are capped
+at 2 GiB globally and 128 MiB per account. Verified replays and their
+receipts remain retained but no longer consume unfinished admission slots
+or byte budgets; the physical filesystem and daily issuance cap still apply.
+Both map and replay uploads
 share the same two global / one per-account simultaneous upload slots.
 Unused attempts stop consuming admission capacity after abandonment,
 expiry or revocation; immutable receipts and tombstones remain stored for
