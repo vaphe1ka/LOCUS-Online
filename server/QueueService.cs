@@ -102,7 +102,12 @@ internal static class QueueService
                 var restricted=Environment.GetEnvironmentVariable("Deployment__RestrictedDatabase");
                 if(restricted is not null&&!bool.TryParse(restricted,out _))
                     throw new InvalidOperationException("Invalid restricted database setting.");
-                if(string.Equals(restricted,"true",StringComparison.OrdinalIgnoreCase))
+                var separated=Environment.GetEnvironmentVariable("Deployment__SeparatedDatabaseRoles");
+                if(separated is not null&&!bool.TryParse(separated,out _))
+                    throw new InvalidOperationException("Invalid separated database roles setting.");
+                if(string.Equals(separated,"true",StringComparison.OrdinalIgnoreCase))
+                    await Database.RequireSeparatedRuntimeAsync(db,true,startup.Token);
+                else if(string.Equals(restricted,"true",StringComparison.OrdinalIgnoreCase))
                     await Database.RequireRestrictedRuntimeAsync(db,startup.Token);
                 else if(!await Database.ReadyAsync(db,startup.Token))
                     throw new InvalidOperationException("Database schema not ready.");
