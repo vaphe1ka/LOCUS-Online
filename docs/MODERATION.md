@@ -45,3 +45,8 @@ a version-bound decision with reason. `GET /api/v1/moderation/reviews` is a
 bounded reviewer/moderator queue. The old HTTP ranking revision endpoint is
 no longer writable; the private operator CLI override is still audited for
 maintenance and private fixtures, not a normal review path.
+
+Native ONLINE exposes COMPETITION on a selected map and REVIEWS for the
+queue. Select an entry, enter a reason and use the enabled transition.
+The worker refreshes capabilities, binds decisions to the rendered version,
+and never resends an ambiguous PUT. Refresh to see the actual committed state.
