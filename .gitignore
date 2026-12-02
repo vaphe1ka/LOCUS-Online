@@ -47,3 +47,7 @@ Desktop.ini
 /server/obj/
 /server/appsettings.Local.json
 /.env
+
+# Python test bytecode
+__pycache__/
+*.pyc

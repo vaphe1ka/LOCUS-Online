@@ -7,7 +7,7 @@ or public account registration is provided. The stand is not a security
 boundary between API and scheduler when both run under the same UID; use
 only your own trusted test inputs. Never expose these ports to the Internet.
 
-The single active development checklist is [W7 onward in the roadmap](../../docs/ROADMAP.md).
+The single active development checklist is [W7 onward in the roadmap](https://github.com/vaphe1ka/LOCUS/blob/main/docs/ROADMAP.md).
 This guide is the procedure for private testing, not a second roadmap.
 
 ## Quick start (recommended for a new disposable stand)

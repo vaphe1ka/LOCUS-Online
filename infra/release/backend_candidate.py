@@ -14,7 +14,13 @@ import subprocess
 import tempfile
 import zipfile
 
-from verify_candidate import unique_object
+def unique_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("Duplicate manifest key")
+        result[key] = value
+    return result
 
 NAME = "LOCUS-backend-linux-x64.zip"
 MANIFEST = "LOCUS-backend-linux-x64.manifest.json"
