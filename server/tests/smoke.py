@@ -62,7 +62,7 @@ with (root / "server.log").open("w+") as log:
                 time.sleep(0.5)
         else:
             raise RuntimeError("Server did not start")
-        assert request("/health/ready")["schemaVersion"] == 22
+        assert request("/health/ready")["schemaVersion"] == 23
         first = request("/api/v1/maps?limit=1")
         assert len(first["items"]) == 1 and first["next"]
         second = request("/api/v1/maps?limit=1&after=" + first["next"])
@@ -73,7 +73,9 @@ with (root / "server.log").open("w+") as log:
         request("/api/v1/players/00000000-0000-0000-0000-000000000003", 404)
         board = request("/api/v1/revisions/30000000-0000-0000-0000-000000000001/leaderboard")
         assert [x["pp"] for x in board["items"]] == [20, 15], board
-        request("/api/v1/revisions/30000000-0000-0000-0000-000000000002/leaderboard", 404)
+        unranked=request("/api/v1/revisions/30000000-0000-0000-0000-000000000002/leaderboard")
+        assert not unranked["ranked"] and unranked["policyVersion"]==1 and unranked["items"]==[]
+        assert board["ranked"] and all(x["rankApproved"] for x in board["items"])
         request("/api/v1/revisions/30000000-0000-0000-0000-000000000003/leaderboard", 404)
         profile = request("/api/v1/players/00000000-0000-0000-0000-000000000001/profile")
         assert profile["rankedRevisions"] == 1 and profile["performanceVersion"] == 4, profile

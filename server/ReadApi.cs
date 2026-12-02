@@ -226,7 +226,7 @@ internal static class ReadApi
     }
 
     private sealed record ScoreEntry(Guid AttemptId, Guid PlayerId, string DisplayName,
-        double Pp, double AccuracyPercent, int MaxCombo, int RatePercent, int ModFlags);
+        double Pp, double AccuracyPercent, int MaxCombo, int RatePercent, int ModFlags, bool RankApproved);
 
     private static async Task<IResult> Leaderboard(Guid id, NpgsqlDataSource db,
         int? limit, CancellationToken ct)
@@ -238,23 +238,29 @@ internal static class ReadApi
         await using var tx = await connection.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, ct);
         await using var visible = new NpgsqlCommand(
             """
-            SELECT r.competition_id FROM revisions r JOIN difficulties d ON d.id=r.difficulty_id
+            SELECT r.competition_id,r.ranked FROM revisions r JOIN difficulties d ON d.id=r.difficulty_id
             JOIN song_sets s ON s.id=d.set_id
-            WHERE r.id=@id AND r.publication='published' AND r.ranked AND s.visibility='published'
+            WHERE r.id=@id AND r.publication='published' AND s.visibility='published'
             """,
             connection, tx);
         visible.Parameters.AddWithValue("id", id);
-        if (await visible.ExecuteScalarAsync(ct) is not Guid competition) return Results.NotFound();
+        Guid competition;
+        bool ranked;
+        await using(var row=await visible.ExecuteReaderAsync(ct))
+        {
+            if(!await row.ReadAsync(ct))return Results.NotFound();
+            competition=row.GetGuid(0);ranked=row.GetBoolean(1);
+        }
         await using var command = new NpgsqlCommand("""
-            SELECT attempt_id, player_id, display_name, pp, accuracy_percent, max_combo, rate_percent, mod_flags
+            SELECT attempt_id, player_id, display_name, pp, accuracy_percent, max_combo, rate_percent, mod_flags,rank_approved
             FROM (
                 SELECT DISTINCT ON (a.player_id) a.id AS attempt_id, a.player_id, p.display_name,
-                    v.pp, v.accuracy_percent, v.max_combo, a.rate_percent, a.mod_flags
+                    v.pp, v.accuracy_percent, v.max_combo, a.rate_percent, a.mod_flags,v.rank_approved
                 FROM verified_scores v JOIN attempts a ON a.id=v.attempt_id
                 JOIN players p ON p.id=a.player_id
                 JOIN revisions scored ON scored.id=a.revision_id
-                WHERE scored.competition_id=@competition AND scored.publication='published' AND scored.ranked
-                  AND v.rank_approved AND p.active
+                WHERE scored.competition_id=@competition AND scored.publication='published'
+                  AND v.board_approved AND p.active
                   AND v.performance_version=@performanceVersion AND v.difficulty_version=@difficultyVersion
                 ORDER BY a.player_id, v.pp DESC, v.accuracy_percent DESC, a.id
             ) best ORDER BY pp DESC, accuracy_percent DESC, attempt_id LIMIT @limit
@@ -267,9 +273,9 @@ internal static class ReadApi
         var items = new List<ScoreEntry>(count);
         while (await rows.ReadAsync(ct))
             items.Add(new(rows.GetGuid(0), rows.GetGuid(1), rows.GetString(2), rows.GetDouble(3),
-                rows.GetDouble(4), rows.GetInt32(5), rows.GetInt32(6), rows.GetInt32(7)));
+                rows.GetDouble(4), rows.GetInt32(5), rows.GetInt32(6), rows.GetInt32(7),rows.GetBoolean(8)));
         await rows.DisposeAsync();
         await tx.CommitAsync(ct);
-        return Results.Ok(new { revisionId = id, performanceVersion = WorkerContract.PerformanceVersion, items });
+        return Results.Ok(new { revisionId = id, performanceVersion = WorkerContract.PerformanceVersion, policyVersion=1,ranked,items });
     }
 }

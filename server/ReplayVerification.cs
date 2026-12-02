@@ -120,21 +120,22 @@ internal static class ReplayVerification
         // Even unapproved scores must serialize their final visibility check.
         await GlobalRanking.LockAsync(connection,tx,ct);
         if (!await EligibleAsync(connection, tx, job, ct)) score = null;
-        var approved = score is not null && autoApprove &&
-            await RankPolicy.EligibleAsync(connection,tx,job.Owner,job.Revision,ct);
+        var boardApproved = score is not null && autoApprove &&
+            await RankPolicy.EligibleAsync(connection,tx,job.Owner,job.Revision,ct,false);
+        var approved = boardApproved && await RankPolicy.EligibleAsync(connection,tx,job.Owner,job.Revision,ct);
         if (score is not null)
         {
             var g = score.Grades;
             await using var insert = Command(connection, tx, """
                 INSERT INTO verified_scores(attempt_id,perfect,good,bad,miss,max_combo,accuracy_percent,
-                    difficulty_version,performance_version,pp,rank_approved,stars,timed_hits,
+                    difficulty_version,performance_version,pp,rank_approved,board_approved,stars,timed_hits,
                     mean_error_ms,unstable_rate,histogram)
                 VALUES (@id,@perfect,@good,@bad,@miss,@combo,@accuracy,@difficulty,@performance,
-                    @pp,@approved,@stars,@hits,@mean,@ur,@histogram)
+                    @pp,@approved,@boardApproved,@stars,@hits,@mean,@ur,@histogram)
                 """, ("id", job.Id), ("perfect", g.Perfect), ("good", g.Good), ("bad", g.Bad),
                 ("miss", g.Miss), ("combo", score.MaxCombo), ("accuracy", score.AccuracyPercent),
                 ("difficulty", score.DifficultyVersion), ("performance", score.PerformanceVersion),
-                ("pp", score.Pp), ("approved",approved), ("stars", score.Stars), ("hits", score.TimedHits),
+                ("pp", score.Pp), ("approved",approved), ("boardApproved",boardApproved), ("stars", score.Stars), ("hits", score.TimedHits),
                 ("mean", score.MeanErrorMs), ("ur", score.UnstableRate), ("histogram", score.Histogram.ToArray()));
             await insert.ExecuteNonQueryAsync(ct);
         }

@@ -24,8 +24,8 @@ INSERT INTO attempts(id,player_id,revision_id,idempotency_key,rate_percent,mod_f
         '30000000-0000-0000-0000-000000000001',
         ('50000000-0000-0000-0000-00000000000'||n)::uuid,100,0,0,1,'fixture',repeat('e',64),'legacy'
  FROM generate_series(1,6) n;
-INSERT INTO verified_scores(attempt_id,perfect,good,bad,miss,max_combo,accuracy_percent,difficulty_version,performance_version,pp,rank_approved)
+INSERT INTO verified_scores(attempt_id,perfect,good,bad,miss,max_combo,accuracy_percent,difficulty_version,performance_version,pp,rank_approved,board_approved)
  SELECT ('40000000-0000-0000-0000-00000000000'||n)::uuid,
         3,0,0,0,3,100,CASE WHEN n=6 THEN 6 ELSE 7 END,CASE WHEN n=6 THEN 3 ELSE 4 END,
-        CASE n WHEN 1 THEN 10 WHEN 2 THEN 20 WHEN 3 THEN 15 ELSE 999 END,n<>4
+        CASE n WHEN 1 THEN 10 WHEN 2 THEN 20 WHEN 3 THEN 15 ELSE 999 END,n<>4,n<>4
  FROM generate_series(1,6) n;

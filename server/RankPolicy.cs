@@ -28,29 +28,32 @@ internal static class RankPolicy
     // path. Caller holds ranking lock; lock active player then exact revision.
     // At verification finish the attempt remains running until commit.
     internal static async Task<bool> EligibleAsync(NpgsqlConnection connection,NpgsqlTransaction tx,
-        Guid player,Guid revision,CancellationToken ct)
+        Guid player,Guid revision,CancellationToken ct,bool requireRanked=true)
     {
         await using(var owner=Command(connection,tx,
             "SELECT id FROM players WHERE id=@id AND active FOR SHARE",("id",player)))
             if(await owner.ExecuteScalarAsync(ct) is not Guid)return false;
         await using var map=Command(connection,tx,$"""
             SELECT r.id FROM revisions r JOIN map_publications p ON p.id=r.package_publication_id
-            WHERE r.id=@id AND r.publication='published' AND r.ranked
+            JOIN difficulties d ON d.id=r.difficulty_id JOIN song_sets s ON s.id=d.set_id
+            WHERE r.id=@id AND r.publication='published' AND s.visibility='published'
+                AND (NOT @requireRanked OR r.ranked)
                 AND r.difficulty_version=@difficulty AND ({MapDelivery.Deliverable})
-            FOR SHARE OF r
-            """,("id",revision),("difficulty",WorkerContract.DifficultyVersion));
+            FOR SHARE OF r,s
+            """,("id",revision),("difficulty",WorkerContract.DifficultyVersion),("requireRanked",requireRanked));
         return await map.ExecuteScalarAsync(ct) is Guid;
     }
 
     internal static async Task<int> RunAsync(string[] args,CancellationToken ct)
     {
         if(args.Length!=3||!Guid.TryParseExact(args[1],"D",out var id)||id==Guid.Empty)
-            throw new ArgumentException("Usage: ranking revision UUID rank|unrank; ranking score UUID approve|revoke");
+            throw new ArgumentException("Usage: ranking revision UUID rank|unrank; ranking score UUID approve|publish|revoke");
         var revision=args[0]=="revision";
         if(!(revision&&args[2] is ("rank" or "unrank"))&&
-            !(args[0]=="score"&&args[2] is ("approve" or "revoke")))
+            !(args[0]=="score"&&args[2] is ("approve" or "publish" or "revoke")))
             throw new ArgumentException("Invalid ranking operation.");
-        var enable=args[2] is "rank" or "approve";
+        var enable=args[2] is "rank" or "approve" or "publish";
+        var boardOnly=args[2]=="publish";
         await using var db=Database.Connect(Environment.GetEnvironmentVariable("ConnectionStrings__Locus"));
         if(!await Database.ReadyAsync(db,ct))throw new InvalidOperationException("Database schema not ready.");
         await using var connection=await db.OpenConnectionAsync(ct);
@@ -92,12 +95,15 @@ internal static class RankPolicy
                     if(!await row.ReadAsync(ct))throw new InvalidOperationException("Score is not an eligible verified attempt.");
                     owner=row.GetGuid(0);map=row.GetGuid(1);
                 }
-                if(!await EligibleAsync(connection,tx,owner,map,ct))
+                if(!await EligibleAsync(connection,tx,owner,map,ct,!boardOnly))
                     throw new InvalidOperationException("Score owner or revision is not eligible.");
             }
             await using var update=Command(connection,tx,
-                "UPDATE verified_scores SET rank_approved=@enable WHERE attempt_id=@id RETURNING attempt_id",
-                ("id",id),("enable",enable));
+                """
+                UPDATE verified_scores SET board_approved=@enable,
+                    rank_approved=CASE WHEN @boardOnly THEN rank_approved ELSE @enable END
+                WHERE attempt_id=@id RETURNING attempt_id
+                """,("id",id),("enable",enable),("boardOnly",boardOnly));
             changed=await update.ExecuteScalarAsync(ct) is Guid;
         }
         if(!changed)throw new InvalidOperationException("Ranking target not found or ineligible.");

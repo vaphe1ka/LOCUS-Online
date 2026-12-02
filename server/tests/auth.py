@@ -711,7 +711,8 @@ def verification_tests(env, valid, path, random_path, revision):
         assert request("/api/v1/rankings/players")["items"]==before_rank["items"]
         assert all(x["attemptId"]!=first["id"] for x in request(f"/api/v1/players/{alpha}/profile")["items"])
         command("ranking","revision",revision,"unrank")
-        request(board_path,expected=404)
+        unranked=request(board_path)
+        assert not unranked["ranked"] and unranked["items"][0]["attemptId"]==first["id"]
         command("ranking","score",first["id"],"approve",expected=1)
         command("ranking","revision",revision,"rank")
         command("ranking","score",first["id"],"revoke")
@@ -753,7 +754,7 @@ def verification_tests(env, valid, path, random_path, revision):
     data = (work / "valid.replay").read_bytes()
     headers = {"Content-Type": "application/octet-stream",
                "X-Content-SHA256": hashlib.sha256(data).hexdigest()}
-    # The explicit private opt-in approves only new verified ranked plays.
+    # The private opt-in publishes verified map scores; global PP requires rank approval.
     # Test the same real replay on ranked and unranked revisions.
     prior_auto=env.get("LOCUS_PRIVATE_AUTO_RANK")
     env["LOCUS_PRIVATE_AUTO_RANK"]="1"
@@ -773,6 +774,16 @@ def verification_tests(env, valid, path, random_path, revision):
                 # The older identical score stays revoked.
                 assert not request(path+"/score",valid)["rankApproved"]
                 command("ranking","score",accepted["id"],"revoke")
+            else:
+                board=request(f"/api/v1/revisions/{revision}/leaderboard")
+                assert not board["ranked"] and board["items"][0]["attemptId"]==accepted["id"]
+                assert not board["items"][0]["rankApproved"]
+                before=request("/api/v1/rankings/players")["items"]
+                command("ranking","score",accepted["id"],"revoke")
+                assert request(f"/api/v1/revisions/{revision}/leaderboard")["items"]==[]
+                command("ranking","score",accepted["id"],"publish")
+                assert request(f"/api/v1/revisions/{revision}/leaderboard")["items"][0]["attemptId"]==accepted["id"]
+                assert request("/api/v1/rankings/players")["items"]==before
     finally:
         if prior_auto is None:
             env.pop("LOCUS_PRIVATE_AUTO_RANK",None)
@@ -874,7 +885,8 @@ def publication_updates(env, valid):
     assert request("/api/v1/rankings/players")["items"]==ranked
     # Rank moderation applies to all package members of the competition.
     command("ranking","revision",metadata_revision,"unrank")
-    request(f"/api/v1/revisions/{old_revision}/leaderboard",expected=404)
+    unranked=request(f"/api/v1/revisions/{old_revision}/leaderboard")
+    assert not unranked["ranked"] and unranked["items"]==old_board
     command("ranking","revision",metadata_revision,"rank")
     assert request(f"/api/v1/revisions/{old_revision}/leaderboard")["items"]==old_board
     # An already issued attempt remains bound to its old immutable package.
@@ -900,7 +912,8 @@ def publication_updates(env, valid):
     gameplay_chart=request(library+"/"+entry["setId"],bearer)["difficulties"][0]
     assert gameplay_chart["difficultyId"]==chart["difficultyId"]
     assert gameplay_chart["competitionId"]!=competition and not gameplay_chart["ranked"]
-    request(f"/api/v1/revisions/{gameplay_chart['revisionId']}/leaderboard",expected=404)
+    unranked=request(f"/api/v1/revisions/{gameplay_chart['revisionId']}/leaderboard")
+    assert not unranked["ranked"] and unranked["items"]==[]
     assert request("/api/v1/rankings/players")["items"]==before_ranking
     verify(historical,historical_receipt)
     assert request("/api/v1/rankings/players")["items"]==before_ranking

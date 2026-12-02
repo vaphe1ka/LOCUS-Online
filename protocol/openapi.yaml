@@ -725,20 +725,22 @@ paths:
         - $ref: '#/components/parameters/Limit'
       responses:
         '200':
-          description: Best rank-approved Performance V1 score per active player, top N
+          description: Best board-approved current-formula score per active player, top N; unranked boards grant no global PP
           content:
             application/json:
               schema:
                 type: object
-                required: [revisionId, performanceVersion, items]
+                required: [revisionId, performanceVersion, policyVersion, ranked, items]
                 properties:
                   revisionId: {type: string, format: uuid}
                   performanceVersion: {const: 4}
+                  policyVersion: {const: 1}
+                  ranked: {type: boolean}
                   items:
                     type: array
                     items: {$ref: '#/components/schemas/Score'}
         '400': {description: Invalid limit}
-        '404': {description: Missing, unpublished or unranked revision}
+        '404': {description: Missing or non-visible revision}
 components:
   securitySchemes:
     PlayerBearer:
@@ -895,8 +897,9 @@ components:
         ownerName: {type: string}
     Score:
       type: object
-      required: [attemptId, playerId, displayName, pp, accuracyPercent, maxCombo, ratePercent, modFlags]
+      required: [attemptId, playerId, displayName, pp, accuracyPercent, maxCombo, ratePercent, modFlags, rankApproved]
       properties:
+        rankApproved: {type: boolean}
         attemptId: {type: string, format: uuid}
         playerId: {type: string, format: uuid}
         displayName: {type: string}

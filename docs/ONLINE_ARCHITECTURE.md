@@ -563,3 +563,13 @@ publication, not extracted paths. It verifies the archive, reads encoded audio,
 decodes artwork and releases the temporary extraction on the worker. Only bytes
 and CPU pixels reach the window/audio owner. Inventory V3 adds previewStartMs;
 older derived indexes rebuild automatically.
+
+Schema 23 introduces `verified_scores.board_approved`, with rank approval implying
+board approval. Existing approvals are migrated conservatively; unapproved rows
+remain private. Trusted private auto-approval publishes eligible verified unranked
+scores without global PP. `ranking score UUID publish` grants board-only approval;
+`revoke` clears both approvals. Map boards accept visible unranked competitions,
+return policyVersion=1, ranked and per-row rankApproved, and use the same stable
+PP/accuracy/attempt comparator; native labels distinguish map points from PP.
+Global ranking eligibility and weighting are unchanged. Public moderation policy
+remains W10.
