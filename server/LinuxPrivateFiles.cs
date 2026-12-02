@@ -60,12 +60,13 @@ internal static class LinuxPrivateFiles
 
     // Interrupted writes can be empty, but must still be private, bounded,
     // regular files with exactly one link. Never follow or remove a link.
-    internal static void RequireScratchFile(string path, long max)
+    internal static long RequireScratchFile(string path, long max)
     {
         var s = Read(path);
         if ((s.Mode & 0xf000) != 0x8000 || s.Links != 1 || s.Uid != EffectiveUid() ||
             max <= 0 || s.Size > (ulong)max)
             throw new IOException("Unexpected scheduler scratch entry.");
+        return (long)s.Size;
     }
 
     internal static void RequirePrivateDirectory(string path)

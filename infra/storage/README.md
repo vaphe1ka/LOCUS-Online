@@ -50,3 +50,16 @@ Private revision delivery uses the verified read interface to stream an
 exact published archive after integrity checking. HTTP never accepts an
 object key from a client. Native clients must independently verify size
 and SHA-256. Distributed read admission and CDN delivery are pending.
+
+## Capacity and pending-file maintenance
+
+All local object puts hold a shared root-inode writer lock. The private
+`object inventory` command takes the exclusive lock, reports logical
+committed/pending bytes, filesystem capacity/free bytes and pending files
+older than one hour. `object reap-pending --apply` deletes at most 256 of
+those pending files after validating the complete bounded inventory. Busy
+writers return a busy result; unknown layout, links, nonprivate directories
+and invalid files fail closed before mutation. No committed object is deleted.
+Put checks available space including a 64 MiB reserve and requests file
+preallocation; provision a dedicated hard-capacity filesystem for actual
+aggregate disk limits. The free-space check alone is not a concurrent quota.

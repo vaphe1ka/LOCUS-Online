@@ -33,6 +33,7 @@ internal interface IBlobStore
 internal sealed class FileBlobStore : IBlobStore
 {
     private readonly string root;
+    internal string Root => root;
     private FileBlobStore(string root) => this.root = root;
 
     internal static FileBlobStore Open(string? path)
@@ -63,6 +64,14 @@ internal sealed class FileBlobStore : IBlobStore
         if (!OperatingSystem.IsLinux()) throw new PlatformNotSupportedException();
         var reference = BlobReference.FromDigest(expected);
         ct.ThrowIfCancellationRequested();
+        // Cover every writer, including private CLI and worker asset puts,
+        // not only HTTP reservations. Pending-file maintenance takes the
+        // exclusive counterpart of this shared directory lease.
+        using var writer = TryLockIngress(exclusive: false) ??
+            throw new IOException("Object store maintenance active.");
+        const long reserve = 64L * 1024 * 1024;
+        if (new DriveInfo(root).AvailableFreeSpace < reference.Bytes + reserve)
+            throw new IOException("Insufficient object store capacity.");
         var shard = Shard(reference);
         Directory.CreateDirectory(shard, LinuxPrivateFiles.DirectoryMode);
         LinuxPrivateFiles.RequirePrivateDirectory(shard);
@@ -76,7 +85,8 @@ internal sealed class FileBlobStore : IBlobStore
             {
                 Mode = FileMode.CreateNew, Access = FileAccess.Write, Share = FileShare.None,
                 Options = FileOptions.Asynchronous | FileOptions.SequentialScan,
-                BufferSize = 65536, UnixCreateMode = LinuxPrivateFiles.PendingMode
+                BufferSize = 65536, UnixCreateMode = LinuxPrivateFiles.PendingMode,
+                PreallocationSize = reference.Bytes
             }))
             {
                 await CopyAndCheckAsync(source, file, reference, ct);
@@ -96,8 +106,8 @@ internal sealed class FileBlobStore : IBlobStore
         }
         finally
         {
-            // Crash leftovers have only private .pending-* names. No
-            // automatic reaper may race live writers.
+            // Crash leftovers have only private .pending-* names.
+            // Maintenance cannot race this shared writer lease.
             File.Delete(pending);
         }
     }

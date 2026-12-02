@@ -2,6 +2,8 @@
 and complete package storage using real workers and a bounded stage."""
 import concurrent.futures
 import hashlib
+import fcntl
+import time
 import json
 import os
 from pathlib import Path
@@ -83,4 +85,38 @@ clear_stage()
 bad = call("worker", "store", root / "invalid-timing.locuspack", stage, expected=2, timeout=390)
 assert not bad["ok"] and len(list(store.glob("*/*"))) == count
 assert not list(store.glob("*/.pending-*"))
+
+# Inventory and bounded pending-only cleanup. Historical/unknown committed
+# content is never removed by this command, even when unreferenced.
+shard = target.parent
+old = shard / (".pending-" + "a"*32)
+empty = shard / (".pending-" + "b"*32)
+fresh = shard / (".pending-" + "c"*32)
+old.write_bytes(b"interrupted")
+empty.touch()
+fresh.write_bytes(b"still recent")
+for path in (old, empty):
+    os.utime(path, (time.time()-7200, time.time()-7200))
+snapshot = call("object", "inventory")
+assert not snapshot["busy"] and snapshot["pending"] == 3
+assert snapshot["reclaimablePending"] == 2 and snapshot["removed"] == 0
+assert snapshot["reclaimablePendingBytes"] == old.stat().st_size
+fd = os.open(store, os.O_RDONLY | os.O_DIRECTORY)
+try:
+    fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+    assert call("object", "reap-pending", "--apply")["busy"]
+    assert old.exists()
+finally:
+    os.close(fd)
+# Validate all entries before mutating; a symlink is never traversed.
+unexpected = shard / (".pending-" + "d"*32)
+unexpected.symlink_to(old)
+call("object", "reap-pending", "--apply", expected=1)
+assert old.exists() and empty.exists() and unexpected.is_symlink()
+unexpected.unlink()
+removed = call("object", "reap-pending", "--apply")
+assert removed["removed"] == 2 and removed["removedBytes"] == len(b"interrupted")
+assert not old.exists() and not empty.exists() and fresh.exists()
+assert target.stat().st_ino == inode
+fresh.unlink()
 print("Durable content-addressed storage passed.")

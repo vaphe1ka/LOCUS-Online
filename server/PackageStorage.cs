@@ -71,6 +71,14 @@ internal static class PackageStorage
     // A raw blob is NOT a validated map, replay, or publication.
     internal static async Task<int> ObjectCommandAsync(string[] args, CancellationToken ct)
     {
+        if (args is ["inventory"] or ["reap-pending", "--apply"])
+        {
+            var maintenanceStore = FileBlobStore.Open(Environment.GetEnvironmentVariable("LOCUS_OBJECT_ROOT"));
+            using var maintenanceBudget = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            maintenanceBudget.CancelAfter(TimeSpan.FromMinutes(2));
+            WorkerProcess.Write(StorageMaintenance.Inspect(maintenanceStore, args.Length == 2, maintenanceBudget.Token));
+            return 0;
+        }
         var put = args.Length == 4 && args[0] == "put";
         if (!put && !(args.Length == 3 && args[0] == "verify"))
             throw new ArgumentException("Invalid object command.");
