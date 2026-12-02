@@ -116,3 +116,8 @@ Native sign-in/restore/refresh reads own account status after a 403 and
 shows a bounded suspension reason if confirmed by the signed-account API.
 Failed credentials still follow the ordinary revocation/forget path; no
 suspended session is published or remembered.
+
+Routine account reinstatement requires a still-linked identity.
+Approved offline privacy retirement deliberately removes that binding
+and is not a reversible moderation suspension. See the controlled
+operator procedure in ../infra/release/README.md.

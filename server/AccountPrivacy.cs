@@ -132,11 +132,14 @@ internal static class AccountPrivacy
 
     internal static async Task<int> RunAsync(string[] args,CancellationToken ct)
     {
-        if(args.Length==0)throw new ArgumentException("Usage: privacy list [AFTER] | resolve ID fulfilled|declined");
+        if(args.Length==0)throw new ArgumentException("Usage: privacy list [AFTER] | export ID PATH | retire ID --offline --provider-disabled | resolve ID fulfilled|declined");
         await using var db=Database.Connect(Environment.GetEnvironmentVariable("ConnectionStrings__Locus"));
         if(!await Database.ReadyAsync(db,ct))throw new InvalidOperationException("Database schema not ready.");
         if(args is ["export",var request, var destination]&&Guid.TryParseExact(request,"D",out var exportId))
             return await PrivacyExport.WriteAsync(db,exportId,destination,ct);
+        if(args is ["retire",var retire,"--offline","--provider-disabled"]&&
+            Guid.TryParseExact(retire,"D",out var retireId)&&retireId!=Guid.Empty)
+            return await AccountRetirement.RunAsync(db,retireId,ct);
         if(args[0]=="list"&&args.Length<=2)
         {
             long after=0;
@@ -182,6 +185,6 @@ internal static class AccountPrivacy
             WorkerProcess.Write(new{id,version,state});
             return 0;
         }
-        throw new ArgumentException("Usage: privacy list [AFTER] | resolve ID fulfilled|declined");
+        throw new ArgumentException("Usage: privacy list [AFTER] | export ID PATH | retire ID --offline --provider-disabled | resolve ID fulfilled|declined");
     }
 }

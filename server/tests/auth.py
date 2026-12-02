@@ -1735,6 +1735,45 @@ try:
     with running(dict(env,Registration__InvitesEnabled="true")):
         invitation_tests(env)
         privacy_tests(env)
+    # Offline retirement is a separate operator action, not an automatic
+    # consequence of creating a deletion receipt.
+    retirement_subject="ci-retirement-"+uuid.uuid4().hex
+    retirement_name="Retire_"+uuid.uuid4().hex[:12]
+    retirement_player=None
+    retirement_request=None
+    def retirement_operator(*args,expected=0):
+        proc=subprocess.run(["dotnet",str(dll),*args],env=env,capture_output=True,text=True,timeout=40)
+        assert proc.returncode==expected,(proc.stdout,proc.stderr)
+        return json.loads(proc.stdout) if expected==0 else None
+    retirement_operator("invitations","issue",retirement_subject,retirement_name)
+    try:
+        with running(dict(env,Registration__InvitesEnabled="true")):
+            bearer=token(retirement_subject)
+            retirement_player=request("/api/v1/account/register",bearer,200,"PUT",
+                b'{"acceptInvite":true}',{"Content-Type":"application/json"})["id"]
+            receipt=request("/api/v1/account/privacy/deletion",bearer,200,"PUT",
+                b'{"expectedVersion":0,"confirm":true}',{"Content-Type":"application/json"})
+            retirement_request=receipt["deletion"]["id"]
+            retirement_operator("privacy","retire",retirement_request,"--offline","--provider-disabled",expected=1)
+            assert request("/api/v1/me",bearer)["id"]==retirement_player
+        retirement_operator("privacy","retire",retirement_request,expected=1)
+        retired=retirement_operator("privacy","retire",retirement_request,"--offline","--provider-disabled")
+        assert retired=={"requestId":retirement_request,"playerId":retirement_player,"state":"retired"}
+        assert retirement_operator("privacy","retire",retirement_request,"--offline","--provider-disabled")==retired
+        assert scalar(f"SELECT count(*) FROM player_identities WHERE player_id='{retirement_player}'")=="0"
+        assert scalar(f"SELECT count(*) FROM account_invitations WHERE player_id='{retirement_player}'")=="0"
+        assert scalar(f"SELECT count(*) FROM players WHERE id='{retirement_player}' AND NOT active AND display_name LIKE 'Retired_%'")=="1"
+        assert scalar(f"SELECT count(*) FROM moderation_audit WHERE target_id='{retirement_player}' AND action='retire'")=="1"
+        assert scalar(f"SELECT state FROM privacy_requests WHERE id='{retirement_request}'")=="pending"
+        with running(dict(env,Registration__InvitesEnabled="true")):
+            request("/api/v1/me",bearer,403)
+            request("/api/v1/account/privacy",bearer,403)
+            request("/api/v1/account/register",bearer,403,"PUT",b'{"acceptInvite":true}',{"Content-Type":"application/json"})
+        retirement_operator("privacy","resolve",retirement_request,"fulfilled")
+    finally:
+        if retirement_player:
+            sql(f"DELETE FROM moderation_audit WHERE target_id='{retirement_player}'; DELETE FROM privacy_requests WHERE player_id='{retirement_player}'; DELETE FROM account_invitations WHERE player_id='{retirement_player}'; DELETE FROM player_identities WHERE player_id='{retirement_player}'; DELETE FROM players WHERE id='{retirement_player}'")
+        sql(f"DELETE FROM account_invitations WHERE subject='{retirement_subject}'")
     # Read-only maintenance blocks mutating methods before body
     # admission, preserving reads and existing receipt identities.
     with running(dict(env,Maintenance__ReadOnly="true",Maintenance__RetryAfterSeconds="45",

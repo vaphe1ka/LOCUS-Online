@@ -81,6 +81,14 @@ internal static class AccountModeration
         var before=await FindAsync(c,tx,id,true,ct);
         if(before is null)return Results.NotFound();
         if(before.Version!=expected||before.Active==active)return Results.Conflict();
+        // An offline retired/unlinked player must not be reactivated by
+        // routine moderation. Only trusted identity provisioning may
+        // establish a new account binding.
+        if(active)
+        {
+            await using var binding=Command(c,tx,"SELECT EXISTS(SELECT 1 FROM player_identities WHERE player_id=@id)",("id",id));
+            if(await binding.ExecuteScalarAsync(ct) is not true)return Results.Conflict();
+        }
         var capabilities=new List<string>();
         await using(var q=Command(c,tx,"SELECT capability FROM player_capabilities WHERE player_id=@id ORDER BY capability",("id",id)))
         await using(var rows=await q.ExecuteReaderAsync(ct))

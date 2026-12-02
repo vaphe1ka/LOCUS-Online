@@ -560,3 +560,29 @@ real TLS Nginx edge. It recreates the provider without the bootstrap
 overlay and checks persisted user IDs, signing keys and health. All
 accounts/certificates are disposable, listeners are loopback-only, and
 SMTP delivery is intentionally not simulated as real email acceptance.
+
+### Approved account retirement (offline operator step)
+
+An account deletion request is not permission for automated content or
+evidence destruction. Verify the requester and record the disposition
+under the approved retention/erasure policy. Export data first if
+required. Disable/delete the provider account and revoke its sessions
+through private Keycloak administration; stop the game services and
+reconcile interrupted claims. With the trusted operator DB connection:
+
+    dotnet Locus.Server.dll privacy retire REQUEST_UUID --offline --provider-disabled
+
+The explicit switches attest those external actions. The command refuses
+other connected game clients and live/interrupted claims for the owner.
+It serializes on the global/player locks, revokes capabilities, closes
+unstarted jobs, disables the player, replaces its handle with a unique
+nonregistrable pseudonym, removes identity and invitation bindings, and
+refreshes ranking in one transaction. Retry is idempotent while the
+request is pending. A retired/unlinked account cannot be reinstated by
+routine moderation. It is not complete erasure: immutable content,
+replays, audit, other embedded personal data and backups need their own
+review/disposition. Do not reissue an invitation for a retired provider
+subject. Deliver the final outcome through the approved private support
+channel, then use privacy resolve REQUEST_UUID fulfilled (or declined
+if appropriate). The command never sends email or marks fulfillment
+automatically. Never use live accounts for destructive acceptance.
