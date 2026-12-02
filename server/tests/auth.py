@@ -1474,9 +1474,28 @@ try:
         verification_tests(env, valid, path, random_path, revision)
         publication_updates(env, valid)
         large_catalog_tests(token(), env)
+        request("/api/v1/maps?q=private-query-log-fixture")
+        request("/api/v1/unknown-private-route-fixture", expected=404)
         sql(f"DELETE FROM player_identities WHERE issuer='{issuer}' AND subject='alpha'")
         request(bearer=valid, expected=403)
         request("/api/v1/maps")
+    log_text = (root / "api.log").read_text(encoding="utf-8")
+    # Raw URL values and bearer credentials must not appear in completion
+    # logging, including a request without a matching route.
+    assert "private-query-log-fixture" not in log_text
+    assert "unknown-private-route-fixture" not in log_text
+    assert valid not in log_text
+    events = []
+    for line in log_text.splitlines():
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if event.get("Category") == "Locus.Http" and event.get("EventId") == 1000:
+            events.append(event["State"])
+    assert any(e["Route"] == "/api/v1/maps" and e["StatusCode"] == 200 for e in events)
+    assert any(e["Route"] == "(unmatched)" and e["StatusCode"] == 404 for e in events)
+    assert all(e["ElapsedMs"] >= 0 and e["RequestId"] for e in events)
     env.pop("Auth__Issuer")
     env.pop("Auth__Audience")
     env.pop("Publication__HttpEnabled")

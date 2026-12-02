@@ -111,6 +111,15 @@ if (args.Length > 0 && args[0] == "provision-player")
 }
 
 var builder = WebApplication.CreateBuilder(args);
+// Replace verbose raw-path/query request start/finish logs with a single
+// structured, bounded route-template completion event.
+builder.Logging.AddJsonConsole(options =>
+{
+    options.TimestampFormat = "O";
+    options.UseUtcTimestamp = true;
+});
+builder.Logging.AddFilter("Microsoft.AspNetCore.Hosting.Diagnostics", LogLevel.Warning);
+builder.Logging.AddFilter("Microsoft.AspNetCore.Routing.EndpointMiddleware", LogLevel.Warning);
 if (string.IsNullOrEmpty(builder.Configuration["urls"]))
     builder.WebHost.UseUrls("http://127.0.0.1:5080");
 builder.Services.AddProblemDetails();
@@ -121,6 +130,8 @@ var app = builder.Build();
 // Resolve configuration immediately, not on the first public request.
 _ = app.Services.GetRequiredService<NpgsqlDataSource>();
 app.UseExceptionHandler();
+app.UseRouting();
+RequestTelemetry.Use(app);
 app.Use(async (context, next) =>
 {
     if (context.Request.Path.Equals("/api/v1/me", StringComparison.OrdinalIgnoreCase) ||

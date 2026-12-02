@@ -600,3 +600,16 @@ An indexed PostgreSQL materialized view stores the weighted aggregate of each ac
 ### Private rank moderation
 
 `ranking revision UUID rank|unrank [REASON]`, `ranking score UUID approve|publish|revoke [REASON]` remain private operator commands, now audited. The API also supports independently authorized ranking reviews; see [moderation](../docs/MODERATION.md). Projection updates are incremental and transactional. `LOCUS_PRIVATE_AUTO_RANK=1` is private test policy only; never proof of human play.
+
+### Private API request diagnostics
+
+The API emits JSON console events. `Locus.Http` event 1000 records method
+(from a fixed set), matched route template or `(unmatched)`, HTTP status,
+elapsed milliseconds, server request ID and cancellation state. It does not
+include the actual URL, query, headers or body. Default verbose hosting
+request logs and duplicate endpoint execution logs are suppressed. This
+is a request-completion log, not a complete security audit of every framework
+or exception diagnostic. Keep production log access restricted and review
+other log categories before public hosting. ASP.NET Core/.NET built-in
+metrics are available to local diagnostic collectors; no public metrics
+endpoint or additional network service is enabled.
