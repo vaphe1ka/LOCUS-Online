@@ -224,6 +224,14 @@ with (root / "api.log").open("w+") as log:
         assert request("/api/v1/account/register",other["access_token"],data=b'{"acceptInvite":true}')==joined
         assert request("/api/v1/me",other["access_token"])==joined
         assert request("/api/v1/me", native["access_token"])["id"] == player
+        # The native logout operation revokes the refresh credential at the
+        # real provider, not a local mock. The other subject is unaffected.
+        with urllib.request.urlopen(metadata["revocation_endpoint"],
+                form(dict(client_id=client,token=native["refresh_token"],token_type_hint="refresh_token")),
+                timeout=15) as response:
+            assert response.status==200
+        token_request(dict(grant_type="refresh_token",refresh_token=native["refresh_token"]),400)
+        assert request("/api/v1/me",other["access_token"])==joined
     finally:
         process.terminate()
         try:

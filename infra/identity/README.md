@@ -87,7 +87,10 @@ For an existing realm, add the Subject (sub) protocol mapper to the
 locus.player client scope (access token and introspection enabled). This
 preserves existing user IDs; do not reset the database merely to update a mapper.
 
-Registration is closed and no public account creation is implemented.
+Registration is closed to the public. Private subject-bound invitation
+redemption is opt-in via Registration__InvitesEnabled=true in the API;
+operators create the identity in this realm and issue an invitation, not
+a database player, for the first native sign-in.
 The local provider uses Keycloak dev mode and a disposable embedded
 database; the named volume retains realm state between restarts. Import
 does not overwrite an existing realm; inspect configuration after any
@@ -112,3 +115,26 @@ References: [Keycloak server guide](https://www.keycloak.org/server/),
 [OIDC native redirect](https://www.keycloak.org/securing-apps/oidc-layers),
 [RFC 8252](https://www.rfc-editor.org/rfc/rfc8252),
 [OAuth security BCP](https://www.rfc-editor.org/rfc/rfc9700).
+
+### Account settings and recovery
+
+HOME / ACCOUNT SETTINGS / MANAGE SIGN-IN opens the configured Keycloak
+realm's HTTPS account console in the system browser, even before native
+sign-in. No LOCUS token, password or account identifier is included in
+the URL. The account console owns password/email changes and provider
+session management. Native sign-out still revokes the refresh token;
+real-provider integration tests verify subsequent refresh rejection.
+Already-issued API JWTs can survive until expiration plus clock skew;
+immediate per-session access-token revocation is not implemented.
+
+For a real beta realm, the operator must configure working authenticated
+TLS SMTP, verify delivery to an owned test mailbox, enable Verify Email
+and Forgot Password in Keycloak, and verify password recovery and session
+revocation on two separate test accounts. Keep self-registration disabled
+for invite-only admission, and require verified recovery addresses before
+issuing invitations. Do not copy fixture email addresses into production
+or enable reset on the disposable realm without mail delivery. Recovery
+messages/passwords stay in Keycloak. Never change a user's immutable
+subject or bind a different subject by email during recovery. The private
+fixture deliberately has recovery disabled; SMTP credentials, delivery
+and real-user recovery acceptance are not provided by the repository.
