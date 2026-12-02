@@ -171,4 +171,19 @@ sql(f"UPDATE publication_jobs SET state='running',runs=3 WHERE id='{terminal['id
 assert invoke("queues", "reconcile", stage, inputs)["publications"] == 1
 assert sql(f"SELECT state FROM publication_jobs WHERE id='{terminal['id']}'") == "failed"
 assert run()["state"] == "idle"
+# A crashed HTTP reservation is retried conservatively, even if an object
+# with the same digest exists. No recovery while any writer holds the root.
+upload = enqueue(owner, str(uuid.uuid4()), good)
+sql(f"UPDATE publication_jobs SET state='uploading',http_ingress=true,upload_runs=1 WHERE id='{upload['id']}'")
+fd = os.open(store, os.O_RDONLY | os.O_DIRECTORY)
+try:
+    fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+    assert invoke("queues", "reconcile-ingress", stage, inputs)["busy"]
+    assert sql(f"SELECT state FROM publication_jobs WHERE id='{upload['id']}'") == "uploading"
+finally:
+    os.close(fd)
+recovered = invoke("queues", "reconcile-ingress", stage, inputs)
+assert not recovered["busy"] and recovered["publications"] == 1
+assert sql(f"SELECT state||':'||upload_runs FROM publication_jobs WHERE id='{upload['id']}'") == "retryable:1"
+assert invoke("queues", "reconcile-ingress", stage, inputs)["publications"] == 0
 print("Durable publication queue passed.")

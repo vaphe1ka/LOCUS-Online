@@ -10,7 +10,7 @@ internal static class AttemptApi
     internal static void Map(WebApplication app)
     {
         if (!app.Configuration.GetValue<bool>("Attempts:HttpEnabled")) return;
-        IBlobStore store = FileBlobStore.Open(Environment.GetEnvironmentVariable("LOCUS_OBJECT_ROOT"));
+        var store = FileBlobStore.Open(Environment.GetEnvironmentVariable("LOCUS_OBJECT_ROOT"));
         app.MapPut(Route, IssueAsync).RequireAuthorization(PlayerAuth.Policy);
         app.MapGet(Route, StatusAsync).RequireAuthorization(PlayerAuth.Policy);
         app.MapPut(Route + "/abandon", AbandonAsync).RequireAuthorization(PlayerAuth.Policy);
@@ -95,7 +95,7 @@ internal static class AttemptApi
             ? Results.Accepted(Location(attempt.RequestId), attempt) : Results.Ok(attempt);
 
     private static async Task<IResult> ReplayAsync(Guid requestId, HttpContext http, CurrentPlayer player,
-        NpgsqlDataSource db, IBlobStore store)
+        NpgsqlDataSource db, FileBlobStore store)
     {
         if (requestId == Guid.Empty) return Results.BadRequest();
         var error = BinaryIngress.ReadReference(http, ServerAttempts.MaxReplayBytes, out var blob);
@@ -104,6 +104,9 @@ internal static class AttemptApi
         budget.CancelAfter(TimeSpan.FromMinutes(3));
         var token = budget.Token;
         var owner = Owner(player);
+        // Keep ownership through the durable finalization, including errors.
+        using var lease = store.TryLockIngress(exclusive: false);
+        if (lease is null) return Results.StatusCode(503);
         ServerAttempts.Reservation reservation;
         try { reservation = await ServerAttempts.ReserveReplayAsync(db, owner, requestId, blob, token); }
         catch (ServerAttempts.Missing) { return Results.NotFound(); }

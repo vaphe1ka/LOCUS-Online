@@ -162,6 +162,11 @@ def publication_tests(env, valid):
         else:
             raise AssertionError("Upload reservation was not visible")
         upload(route(), good, expected=429)
+        # A live writer must prevent automatic reservation recovery.
+        probe = subprocess.run(["dotnet", str(dll), "queues", "reconcile-ingress", str(stage), str(inputs)],
+                               env=env, capture_output=True, text=True, timeout=30)
+        assert probe.returncode == 0 and json.loads(probe.stdout)["busy"], (probe.stdout, probe.stderr)
+        assert request(path, valid)["state"] == "uploading"
         request(path, beta_token, 404)
         # Drop the connection mid-body. The same request may resume only
         # after the original writer has concluded its reservation.

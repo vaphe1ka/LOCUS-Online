@@ -107,3 +107,9 @@ input names, links, nested files, and any remaining labeled container stop the
 supervisor. Inspect the host and remove confirmed orphan containers before
 restarting. `queues reconcile STAGE INPUT` performs one recovery pass without
 claiming a new job. This does not release HTTP upload reservations.
+
+`queues run` also checks interrupted HTTP upload reservations between jobs.
+`queues reconcile-ingress STAGE INPUT` returns `busy: true` rather than
+changing state if any HTTP writer owns the shared object-root lock. Recovery
+preserves the declared digest and consumed upload run and requires a fresh
+body retry; it cannot infer a successful upload from an existing object.

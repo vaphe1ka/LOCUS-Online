@@ -331,8 +331,10 @@ internal static class ServerAttempts
         budget.CancelAfter(TimeSpan.FromSeconds(30));
         await using var db = Database.Connect(Environment.GetEnvironmentVariable("ConnectionStrings__Locus"));
         if (!await Database.ReadyAsync(db, budget.Token)) throw new InvalidOperationException("Database schema not ready.");
-        // Only after all API processes are stopped: no previous writer
-        // may still commit. Preserve the frozen digest and consumed run.
+        // The operator flag is not a substitute for kernel ownership.
+        using var ingress = FileBlobStore.Open(Environment.GetEnvironmentVariable("LOCUS_OBJECT_ROOT"))
+            .TryLockIngress(exclusive: true) ?? throw new IOException("Ingress active.");
+        // Preserve the frozen digest and consumed run.
         await using var command = db.CreateCommand("""
             UPDATE attempts SET state=CASE WHEN expires_at>now() AND upload_runs<3 AND EXISTS(
                 SELECT 1 FROM players p WHERE p.id=player_id AND p.active AND p.account_epoch=attempts.account_epoch)

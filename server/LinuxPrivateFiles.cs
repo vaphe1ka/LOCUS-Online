@@ -87,15 +87,23 @@ internal static class LinuxPrivateFiles
 
     // Local kernel ownership survives loss of a database connection. Lock
     // the directory inode itself, without adding a file to worker inputs.
-    internal static Microsoft.Win32.SafeHandles.SafeFileHandle LockDirectory(string path)
+    internal static Microsoft.Win32.SafeHandles.SafeFileHandle LockDirectory(string path) =>
+        TryLockDirectory(path, exclusive: true) ?? throw new IOException("Private directory already owned.");
+
+    // All ingress writers hold a shared root lock from admission through
+    // finalization. Recovery takes the exclusive lock; no clock or DB
+    // connection failure can steal a live writer's reservation.
+    internal static Microsoft.Win32.SafeHandles.SafeFileHandle? TryLockDirectory(string path, bool exclusive)
     {
         RequirePrivateDirectory(path);
         var fd = Open(path, 0x10000 | 0x20000 | 0x80000);
-        if (fd < 0) throw new IOException("Cannot open scheduler input directory.");
+        if (fd < 0) throw new IOException("Cannot open private directory.");
         var handle = new Microsoft.Win32.SafeHandles.SafeFileHandle((IntPtr)fd, true);
-        if (Flock(fd, 2 | 4) == 0) return handle; // LOCK_EX | LOCK_NB
+        if (Flock(fd, (exclusive ? 2 : 1) | 4) == 0) return handle;
+        var error = Marshal.GetLastPInvokeError();
         handle.Dispose();
-        throw new IOException("Scheduler workspace already owned.");
+        if (error == 11) return null; // Linux EWOULDBLOCK
+        throw new IOException("Cannot lock private directory.");
     }
 
     internal static void SyncDirectory(string path)

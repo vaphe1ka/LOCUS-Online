@@ -11,7 +11,7 @@ internal static class PublicationApi
     {
         // Explicit private opt-in; read-only development remains unchanged.
         if (!app.Configuration.GetValue<bool>("Publication:HttpEnabled")) return;
-        IBlobStore store = FileBlobStore.Open(Environment.GetEnvironmentVariable("LOCUS_OBJECT_ROOT"));
+        var store = FileBlobStore.Open(Environment.GetEnvironmentVariable("LOCUS_OBJECT_ROOT"));
         app.MapPut(Route, (Guid requestId, HttpContext http, CurrentPlayer player, NpgsqlDataSource db) =>
             UploadAsync(requestId, http, player, db, store)).RequireAuthorization(PlayerAuth.Policy);
         app.MapGet(Route, StatusAsync).RequireAuthorization(PlayerAuth.Policy);
@@ -57,7 +57,7 @@ internal static class PublicationApi
     }
 
     private static async Task<IResult> UploadAsync(Guid requestId, HttpContext http, CurrentPlayer player,
-        NpgsqlDataSource db, IBlobStore store)
+        NpgsqlDataSource db, FileBlobStore store)
     {
         if (requestId == Guid.Empty || !ReadTarget(http.Request, out var target) || target is null)
             return Results.BadRequest();
@@ -66,6 +66,9 @@ internal static class PublicationApi
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(http.RequestAborted);
         budget.CancelAfter(TimeSpan.FromMinutes(3));
         var token = budget.Token;
+        // Keep ownership through the durable finalization, including errors.
+        using var lease = store.TryLockIngress(exclusive: false);
+        if (lease is null) return Results.StatusCode(503);
         PublicationQueue.Admission admission;
         try { admission = await PublicationQueue.ReserveUploadAsync(db, Owner(player), requestId, expected, target, token); }
         catch (PublicationQueue.RequestConflict) { return Results.Conflict(); }
@@ -80,7 +83,7 @@ internal static class PublicationApi
 
         // Complete even after the client disconnects. If SQL is unavailable
         // the persistent uploading reservation blocks unsafe reuse until
-        // an offline operator reconciles it. Never enqueue partial input.
+        // the supervisor confirms that no writer holds the root. Never enqueue partial input.
         using var finish = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         var job = await PublicationQueue.CompleteUploadAsync(db, admission.Job.Id, failure == 0, finish.Token);
         return failure == 0 ? Receipt(job) : Results.StatusCode(failure);

@@ -296,9 +296,11 @@ internal static class PublicationQueue
                 WorkerProcess.Write(await EnqueueAsync(db, Guid.ParseExact(player, "D"), Guid.ParseExact(request, "D"), blob, token));
                 return 0;
             case ["abort-upload", var uploadId, "--api-stopped"]:
-                // Offline operator reconciliation only. All API writers
-                // must be stopped before releasing an interrupted slot.
-                WorkerProcess.Write(await CompleteUploadAsync(db, Guid.ParseExact(uploadId, "D"), false, token));
+                // Retain the explicit operator command, but prove writer
+                // exclusion rather than trusting the flag by itself.
+                using (var ingress = FileBlobStore.Open(Environment.GetEnvironmentVariable("LOCUS_OBJECT_ROOT"))
+                    .TryLockIngress(exclusive: true) ?? throw new IOException("Ingress active."))
+                    WorkerProcess.Write(await CompleteUploadAsync(db, Guid.ParseExact(uploadId, "D"), false, token));
                 return 0;
             case ["run-one", var stage, var input]:
                 var job = await RunOneAsync(db, stage, input, token);

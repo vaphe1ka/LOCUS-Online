@@ -53,6 +53,9 @@ internal sealed class FileBlobStore : IBlobStore
             throw new InvalidOperationException("Object store and job input must not overlap.");
     }
 
+    internal Microsoft.Win32.SafeHandles.SafeFileHandle? TryLockIngress(bool exclusive) =>
+        LinuxPrivateFiles.TryLockDirectory(root, exclusive);
+
     private string Shard(BlobReference reference) => Path.Combine(root, reference.Sha256[..2]);
 
     public async Task<BlobReference> PutAsync(Stream source, WorkerContract.Digest expected, CancellationToken ct)
