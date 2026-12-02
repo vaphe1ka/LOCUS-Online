@@ -74,6 +74,14 @@ jobs:
           python3 -m venv build/protocol-check
           build/protocol-check/bin/python -m pip install --disable-pip-version-check PyYAML==6.0.2
           build/protocol-check/bin/python server/tests/openapi_contract.py
+      - name: Verify operational alert evaluation
+        run: |
+          if ! command -v promtool >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends prometheus
+          fi
+          promtool check rules infra/release/monitoring/locus.rules.yml
+          promtool test rules infra/release/monitoring/locus.rules.test.yml
       - name: Verify actual TLS reverse proxy boundary
         run: |
           if ! command -v nginx >/dev/null; then

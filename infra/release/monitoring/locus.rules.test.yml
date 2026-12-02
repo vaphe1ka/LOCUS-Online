@@ -1,0 +1,79 @@
+rule_files:
+  - locus.rules.yml
+evaluation_interval: 30s
+tests:
+  - interval: 30s
+    input_series:
+      - series: 'up{job="locus-host",instance="good"}'
+        values: '1+0x12'
+      - series: 'locus_operational_snapshot_timestamp_seconds{job="locus-host",instance="good"}'
+        values: '0+30x12'
+      - series: 'locus_operational_ok{job="locus-host",instance="good"}'
+        values: '1+0x12'
+      - series: 'locus_operational_alerts{job="locus-host",instance="good",code="queueAgeHigh"}'
+        values: '0+0x12'
+      - series: 'up{job="locus-host",instance="stale"}'
+        values: '1+0x12'
+      - series: 'locus_operational_snapshot_timestamp_seconds{job="locus-host",instance="stale"}'
+        values: '0+0x12'
+      - series: 'locus_operational_ok{job="locus-host",instance="stale"}'
+        values: '0+0x12'
+      - series: 'up{job="locus-host",instance="missing"}'
+        values: '1+0x12'
+      - series: 'up{job="locus-host",instance="down"}'
+        values: '0+0x12'
+      - series: 'up{job="locus-host",instance="breach"}'
+        values: '1+0x12'
+      - series: 'locus_operational_snapshot_timestamp_seconds{job="locus-host",instance="breach"}'
+        values: '0+30x12'
+      - series: 'locus_operational_ok{job="locus-host",instance="breach"}'
+        values: '0+0x12'
+      - series: 'locus_operational_alerts{job="locus-host",instance="breach",code="queueAgeHigh"}'
+        values: '1+0x12'
+      - series: 'up{job="locus-host",instance="future"}'
+        values: '1+0x12'
+      - series: 'locus_operational_snapshot_timestamp_seconds{job="locus-host",instance="future"}'
+        values: '90+30x12'
+      - series: 'node_textfile_scrape_error{job="locus-host",instance="breach"}'
+        values: '1+0x12'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: LocusCollectorUnavailable
+        exp_alerts:
+          - exp_labels: {job: locus-host, instance: down, severity: critical}
+            exp_annotations: {summary: LOCUS host collector unavailable}
+      - eval_time: 5m
+        alertname: LocusOperationalSnapshotMissing
+        exp_alerts:
+          - exp_labels: {job: locus-host, instance: missing, severity: critical}
+            exp_annotations: {summary: LOCUS queue metrics missing from host collector}
+      - eval_time: 5m
+        alertname: LocusOperationalSnapshotStale
+        exp_alerts:
+          - exp_labels: {job: locus-host, instance: stale, severity: critical}
+            exp_annotations: {summary: LOCUS queue snapshot stopped updating or clock is incorrect}
+          - exp_labels: {job: locus-host, instance: future, severity: critical}
+            exp_annotations: {summary: LOCUS queue snapshot stopped updating or clock is incorrect}
+      - eval_time: 5m
+        alertname: LocusOperationalProbeFailed
+        exp_alerts:
+          - exp_labels: {job: locus-host, instance: breach, severity: warning}
+            exp_annotations: {summary: LOCUS operational threshold breached}
+      - eval_time: 5m
+        alertname: LocusOperationalThreshold
+        exp_alerts:
+          - exp_labels: {job: locus-host, instance: breach, code: queueAgeHigh, severity: warning}
+            exp_annotations: {summary: "LOCUS threshold: queueAgeHigh"}
+      - eval_time: 5m
+        alertname: LocusTextfileCollectorError
+        exp_alerts:
+          - exp_labels: {job: locus-host, instance: breach, severity: warning}
+            exp_annotations: {summary: Host textfile collector reports invalid or unreadable metrics}
+  - interval: 30s
+    input_series: []
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: LocusCollectorUnavailable
+        exp_alerts:
+          - exp_labels: {job: locus-host, severity: critical}
+            exp_annotations: {summary: LOCUS host collector unavailable}

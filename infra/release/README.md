@@ -484,3 +484,22 @@ Do not rollback across an incompatible DB/schema or scoring/protocol
 change: a same-schema rollback is an explicit operator decision after
 review; otherwise restore the verified matching backup. A manifest is
 not a signature, malware scan or permission to expose the service.
+
+### Alert evaluation and delivery
+
+Install node_exporter with its textfile directory set to
+/var/lib/locus/metrics and grant it the dedicated locus-metrics group,
+not the storage group or scheduler DB credentials. Keep the collector
+and Prometheus on loopback or a private authenticated monitoring network;
+do not add them to the public edge. Scrape the host under job locus-host
+at 30-second intervals. Load monitoring/locus.rules.yml as a Prometheus
+rule file. It distinguishes missing/failed collectors, stale/future
+snapshots, fresh operational breaches and textfile parse errors. The
+rule tests cover these states independently using promtool; no live
+secrets or addresses are included. The initial stale budget is 120s
+and evaluation is 30s. Route critical/warning alerts through a private
+Alertmanager receiver approved by the operator. During acceptance stop
+the metrics timer, observe the stale alert at that receiver, restart
+the timer and observe recovery; then exercise an actual capacity or
+queue-age breach on a disposable stand. A healthy local metric is not
+evidence that a notification reached a person.

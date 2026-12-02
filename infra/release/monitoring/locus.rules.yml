@@ -1,0 +1,46 @@
+groups:
+  - name: locus-service
+    interval: 30s
+    rules:
+      - alert: LocusCollectorUnavailable
+        expr: up{job="locus-host"} == 0 or absent(up{job="locus-host"})
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: LOCUS host collector unavailable
+      - alert: LocusOperationalSnapshotMissing
+        expr: (up{job="locus-host"} == 1) unless on(job, instance) locus_operational_snapshot_timestamp_seconds{job="locus-host"}
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: LOCUS queue metrics missing from host collector
+      - alert: LocusOperationalSnapshotStale
+        expr: (time() - locus_operational_snapshot_timestamp_seconds{job="locus-host"} > 120) or (locus_operational_snapshot_timestamp_seconds{job="locus-host"} - time() > 30)
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: LOCUS queue snapshot stopped updating or clock is incorrect
+      - alert: LocusOperationalProbeFailed
+        expr: (locus_operational_ok{job="locus-host"} == 0) and on(job, instance) (time() - locus_operational_snapshot_timestamp_seconds{job="locus-host"} <= 120) and on(job, instance) (locus_operational_snapshot_timestamp_seconds{job="locus-host"} - time() <= 30)
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: LOCUS operational threshold breached
+      - alert: LocusOperationalThreshold
+        expr: (locus_operational_alerts{job="locus-host"} > 0) and on(job, instance) (time() - locus_operational_snapshot_timestamp_seconds{job="locus-host"} <= 120) and on(job, instance) (locus_operational_snapshot_timestamp_seconds{job="locus-host"} - time() <= 30)
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "LOCUS threshold: {{ $labels.code }}"
+      - alert: LocusTextfileCollectorError
+        expr: node_textfile_scrape_error{job="locus-host"} != 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: Host textfile collector reports invalid or unreadable metrics
