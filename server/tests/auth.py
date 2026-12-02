@@ -1521,7 +1521,8 @@ try:
         publication_updates(env, valid)
         large_catalog_tests(token(), env)
         request("/api/v1/maps?q=private-query-log-fixture")
-        request("/api/v1/unknown-private-route-fixture", expected=404)
+        request("/api/v1/unknown-private-route-fixture", expected=401)
+        request("/api/v1/unknown-private-route-fixture", token(), expected=404)
         sql(f"DELETE FROM player_identities WHERE issuer='{issuer}' AND subject='alpha'")
         request(bearer=valid, expected=403)
         request("/api/v1/maps")
@@ -1540,6 +1541,7 @@ try:
         if event.get("Category") == "Locus.Http" and event.get("EventId") == 1000:
             events.append(event["State"])
     assert any(e["Route"] == "/api/v1/maps" and e["StatusCode"] == 200 for e in events)
+    assert any(e["Route"] == "(unmatched)" and e["StatusCode"] == 401 for e in events)
     assert any(e["Route"] == "(unmatched)" and e["StatusCode"] == 404 for e in events)
     assert all(e["ElapsedMs"] >= 0 and e["RequestId"] for e in events)
     env.pop("Auth__Issuer")

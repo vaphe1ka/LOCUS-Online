@@ -184,14 +184,22 @@ internal static class ReadApi
             ), best AS MATERIALIZED (
                 SELECT attempt_id,revision_id,pp,accuracy_percent,max_combo,rate_percent,mod_flags
                 FROM ranked_best_v1 WHERE player_id=@id
+            ), owned_history AS MATERIALIZED (
+                SELECT id,revision_id,rate_percent,mod_flags
+                FROM attempts WHERE @history AND player_id=@id AND state='verified'
+                    AND EXISTS(SELECT 1 FROM active_player)
             ), public_history AS MATERIALIZED (
                 SELECT a.id AS attempt_id,a.revision_id,v.pp,v.accuracy_percent,v.max_combo,a.rate_percent,a.mod_flags
-                FROM attempts a JOIN effective_verified_scores v ON v.attempt_id=a.id
+                FROM owned_history a
+                JOIN LATERAL (
+                    SELECT pp,accuracy_percent,max_combo FROM effective_verified_scores
+                    WHERE attempt_id=a.id AND board_approved
+                        AND performance_version=@performance AND difficulty_version=@difficulty
+                    OFFSET 0
+                ) v ON true
                 JOIN revisions r ON r.id=a.revision_id JOIN difficulties d ON d.id=r.difficulty_id
-                JOIN song_sets s ON s.id=d.set_id JOIN active_player p ON p.id=a.player_id
-                WHERE @history AND v.board_approved AND a.state='verified'
-                    AND r.publication='published' AND s.visibility='published'
-                    AND v.performance_version=@performance AND v.difficulty_version=@difficulty
+                JOIN song_sets s ON s.id=d.set_id
+                WHERE r.publication='published' AND s.visibility='published'
             ), candidates AS (
                 SELECT * FROM best WHERE NOT @history
                 UNION ALL SELECT * FROM public_history h WHERE NOT @hasAfter OR
