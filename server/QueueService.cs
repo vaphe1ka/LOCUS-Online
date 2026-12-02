@@ -84,8 +84,15 @@ internal static class QueueService
         {
             await using var db = Database.Connect(Environment.GetEnvironmentVariable("ConnectionStrings__Locus"));
             using (var startup = new CancellationTokenSource(TimeSpan.FromSeconds(30)))
-                if (!await Database.ReadyAsync(db, startup.Token))
+            {
+                var restricted=Environment.GetEnvironmentVariable("Deployment__RestrictedDatabase");
+                if(restricted is not null&&!bool.TryParse(restricted,out _))
+                    throw new InvalidOperationException("Invalid restricted database setting.");
+                if(string.Equals(restricted,"true",StringComparison.OrdinalIgnoreCase))
+                    await Database.RequireRestrictedRuntimeAsync(db,startup.Token);
+                else if(!await Database.ReadyAsync(db,startup.Token))
                     throw new InvalidOperationException("Database schema not ready.");
+            }
             if (args[0] == "reconcile-ingress")
             {
                 using var ingressBudget = new CancellationTokenSource(TimeSpan.FromSeconds(30));

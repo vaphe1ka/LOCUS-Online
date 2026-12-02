@@ -66,3 +66,32 @@ unpacked source kit and checks that the executable loads it. This is not a
 claim that the artifact satisfies all license obligations; transitive
 notices and a legal review remain required. Do not equate source-pinned
 rebuilds with byte-identical reproducibility.
+
+## Separate database runtime credentials
+
+In the dedicated LOCUS database, migrate as the schema owner using a
+credential that is never placed in the API/scheduler environment. Create
+individual unprivileged LOGIN roles (for example locus_api and
+locus_scheduler) via your private database administration process; no
+memberships, database ownership, elevated flags or objects owned by
+those roles. Set unique passwords interactively through psql's password
+command or your secrets system. As the database/schema owner, apply
+`runtime-role.sql` once for each login after migration:
+
+    psql -X -v ON_ERROR_STOP=1 -v runtime_role=locus_api -f infra/release/runtime-role.sql
+    psql -X -v ON_ERROR_STOP=1 -v runtime_role=locus_scheduler -f infra/release/runtime-role.sql
+
+This revokes PUBLIC schema-creation/temp privileges in the dedicated DB,
+grants current game table DML and sequence usage, read-only views and
+migration checksums, and no schema DDL, ownership or TRUNCATE. No default
+grants: reapply after migrating, while API and scheduler are stopped.
+Set Deployment__RestrictedDatabase=true for both services. Startup
+rejects privileged roles and invalid migration history before accepting
+HTTP or claiming jobs. Do not expose owner credentials to runtime.
+
+This is a runtime-vs-schema-owner boundary, not API-vs-worker table
+authorization: both roles still have broad game-table DML needed by the
+current application. A compromised runtime can mutate game data. OS
+identity/storage and per-service database grants are separate gates.
+CI exercises the full integration suite using restricted runtime DML
+with a separate privileged fixture connection.

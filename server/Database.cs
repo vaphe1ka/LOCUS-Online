@@ -121,6 +121,34 @@ internal static class Database
         await tx.CommitAsync(ct);
     }
 
+    // Startup-only guard for restricted deployments. A runtime login may
+    // mutate game rows, but must not own schema objects, inherit roles,
+    // modify the migration ledger, create schemas or bypass permissions.
+    internal static async Task RequireRestrictedRuntimeAsync(NpgsqlDataSource source,CancellationToken ct)
+    {
+        if(!await ReadyAsync(source,ct))throw new InvalidOperationException("Database schema not ready.");
+        await using var q=source.CreateCommand("""
+            SELECT current_user=session_user AND current_schema()='public'
+                AND NOT (r.rolsuper OR r.rolcreatedb OR r.rolcreaterole OR r.rolreplication OR r.rolbypassrls)
+                AND NOT EXISTS(SELECT 1 FROM pg_auth_members WHERE member=r.oid)
+                AND NOT EXISTS(SELECT 1 FROM pg_database WHERE datname=current_database() AND datdba=r.oid)
+                AND NOT EXISTS(SELECT 1 FROM pg_namespace WHERE nspowner=r.oid)
+                AND NOT EXISTS(SELECT 1 FROM pg_class WHERE relowner=r.oid)
+                AND NOT EXISTS(SELECT 1 FROM pg_proc WHERE proowner=r.oid)
+                AND NOT has_database_privilege(current_database(),'CREATE,TEMP')
+                AND NOT EXISTS(SELECT 1 FROM pg_namespace n WHERE has_schema_privilege(n.oid,'CREATE'))
+                AND NOT has_table_privilege('public.schema_migrations','INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+                AND NOT EXISTS(
+                    SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+                    WHERE n.nspname='public' AND c.relkind IN ('r','p')
+                      AND (has_table_privilege(c.oid,'TRUNCATE,REFERENCES,TRIGGER')
+                        OR has_table_privilege(c.oid,'INSERT WITH GRANT OPTION,UPDATE WITH GRANT OPTION,DELETE WITH GRANT OPTION')))
+            FROM pg_roles r WHERE r.rolname=current_user
+            """);
+        if(await q.ExecuteScalarAsync(ct) is not true)
+            throw new InvalidOperationException("Restricted runtime database login required.");
+    }
+
     internal static async Task<bool> ReadyAsync(NpgsqlDataSource source, CancellationToken ct)
     {
         await using var command = source.CreateCommand(

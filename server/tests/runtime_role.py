@@ -1,0 +1,84 @@
+"""Verify actual PostgreSQL runtime grants and startup rejection."""
+import os
+from pathlib import Path
+import subprocess
+import sys
+import time
+import urllib.request
+
+dll=Path(sys.argv[1]).resolve()
+repo=Path(__file__).resolve().parents[2]
+role="locus_runtime_ci"
+password="ci-runtime-only-password"
+admin=os.environ.copy()
+runtime=dict(admin,PGPASSWORD=password)
+runtime["ConnectionStrings__Locus"]=(
+    "Host=127.0.0.1;Port=5432;Database=locus;Username="+role+";Password="+password)
+runtime["Deployment__RestrictedDatabase"]="true"
+
+def sql(statement, *, user="locus", expected=True):
+    env=admin if user=="locus" else runtime
+    proc=subprocess.run(["psql","-X","-qAt","-v","ON_ERROR_STOP=1","-h","127.0.0.1",
+                         "-U",user,"-d","locus","-c",statement],env=env,
+                        text=True,capture_output=True,timeout=30)
+    assert (proc.returncode==0)==expected,(statement,proc.stderr)
+    return proc.stdout.strip()
+
+sql(f"CREATE ROLE {role} LOGIN PASSWORD '{password}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS")
+for _ in range(2):
+    subprocess.run(["psql","-X","-q","-v","ON_ERROR_STOP=1","-h","127.0.0.1",
+                    "-U","locus","-d","locus","-v","runtime_role="+role,
+                    "-f",str(repo/"infra/release/runtime-role.sql")],env=admin,check=True,timeout=30)
+assert sql("SELECT count(*) FROM schema_migrations",user=role)=="36"
+for statement in ("DELETE FROM schema_migrations", "UPDATE schema_migrations SET checksum='forged'",
+                  "TRUNCATE players","ALTER TABLE players ADD COLUMN forged int",
+                  "CREATE TABLE public.forged(id int)","CREATE TEMP TABLE forged(id int)",
+                  "CREATE SCHEMA forged","SET ROLE locus","CREATE ROLE forged"):
+    sql(statement,user=role,expected=False)
+sql("BEGIN; INSERT INTO players(id,display_name,normalized_name) VALUES "
+    "('a0000000-0000-0000-0000-000000000001','RuntimeFixture','runtimefixture'); "
+    "UPDATE players SET active=false WHERE normalized_name='runtimefixture'; "
+    "DELETE FROM players WHERE normalized_name='runtimefixture'; ROLLBACK",user=role)
+assert sql("SELECT count(*) FROM players WHERE normalized_name='runtimefixture'")=="0"
+
+def start(env, expected):
+    proc=subprocess.Popen(["dotnet",str(dll),"--urls","http://127.0.0.1:5089"],
+                          env=env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+    try:
+        if expected:
+            for _ in range(80):
+                assert proc.poll() is None,"restricted runtime rejected"
+                try:
+                    with urllib.request.urlopen("http://127.0.0.1:5089/health/ready",timeout=1) as response:
+                        assert response.status==200
+                    break
+                except OSError:
+                    time.sleep(.2)
+            else:
+                raise AssertionError("restricted runtime never became ready")
+        else:
+            assert proc.wait(timeout=40)!=0,"privileged runtime was accepted"
+    finally:
+        if proc.poll() is None:
+            proc.terminate();proc.wait(timeout=15)
+
+start(dict(admin,Deployment__RestrictedDatabase="true"),False)
+start(runtime,True)
+sql(f"GRANT UPDATE ON schema_migrations TO {role}")
+try:
+    start(runtime,False)
+finally:
+    sql(f"REVOKE UPDATE ON schema_migrations FROM {role}")
+sql(f"GRANT pg_read_all_data TO {role}")
+try:
+    start(runtime,False)
+finally:
+    sql(f"REVOKE pg_read_all_data FROM {role}")
+start(runtime,True)
+# Run the remaining entire backend suite under the restricted role.
+# Keep the fixture's psql admin connection separate.
+if "GITHUB_ENV" in os.environ:
+    with open(os.environ["GITHUB_ENV"],"a",encoding="utf-8") as output:
+        output.write("ConnectionStrings__Locus="+runtime["ConnectionStrings__Locus"]+"\n")
+        output.write("Deployment__RestrictedDatabase=true\n")
+print("Restricted runtime permissions and fail-closed startup passed.")

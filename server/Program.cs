@@ -151,7 +151,13 @@ PlayerAuth.Configure(builder);
 builder.Services.AddSingleton<NpgsqlDataSource>(_ => Database.Connect(builder.Configuration.GetConnectionString("Locus")));
 var app = builder.Build();
 // Resolve configuration immediately, not on the first public request.
-_ = app.Services.GetRequiredService<NpgsqlDataSource>();
+var runtimeDb=app.Services.GetRequiredService<NpgsqlDataSource>();
+if(builder.Configuration.GetValue<bool>("Deployment:RestrictedDatabase"))
+{
+    using var startup=new CancellationTokenSource(TimeSpan.FromSeconds(30));
+    try{await Database.RequireRestrictedRuntimeAsync(runtimeDb,startup.Token);}
+    catch(Exception){Console.Error.WriteLine("Restricted database runtime check failed.");return 1;}
+}
 app.UseExceptionHandler();
 app.UseRouting();
 RequestTelemetry.Use(app);
