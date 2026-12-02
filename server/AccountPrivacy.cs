@@ -122,6 +122,8 @@ internal static class AccountPrivacy
         if(args.Length==0)throw new ArgumentException("Usage: privacy list [AFTER] | resolve ID fulfilled|declined");
         await using var db=Database.Connect(Environment.GetEnvironmentVariable("ConnectionStrings__Locus"));
         if(!await Database.ReadyAsync(db,ct))throw new InvalidOperationException("Database schema not ready.");
+        if(args is ["export",var request, var destination]&&Guid.TryParseExact(request,"D",out var exportId))
+            return await PrivacyExport.WriteAsync(db,exportId,destination,ct);
         if(args[0]=="list"&&args.Length<=2)
         {
             long after=0;

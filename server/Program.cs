@@ -5,7 +5,7 @@ if (args.Length > 0 && args[0] == "privacy")
 {
     try
     {
-        using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var timeout=new CancellationTokenSource(TimeSpan.FromMinutes(2));
         return await AccountPrivacy.RunAsync(args[1..],timeout.Token);
     }
     catch(Exception) { Console.Error.WriteLine("Privacy operation failed."); return 1; }

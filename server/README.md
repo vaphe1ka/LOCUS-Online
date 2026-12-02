@@ -735,3 +735,20 @@ operator still delivers or dispositions the request separately. The API
 allows inactive linked identities; the current native client does not
 keep a gameplay session for them, so provide a separate verified support
 route before beta.
+
+For a pending export request, the trusted Linux operator can run
+`privacy export REQUEST_UUID /absolute/private/review.json`.
+This creates a new 0600 file in an existing owner-only 0700 directory,
+with atomic no-replace publication and SHA-256/byte-count receipt.
+The read-only repeatable-read snapshot explicitly selects account data,
+linked identities, own invitations, capabilities, map/publication
+metadata, attempts, original/effective verified scores, ranking,
+authored reports and privacy request history. It excludes credentials,
+provider-held data, internal moderation evidence, other users' reports,
+raw packages/replays and storage paths. Review authored text and target
+IDs for third-party data before secure delivery. This is a metadata
+draft, not a complete legal export or automatic fulfillment; the operator
+must review remaining categories separately. Bounded to 100k rows and
+64 MiB with no silently truncated successful output; larger requests need
+a separately reviewed export path. Keep outputs outside the repository,
+object store and logs; remove them according to operator retention policy.

@@ -182,6 +182,27 @@ def privacy_tests(env):
         assert delete["state"]=="pending" and request(path,bearer)["deletion"] is None
         items=operator("list")["items"]
         assert {export,delete["id"]}<={row["id"] for row in items}
+        # Export is a separate, owner-scoped, bounded metadata snapshot,
+        # not resolution or a publicly accessible file.
+        export_dir=root/"privacy-export"
+        export_dir.mkdir(mode=0o700)
+        destination=export_dir/"review.json"
+        receipt=operator("export",export,str(destination))
+        raw=destination.read_bytes()
+        assert receipt["sha256"]==hashlib.sha256(raw).hexdigest() and receipt["bytes"]==len(raw)
+        assert destination.stat().st_mode & 0o777==0o600
+        data=json.loads(raw)
+        assert data["playerId"]==beta and data["requestId"]==export and data["formatVersion"]==1
+        assert [p["id"] for p in data["players"]]==[beta]
+        assert all(i["subject"]=="beta" for i in data["linkedIdentities"])
+        assert all(p["id"]!=delete["id"] for p in data["privacyRequests"])
+        assert data["privacyRequests"][-1]["state"]=="pending"
+        assert "replay_key" not in raw.decode() and "package_key" not in raw.decode()
+        operator("export",export,str(destination),expected=1)
+        operator("export",delete["id"],str(export_dir/"wrong.json"),expected=1)
+        assert destination.read_bytes()==raw and not (export_dir/"wrong.json").exists()
+        destination.unlink();export_dir.rmdir()
+        assert request(path,bearer)["export"]["state"]=="pending"
         assert operator("resolve",export,"fulfilled")["state"]=="fulfilled"
         operator("resolve",export,"declined",expected=1)
         submit("export",0,409)

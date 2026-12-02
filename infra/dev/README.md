@@ -432,3 +432,10 @@ Private data-subject inbox: `stand.sh privacy list [AFTER]` and
 actual delivery or separately verified disposition. Do not send personal
 data or operator queue output to public logs. This command does not erase
 data or produce an export by itself.
+
+For a pending export, `stand.sh privacy export REQUEST_UUID /absolute/private/review.json`
+writes a bounded private metadata snapshot in a 0700 directory. It does
+not resolve the request. Review the file, address excluded categories
+(provider data/raw files/internal records), verify recipient and deliver
+securely before recording fulfillment. Never publish this file or log its
+contents. Existing output is never overwritten.
