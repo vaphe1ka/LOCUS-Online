@@ -138,12 +138,14 @@ internal static class Database
                 AND NOT EXISTS(SELECT 1 FROM pg_proc WHERE proowner=r.oid)
                 AND NOT has_database_privilege(current_database(),'CREATE,TEMP')
                 AND NOT EXISTS(SELECT 1 FROM pg_namespace n WHERE has_schema_privilege(n.oid,'CREATE'))
-                AND NOT has_table_privilege('public.schema_migrations','INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+                AND NOT has_table_privilege('public.schema_migrations','DELETE,TRUNCATE,TRIGGER')
+                AND NOT has_any_column_privilege('public.schema_migrations','INSERT,UPDATE,REFERENCES')
                 AND NOT EXISTS(
                     SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
                     WHERE n.nspname='public' AND c.relkind IN ('r','p')
                       AND (has_table_privilege(c.oid,'TRUNCATE,REFERENCES,TRIGGER')
-                        OR has_table_privilege(c.oid,'INSERT WITH GRANT OPTION,UPDATE WITH GRANT OPTION,DELETE WITH GRANT OPTION')))
+                        OR has_table_privilege(c.oid,'SELECT WITH GRANT OPTION,DELETE WITH GRANT OPTION')
+                        OR has_any_column_privilege(c.oid,'SELECT WITH GRANT OPTION,INSERT WITH GRANT OPTION,UPDATE WITH GRANT OPTION,REFERENCES')))
             FROM pg_roles r WHERE r.rolname=current_user
             """);
         if(await q.ExecuteScalarAsync(ct) is not true)
