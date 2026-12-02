@@ -91,3 +91,6 @@ use explicit score revocation for results that must stay hidden. Published maps
 are not automatically withdrawn: map holds are independent. The signed identity
 may GET `/api/v1/account/status` while suspended, but all active-player APIs
 remain forbidden. No private investigation details should enter the reason.
+
+Moderator report detail remains readable after disposition, and suspended accounts
+have a private keyset-paginated list for reinstatement.

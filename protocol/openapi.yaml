@@ -1378,6 +1378,15 @@ paths:
         '200': {description: Case page}
         '403': {description: Moderator required}
   /api/v1/moderation/reports/{id}:
+    get:
+      summary: Private report detail, including completed cases
+      security: [{PlayerBearer: []}]
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200': {description: Case detail}
+        '403': {description: Moderator required}
+        '404': {description: Unknown case}
     put:
       summary: Resolve or dismiss report with version and reason
       security: [{PlayerBearer: []}]
@@ -1418,6 +1427,54 @@ paths:
         '200': {description: Verified score evidence and review signals}
         '403': {description: Reviewer or moderator required}
         '404': {description: No verified evidence}
+  /api/v1/account/status:
+    get:
+      summary: Own signed identity status, including suspension reason
+      security: [{PlayerBearer: []}]
+      responses:
+        '200': {description: Own active flag, version and reason}
+        '403': {description: Unknown or invalid identity}
+  /api/v1/moderation/accounts/{id}:
+    get:
+      summary: Private account moderation state
+      security: [{PlayerBearer: []}]
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200': {description: Account state}
+        '403': {description: Moderator or administrator required}
+        '404': {description: Unknown account}
+    put:
+      summary: Suspend or reinstate an account
+      security: [{PlayerBearer: []}]
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [active, expectedVersion, reason]
+              properties:
+                active: {type: boolean}
+                expectedVersion: {type: integer, format: int64, minimum: 0}
+                reason: {type: string, minLength: 1, maxLength: 256}
+      responses:
+        '200': {description: Committed account state}
+        '403': {description: Forbidden moderation decision}
+        '409': {description: Stale version or invalid transition}
+  /api/v1/moderation/accounts/suspended:
+    get:
+      summary: Private suspended account queue
+      security: [{PlayerBearer: []}]
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - {name: after, in: query, schema: {type: string, format: uuid}}
+      responses:
+        '200': {description: Suspended accounts page}
+        '403': {description: Moderator or administrator required}
 components:
   securitySchemes:
     PlayerBearer:

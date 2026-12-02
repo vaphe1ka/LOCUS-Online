@@ -34,6 +34,7 @@ internal static class ReportApi
         reports.MapPut("/{id:guid}/appeal",AppealAsync);
         var mod=app.MapGroup("/api/v1/moderation").RequireAuthorization(PlayerAuth.Policy);
         mod.MapGet("/reports",QueueAsync);
+        mod.MapGet("/reports/{id:guid}",CaseGetAsync);
         mod.MapPut("/reports/{id:guid}",ResolveAsync);
         mod.MapGet("/score-evidence",ScoreQueueAsync);
         mod.MapGet("/score-evidence/{id:guid}",ScoreGetAsync);
@@ -116,6 +117,15 @@ internal static class ReportApi
         await using var c=await db.OpenConnectionAsync(ct);await using var tx=await c.BeginTransactionAsync(ct);
         if(!await ActiveAsync(c,tx,actor,ct))return Results.Forbid();
         var result=await OwnAsync(c,tx,actor.Value!.Id,id,ct);
+        await tx.CommitAsync(ct);return result is null?Results.NotFound():Results.Ok(result);
+    }
+
+    private static async Task<IResult> CaseGetAsync(Guid id,CurrentPlayer actor,NpgsqlDataSource db,CancellationToken ct)
+    {
+        await using var c=await db.OpenConnectionAsync(ct);await using var tx=await c.BeginTransactionAsync(ct);
+        if(!await HasAsync(c,tx,actor,[Moderator],ct))return Results.Forbid();
+        await using var q=Command(c,tx,$"SELECT {Columns} FROM player_reports WHERE id=@id",("id",id));
+        var result=await OneAsync(q,ct);
         await tx.CommitAsync(ct);return result is null?Results.NotFound():Results.Ok(result);
     }
 

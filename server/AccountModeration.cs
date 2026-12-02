@@ -22,6 +22,7 @@ internal static class AccountModeration
         // Override the default active-player requirement only for own status.
         // The explicit authenticated-only policy still validates token signature.
         var group=app.MapGroup("/api/v1/moderation/accounts").RequireAuthorization(PlayerAuth.Policy);
+        group.MapGet("/suspended",SuspendedAsync);
         group.MapGet("/{id:guid}",GetAsync);
         group.MapPut("/{id:guid}",DecideAsync);
     }
@@ -39,6 +40,20 @@ internal static class AccountModeration
         await using var r=await q.ExecuteReaderAsync(ct);
         if(!await r.ReadAsync(ct))return Results.Forbid();
         return Results.Ok(new{active=r.GetBoolean(0),version=r.GetInt64(1),reason=r.IsDBNull(2)?null:r.GetString(2)});
+    }
+    private static async Task<IResult> SuspendedAsync(Guid? after,int? limit,CurrentPlayer actor,NpgsqlDataSource db,CancellationToken ct)
+    {
+        var count=limit??50;if(count is <1 or >100||after==Guid.Empty)return Results.BadRequest();
+        await using var c=await db.OpenConnectionAsync(ct);await using var tx=await c.BeginTransactionAsync(ct);
+        if(!await HasAsync(c,tx,actor,[Moderator,Administrator],ct))return Results.Forbid();
+        await using var q=Command(c,tx,$"""
+            SELECT {Columns} FROM players WHERE NOT active AND (NOT @hasAfter OR id>@after)
+            ORDER BY id LIMIT @limit
+            """,("hasAfter",after.HasValue),("after",after??Guid.Empty),("limit",count+1));
+        var items=new List<State>(count+1);
+        await using(var rows=await q.ExecuteReaderAsync(ct))while(await rows.ReadAsync(ct))items.Add(Read(rows));
+        var more=items.Count>count;if(more)items.RemoveAt(count);
+        await tx.CommitAsync(ct);return Results.Ok(new{items,next=more?items[^1].PlayerId:(Guid?)null});
     }
     private static async Task<IResult> GetAsync(Guid id,CurrentPlayer actor,NpgsqlDataSource db,CancellationToken ct)
     {
