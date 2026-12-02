@@ -216,6 +216,11 @@ def create(root,destination,identity,commit,provider):
     if not identity.is_absolute() or identity.resolve()!=identity:
         raise ValueError("Expected canonical private identity snapshot")
     common.private_file(identity)
+    if re.fullmatch(r"sha256:[a-f0-9]{64}",provider):
+        # The production profile requires a real provider DB snapshot.
+        from identity_db_snapshot import verified_dump
+        with verified_dump(identity,provider):
+            pass
     # No service can reserve new content while the root is locked.
     # DB/identity shutdown is an explicit trusted operator attestation;
     # the connection probe detects accidental active DB clients.

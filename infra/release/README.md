@@ -503,3 +503,38 @@ the metrics timer, observe the stale alert at that receiver, restart
 the timer and observe recovery; then exercise an actual capacity or
 queue-age breach on a disposable stand. A healthy local metric is not
 evidence that a notification reached a person.
+
+### Production Keycloak database snapshot
+
+For the PostgreSQL-backed production provider, use the actual identity
+database, not realm JSON export or the disposable embedded data volume.
+Stop Keycloak and all game writers first. Select the dedicated provider
+database through trusted libpq environment/service/password settings
+with matching PostgreSQL client tools. From a private owner-only 0700
+snapshot directory:
+
+    python3 infra/release/identity_db_snapshot.py capture /private/snapshot/identity.tar --provider-image sha256:FULL_IMAGE_ID --offline
+
+This produces an owner-only archive of a custom PostgreSQL dump with
+provider image ID, DB version, realm/user counts and digest. It refuses
+the game schema, missing locus realm, connected clients and existing
+destination. Pass the resulting identity.tar to separated_backup.py
+create with the same --identity-version sha256:FULL_IMAGE_ID; the
+production profile verifies the typed snapshot before capture. Keep all
+writers stopped until the common bundle is sealed. Use different libpq
+credentials for game and identity operations. The dump contains private
+identity data, including credentials/key material; encrypt off-host
+backups and limit operator access. It does not include host secret files.
+
+On restore, verify the outer backup first, select a new empty dedicated
+identity database (same PostgreSQL major) and use:
+
+    python3 infra/release/identity_db_snapshot.py restore /private/backups/new/identity.tar --provider-image sha256:FULL_IMAGE_ID --offline
+
+Restore is transactional and refuses existing database objects. It
+compares persisted realm/user counts and preserves subject IDs; a failed
+post-restore check means the disposable database must not be activated.
+Use the exact provider image and re-provision provider/edge secrets.
+CI covers real PostgreSQL capture/restore with representative realm and
+user tables; actual Keycloak login, signing key and game identity
+continuity after a complete fresh-host restore remain acceptance.

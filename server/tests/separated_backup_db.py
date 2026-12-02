@@ -53,9 +53,39 @@ with tempfile.TemporaryDirectory(prefix="locus-backup-ci-") as raw:
         path.mkdir()
         path.chmod(0o750)
     os.environ["LOCUS_OBJECT_SHARED_GID"]=str(objects.stat().st_gid)
+    sys.path.insert(0,str(repo/"infra/release"))
+    from identity_db_snapshot import capture,verified_dump,restore
     identity=root/"identity.tar"
-    with tarfile.open(identity,"w") as archive:
-        module.add_directory(archive,".")
+    provider="sha256:"+"a"*64
+    source_db="locus_identity_source_ci"
+    restore_db="locus_identity_restore_ci"
+    run("createdb",source_db)
+    run("createdb",restore_db)
+    try:
+        # Representative persistence schema, not a substitute for the real
+        # Keycloak acceptance of restored credentials and signing keys.
+        sql("CREATE TABLE realm(id text PRIMARY KEY,name text NOT NULL); "
+            "CREATE TABLE user_entity(id text PRIMARY KEY,realm_id text REFERENCES realm(id)); "
+            "INSERT INTO realm VALUES ('realm-ci','locus'); "
+            "INSERT INTO user_entity VALUES ('stable-subject-ci','realm-ci')",source_db)
+        os.environ["PGDATABASE"]=source_db
+        snapshot=capture(identity,provider)
+        assert snapshot["users"]==1 and snapshot["realms"]==1
+        with verified_dump(identity,provider) as (metadata,dump):
+            assert metadata==snapshot and dump.is_file()
+        try:
+            restore(identity,provider)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("Identity restore accepted a populated DB")
+        os.environ["PGDATABASE"]=restore_db
+        assert restore(identity,provider)==snapshot
+        assert sql("SELECT id FROM user_entity",restore_db)=="stable-subject-ci"
+    finally:
+        os.environ["PGDATABASE"]="locus"
+        run("dropdb",restore_db)
+        run("dropdb",source_db)
     payload=b"real database backup fixture"
     key=hashlib.sha256(payload).hexdigest()
     shard=objects/key[:2]
@@ -71,7 +101,7 @@ with tempfile.TemporaryDirectory(prefix="locus-backup-ci-") as raw:
         other.stdin.flush()
         assert other.stdout.readline().strip()=="held"
         try:
-            module.create(objects,root/"blocked",identity,"b"*40,"fixture")
+            module.create(objects,root/"blocked",identity,"b"*40,provider)
         except ValueError:
             pass
         else:
