@@ -65,6 +65,7 @@ jobs:
           python3 server/tests/dev_bootstrap.py
           python3 server/tests/backup_manifest.py
           python3 server/tests/release_preflight.py
+          python3 server/tests/release_candidate.py
           python3 -m venv build/protocol-check
           build/protocol-check/bin/python -m pip install --disable-pip-version-check PyYAML==6.0.2
           build/protocol-check/bin/python server/tests/openapi_contract.py

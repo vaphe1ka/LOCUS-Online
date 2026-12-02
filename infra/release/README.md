@@ -57,7 +57,18 @@ two trusted release origins. The executable's `--version` reports its
 version and compiled public origins. The CI candidate contains the exact
 tested ZIP and a manifest (commit, version, origins, byte length, SHA-256).
 No signing key, automatic tag, GitHub Release or public publishing action
-is added. Verify the manifest against the actual ZIP and trusted CI run.
+is added. Verify the manifest and ZIP downloaded from the trusted CI run before
+extracting or publishing. Supply the expected commit/version independently
+of the manifest, and either the expected deployment origins or --offline:
+
+    python3 infra/release/verify_candidate.py LOCUS-windows-x64.manifest.json LOCUS-windows-x64.zip --commit FULL_COMMIT --version X.Y.Z --offline
+
+For an online candidate replace --offline with --issuer and --api using
+the approved HTTPS deployment values. The verifier checks exact identity,
+streamed size/SHA-256, required package files and unambiguous Windows ZIP
+paths without extracting or executing the archive. This is not a digital
+signature or malware scan; trust the CI run and keep the downloaded files
+unchanged. Windows CI verifies its exact distribution ZIP before upload.
 
 The package includes the original project license/creator notice, direct
 dependency notices and a separate SoundTouch DLL with full pinned source
