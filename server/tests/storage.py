@@ -119,4 +119,47 @@ assert removed["removed"] == 2 and removed["removedBytes"] == len(b"interrupted"
 assert not old.exists() and not empty.exists() and fresh.exists()
 assert target.stat().st_ino == inode
 fresh.unlink()
+
+# Scrub checks the actual digest, not only the mode and size. It permits
+# ordinary shared writers and never mutates the corrupted committed object.
+fd = os.open(store, os.O_RDONLY | os.O_DIRECTORY)
+try:
+    fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+    scrub = call("object", "scrub", h[:2])
+    assert not scrub["busy"] and h in scrub["failed"]
+    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    assert call("object", "scrub", h[:2])["busy"]
+finally:
+    os.close(fd)
+assert target.stat().st_ino == inode and target.read_bytes() == b"x"*size
+call("object", "scrub", "../", expected=1)
+call("object", "scrub", h[:2], "z"*64, expected=1)
+
+# Generate a small deterministic page fixture in a previously unused shard.
+prefix = next(f"{i:02x}" for i in range(256) if not (store / f"{i:02x}").exists())
+page_shard = store / prefix
+assert call("object", "scrub", prefix)["checked"] == 0
+page_shard.mkdir(mode=0o700)
+names = []
+i = 0
+while len(names) < 66:
+    data = f"scrub-fixture-{i}".encode()
+    i += 1
+    key = hashlib.sha256(data).hexdigest()
+    if not key.startswith(prefix):
+        continue
+    path = page_shard / key
+    path.write_bytes(data)
+    path.chmod(0o400)
+    names.append(key)
+names.sort()
+first = call("object", "scrub", prefix)
+assert first["checked"] == 64 and first["next"] == names[63] and not first["failed"]
+second = call("object", "scrub", prefix, first["next"])
+assert second["checked"] == 2 and second["next"] is None and not second["failed"]
+assert first["checkedBytes"] + second["checkedBytes"] == sum(p.stat().st_size for p in page_shard.iterdir())
+for p in page_shard.iterdir():
+    p.unlink()
+page_shard.rmdir()
+
 print("Durable content-addressed storage passed.")
