@@ -383,3 +383,15 @@ playback, a new verified attempt, leaderboard and historical data. Record
 wall-clock restore duration and the gap between last committed data and
 the backup snapshot. Actual fresh-host restore/RPO/RTO acceptance remains
 open; the implemented restore path is not a production recovery guarantee.
+
+### Read-load evidence
+
+The private backend CI authorization integration extends its disposable
+10,000-set catalog with 100,000 synthetic verified scores from 1,000 players.
+It rebuilds the real ranking and checks catalog search, map leaderboard,
+global ranking, profile and history under ten persistent concurrent clients.
+The `locus-private-read-load` artifact records each endpoint's p50/p95/p99/max,
+sample count and 250 ms target result, plus CPU/memory and fixture size.
+Failures of HTTP status, response size or identity/ranking assertions fail
+the test. CI latency misses are reported, not silently converted to passes
+on a release host. This synthetic fixture must never run on player data.

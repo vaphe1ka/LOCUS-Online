@@ -20,6 +20,7 @@ import urllib.parse
 import urllib.request
 import zipfile
 import io
+from read_load import report as read_load_report
 
 dll = Path(sys.argv[1]).resolve()
 root = Path(sys.argv[2]).resolve()
@@ -68,9 +69,9 @@ def token(subject="alpha", typ="at+jwt", signing=key, **claims):
                        ({"alg": "RS256", "kid": "fixture", "typ": typ}, payload))
     return encoded + "." + b64(openssl("dgst", "-sha256", "-sign", signing, data=encoded.encode()))
 
-def sql(statement):
+def sql(statement, timeout=15):
     subprocess.run(["psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-h", "127.0.0.1",
-                    "-U", "locus", "-d", "locus", "-c", statement], check=True, timeout=15)
+                    "-U", "locus", "-d", "locus", "-c", statement], check=True, timeout=timeout)
 
 def scalar(statement):
     return subprocess.check_output(
@@ -1248,7 +1249,76 @@ def publication_updates(env, valid):
     command("moderation","revoke",alpha,"moderator","CI hold cleanup")
     print("Set withdrawal, moderation hold, restore and stale attempt/publication invalidation passed.")
 
-def large_catalog_tests(valid):
+def large_ranking_load(valid, env):
+    # Disposable synthetic metadata only; no fake replay or score enters
+    # a real service. This runs inside the existing 10k catalog fixture.
+    prefix = "ci-load-player-"
+    player = scalar("SELECT md5('load-player'||1)::uuid")
+    revision = scalar("SELECT md5('catalog-revision'||100)::uuid")
+    def refresh():
+        subprocess.run(["dotnet", str(dll), "refresh-ranking"], env=env,
+                       check=True, timeout=150, capture_output=True)
+    try:
+        sql(f"""
+            INSERT INTO players(id,display_name,normalized_name)
+            SELECT md5('load-player'||n)::uuid,'Load player '||n,'{prefix}'||n
+            FROM generate_series(1,1000) n;
+            INSERT INTO attempts(id,player_id,revision_id,idempotency_key,rate_percent,mod_flags,mod_seed,
+                judgement_version,replay_key,replay_sha256,received_at,state,issued_at,expires_at,
+                difficulty_version,performance_version,replay_bytes,upload_runs,verification_runs)
+            SELECT md5('load-attempt'||n)::uuid,md5('load-player'||((n-1)/100+1))::uuid,
+                md5('catalog-revision'||(100+200*((n-1)%50)))::uuid,md5('load-request'||n)::uuid,
+                100,0,0,1,'sha256/'||repeat('f',64),repeat('f',64),now(),'verified',
+                now()-interval '1 minute',now()+interval '1 hour',7,4,100,1,1
+            FROM generate_series(1,100000) n;
+            INSERT INTO verified_scores(attempt_id,perfect,good,bad,miss,max_combo,
+                accuracy_percent,difficulty_version,performance_version,pp,rank_approved,board_approved)
+            SELECT md5('load-attempt'||n)::uuid,100,0,0,0,100,100,7,4,
+                5+(n%200)/10.0,true,true
+            FROM generate_series(1,100000) n;
+            ANALYZE players; ANALYZE attempts; ANALYZE verified_scores;
+        """, timeout=120)
+        refresh()
+        assert scalar(f"SELECT count(*) FROM attempts a JOIN players p ON p.id=a.player_id WHERE p.normalized_name LIKE '{prefix}%'") == "100000"
+        assert scalar(f"SELECT count(*) FROM global_ranking_v1 g JOIN players p ON p.id=g.player_id WHERE p.normalized_name LIKE '{prefix}%'") == "1000"
+        profile = request(f"/api/v1/players/{player}/profile")
+        assert profile["rankedRevisions"] == 50 and len(profile["items"]) == 10
+        assert profile["rank"] is not None and profile["totalPp"] > 0
+        history = request(f"/api/v1/players/{player}/profile?history=true")
+        assert len(history["items"]) == 10 and history["next"]
+        board = f"/api/v1/revisions/{revision}/leaderboard?limit=50&playerId={player}"
+        page = request(board)
+        assert page["ranked"] and len(page["items"]) == 50 and page["ownRank"] is not None
+        assert len({x["playerId"] for x in page["items"]}) == 50 and page["next"]
+        endpoints = [
+            ("catalog", "/api/v1/maps?limit=50", None),
+            ("catalogSearch", "/api/v1/maps/downloadable?" + urllib.parse.urlencode(
+                {"q":"фильтр-10k","sort":"stars-desc","limit":50}), valid),
+            ("globalRanking", "/api/v1/rankings/players?limit=50", None),
+            ("mapBoard", board, None),
+            ("profile", f"/api/v1/players/{player}/profile", None),
+            ("profileHistory", f"/api/v1/players/{player}/profile?history=true", None),
+        ]
+        metrics = read_load_report(base, endpoints, {"mapSets":10000,"scores":100000,"players":1000,
+                                                  "synthetic":True,"transport":"local HTTP"})
+        # CI timings are evidence, not release-host acceptance. Correctness
+        # and bounded responses are assertions; p95 misses are visible.
+        print("W11 read load: " + json.dumps(metrics, ensure_ascii=False))
+        (root / "read-load.json").write_text(json.dumps(metrics, indent=2), encoding="utf-8")
+    finally:
+        sql(f"""
+            DELETE FROM global_ranking_v1 WHERE player_id IN
+                (SELECT id FROM players WHERE normalized_name LIKE '{prefix}%');
+            DELETE FROM verified_scores WHERE attempt_id IN
+                (SELECT a.id FROM attempts a JOIN players p ON p.id=a.player_id
+                 WHERE p.normalized_name LIKE '{prefix}%');
+            DELETE FROM attempts WHERE player_id IN
+                (SELECT id FROM players WHERE normalized_name LIKE '{prefix}%');
+            DELETE FROM players WHERE normalized_name LIKE '{prefix}%';
+        """, timeout=120)
+        refresh()
+
+def large_catalog_tests(valid, env):
     # Synthetic inventory only: no 10k media archives or worker jobs.
     # Run after lifecycle tests so these isolated rows cannot affect ranking.
     catalog="/api/v1/maps/downloadable"
@@ -1322,6 +1392,7 @@ def large_catalog_tests(valid):
         indexed=scalar("SET enable_seqscan=off; "+statement)
         assert "song_sets_search_trgm" in indexed
         assert json.loads(indexed)[0]["Plan"]["Actual Rows"]==150
+        large_ranking_load(token(), env)
     finally:
         sql(f"""
             DELETE FROM revisions WHERE difficulty_id IN
@@ -1402,7 +1473,7 @@ try:
         path, random_path, revision = attempt_tests(valid, publication)
         verification_tests(env, valid, path, random_path, revision)
         publication_updates(env, valid)
-        large_catalog_tests(token())
+        large_catalog_tests(token(), env)
         sql(f"DELETE FROM player_identities WHERE issuer='{issuer}' AND subject='alpha'")
         request(bearer=valid, expected=403)
         request("/api/v1/maps")

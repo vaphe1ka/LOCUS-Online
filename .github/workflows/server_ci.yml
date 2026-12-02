@@ -114,6 +114,13 @@ jobs:
           trap 'sudo umount "$PWD/build/backend-smoke/stage"; docker ps -aq --filter label=org.locus.worker=1 | xargs -r docker rm -f' EXIT
           python3 server/tests/auth.py server/bin/Release/net10.0/Locus.Server.dll build/auth-smoke build/backend-smoke
           test -z "$(docker ps -aq --filter label=org.locus.worker=1)"
+      - name: Publish read load measurements
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: locus-private-read-load
+          path: build/auth-smoke/read-load.json
+          if-no-files-found: ignore
       - name: Real generated playtest identity and HTTPS API
         run: |
           set -euo pipefail
