@@ -37,6 +37,10 @@ internal static class WorkerScheduler
                     throw new InvalidOperationException("Worker daemon profile changed; offline reconciliation and explicit rebind required.");
                 if(mode is null)
                 {
+                    // Do not permanently select a daemon that is unavailable,
+                    // misconfigured or still has an unreconciled worker.
+                    // Hold the DB gate throughout validation and binding.
+                    await WorkerContainer.RequireNoContainersAsync(ct);
                     await using var bind=new NpgsqlCommand("""
                         UPDATE worker_daemon_binding SET mode=@mode WHERE singleton AND mode IS NULL
                         """,connection);
