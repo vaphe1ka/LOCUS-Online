@@ -179,6 +179,14 @@ internal static class Database
                 AND NOT has_table_privilege('public.worker_daemon_binding','DELETE,TRUNCATE,TRIGGER')
                 AND NOT has_any_column_privilege('public.moderation_audit','UPDATE,REFERENCES')
                 AND NOT has_table_privilege('public.moderation_audit','DELETE,TRUNCATE,TRIGGER')
+                AND NOT has_any_column_privilege('public.privacy_requests','UPDATE,REFERENCES')
+                AND NOT has_table_privilege('public.privacy_requests','DELETE,TRUNCATE,TRIGGER')
+                AND NOT EXISTS (
+                    SELECT 1 FROM pg_attribute a
+                    WHERE a.attrelid='public.privacy_requests'::regclass
+                        AND a.attnum>0 AND NOT a.attisdropped
+                        AND a.attname NOT IN ('id','player_id','kind','version')
+                        AND has_column_privilege(a.attrelid,a.attnum,'INSERT'))
                 AND NOT has_any_column_privilege('public.account_invitations','INSERT,REFERENCES')
                 AND NOT has_table_privilege('public.account_invitations','DELETE,TRUNCATE,TRIGGER')
                 AND NOT EXISTS (

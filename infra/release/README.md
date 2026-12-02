@@ -103,7 +103,9 @@ daemon binding; the scheduler may only read it and update its mode.
 The scheduler cannot read or write private identity bindings, invitations,
 privacy requests, capabilities or moderation audit. The API can append
 but cannot rewrite/delete existing moderation audit rows, and can redeem
-but not issue/revoke/delete invitations. Startup rejects swapped
+but not issue/revoke/delete invitations. Privacy requests can only be
+inserted as new pending receipts, with completion reserved for the trusted
+operator. Startup rejects swapped
 or combined roles and unexpected effective column privileges, including
 column-only migration ledger writes and privilege grant options.
 

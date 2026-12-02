@@ -63,6 +63,9 @@ BEGIN
             CONTINUE;
         ELSIF profile='api' AND rel.relname='moderation_audit' THEN
             EXECUTE format('GRANT SELECT, INSERT ON TABLE public.moderation_audit TO %I',runtime_name);
+        ELSIF profile='api' AND rel.relname='privacy_requests' THEN
+            -- Only new pending receipts; terminal decisions are operator-only.
+            EXECUTE format('GRANT SELECT, INSERT(id,player_id,kind,version) ON TABLE public.privacy_requests TO %I',runtime_name);
         ELSIF profile='api' AND rel.relname='account_invitations' THEN
             -- HTTP may redeem existing invitations but cannot issue/revoke them.
             EXECUTE format('GRANT SELECT, UPDATE(player_id,consumed_at) ON TABLE public.account_invitations TO %I',runtime_name);

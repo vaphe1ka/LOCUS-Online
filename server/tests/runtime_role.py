@@ -125,6 +125,10 @@ start(api_env,True)
 # trusted operator can issue/revoke invites or alter existing audit rows.
 for statement in ("UPDATE moderation_audit SET reason='forged'",
                   "DELETE FROM moderation_audit",
+                  "UPDATE privacy_requests SET state='fulfilled',resolved_at=now()",
+                  "DELETE FROM privacy_requests",
+                  "INSERT INTO privacy_requests(id,player_id,kind,version,state,resolved_at) "
+                  "VALUES (gen_random_uuid(),gen_random_uuid(),'export',1,'fulfilled',now())",
                   "UPDATE account_invitations SET revoked_at=now()",
                   "UPDATE account_invitations SET expires_at=now()",
                   "DELETE FROM account_invitations",
@@ -142,6 +146,16 @@ try:
     start(api_env,False)
 finally:
     sql(f"REVOKE UPDATE(expires_at) ON account_invitations FROM {api_role}")
+sql(f"GRANT UPDATE(state) ON privacy_requests TO {api_role}")
+try:
+    start(api_env,False)
+finally:
+    sql(f"REVOKE UPDATE(state) ON privacy_requests FROM {api_role}")
+sql(f"GRANT INSERT(state) ON privacy_requests TO {api_role}")
+try:
+    start(api_env,False)
+finally:
+    sql(f"REVOKE INSERT(state) ON privacy_requests FROM {api_role}")
 start(api_env,True)
 # Run trusted fixture/CLI operations under the combined role; actual
 # HTTP processes and the scheduler publication probe use dedicated logins.

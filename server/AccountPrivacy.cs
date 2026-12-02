@@ -79,12 +79,13 @@ internal static class AccountPrivacy
         await using var tx=await c.BeginTransactionAsync(ct);
         var owner=await OwnerAsync(c,tx,http,true,ct);
         if(owner is null)return Results.Forbid();
-        // One row per generation; lock against the operator's completion.
+        // The owner row is already locked. Operator completion uses the
+        // same lock order, so HTTP needs no UPDATE grant on privacy receipts.
         // No attempt to create another pending request on a lost response.
         int latest=0;string? state=null;bool cooldown=false;
         await using(var q=new NpgsqlCommand("""
             SELECT version,state,resolved_at>clock_timestamp()-interval '24 hours'
-            FROM privacy_requests WHERE player_id=@owner AND kind=@kind ORDER BY version DESC LIMIT 1 FOR UPDATE
+            FROM privacy_requests WHERE player_id=@owner AND kind=@kind ORDER BY version DESC LIMIT 1
             """,c,tx))
         {
             q.Parameters.AddWithValue("owner",owner.Value);q.Parameters.AddWithValue("kind",kind);
@@ -147,12 +148,25 @@ internal static class AccountPrivacy
         {
             // Terminal state is a local operator attestation that the
             // separately verified/delivered data-subject process finished.
-            await using var q=db.CreateCommand("""
+            await using var c=await db.OpenConnectionAsync(ct);
+            await using var tx=await c.BeginTransactionAsync(ct);
+            // Serialize with the signed-account request before reading or
+            // updating the receipt. The owner is immutable in this workflow.
+            await using(var owner=new NpgsqlCommand("""
+                SELECT p.id FROM players p JOIN privacy_requests r ON r.player_id=p.id
+                WHERE r.id=@id FOR UPDATE OF p
+                """,c,tx))
+            {
+                owner.Parameters.AddWithValue("id",id);
+                if(await owner.ExecuteScalarAsync(ct) is not Guid)return 1;
+            }
+            await using var q=new NpgsqlCommand("""
                 UPDATE privacy_requests SET state=@state,resolved_at=clock_timestamp()
                 WHERE id=@id AND state='pending' RETURNING version
-                """);
+                """,c,tx);
             q.Parameters.AddWithValue("state",state);q.Parameters.AddWithValue("id",id);
             if(await q.ExecuteScalarAsync(ct) is not int version)return 1;
+            await tx.CommitAsync(ct);
             WorkerProcess.Write(new{id,version,state});
             return 0;
         }
