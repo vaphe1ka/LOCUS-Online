@@ -1195,7 +1195,16 @@ def converted_product(env, fixture):
     archive = (fixture / "export.locuspack").read_bytes()
     replay = (fixture / "client.replay").read_bytes()
     expected = int((fixture / "client-perfect.txt").read_text())
-    publisher, player = token("alpha"), token("beta")
+    def provision(name):
+        subject = "product-" + uuid.uuid4().hex
+        result = subprocess.run(["dotnet", str(dll), "provision-player", subject, name],
+                                env=env, capture_output=True, text=True, timeout=40)
+        assert result.returncode == 0, (result.stdout, result.stderr)
+        bearer = token(subject)
+        assert request(bearer=bearer)["id"] == result.stdout.strip()
+        return bearer
+    publisher = provision("Product_Publisher")
+    player = provision("Product_Player")
     publication = "/api/v1/map-publications/" + str(uuid.uuid4())
     request(publication + "?base=none&rights=1", publisher, 202, "PUT", archive, headers(archive))
     completed = run("publication-queue")
