@@ -23,6 +23,12 @@ on:
       - "tests/worker_fixture.cpp"
       - ".github/workflows/server_ci.yml"
   workflow_dispatch:
+# Keep only the newest push/PR run for this workflow and ref.
+# Manual diagnostic runs are independent and are never cancelled by pushes.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 jobs:
