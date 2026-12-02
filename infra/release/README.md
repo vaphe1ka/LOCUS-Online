@@ -359,3 +359,44 @@ database (the backup tool rejects a mismatch before capture). Verification
 uses a matching pg_restore, including catalog parsing. On CI the real dump
 and restore use the already-pulled PostgreSQL 17 image instead of the
 runner's potentially older default client.
+
+## Public HTTPS edge (Nginx 1.24+)
+
+The generated configuration is an http-context include for a dedicated
+Nginx instance. It binds IPv4 HTTP/HTTPS ports 80/443, redirects only the
+two configured hostnames, rejects other TLS SNI and hosts, and proxies
+only the documented API, health, realm login/account/OIDC and resource
+paths. Keycloak master realm, /admin, metrics and other paths stay
+unreachable through this public ingress. No public admin proxy is created.
+Configure IPv6 explicitly if publishing AAAA records; test both networks.
+
+Provision valid certificates first (the template uses
+/etc/letsencrypt/live/HOST/{fullchain.pem,privkey.pem}, e.g. via your
+operator's DNS validation workflow). Do not use CI certificates or
+disable verification. Keep Nginx's global configuration free of arbitrary
+trusted real-IP sources and other public virtual hosts. Replace the
+distribution default site on a dedicated host; do not overwrite unrelated
+sites. Generate, inspect, validate and reload as the operator:
+
+    python3 infra/release/render_edge.py --api https://api.example.net --issuer https://identity.example.net/realms/locus > locus-edge.conf
+    # Install as an http-context include, e.g. /etc/nginx/conf.d/locus-edge.conf
+    sudo nginx -t
+    sudo systemctl reload nginx
+
+API upstream must bind 127.0.0.1:5080 and identity 127.0.0.1:5081 only.
+Keycloak needs production hostname and trusted proxy headers, no direct
+public port; use separately restricted admin access. The edge replaces
+forwarded headers instead of accepting arbitrary client values. It has
+bounded connections, header/body budgets, per-IP admission limits and
+streaming proxying for 320 MiB API objects; identity bodies are limited to
+1 MiB. Access logs omit path, query, credentials and client IP. Restrict
+error-log access and retention (third-party diagnostic logs still need
+review). Rate limits are initial beta defaults; validate NAT fairness and
+load on the chosen host. Do not layer a CDN or upstream proxy without
+revisiting trusted address configuration.
+
+CI runs a real Nginx listener with trusted fixture TLS and checks route
+allowlists, traversal rejection, cross-SNI host rejection, forwarded-header
+replacement, body limits, redirects and absence of secrets in access logs.
+External DNS, certificates, firewall, Keycloak production configuration,
+authenticated end-to-end traffic and real host acceptance remain separate.

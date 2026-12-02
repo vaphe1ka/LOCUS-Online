@@ -72,6 +72,13 @@ jobs:
           python3 -m venv build/protocol-check
           build/protocol-check/bin/python -m pip install --disable-pip-version-check PyYAML==6.0.2
           build/protocol-check/bin/python server/tests/openapi_contract.py
+      - name: Verify actual TLS reverse proxy boundary
+        run: |
+          if ! command -v nginx >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends nginx-light
+          fi
+          python3 server/tests/release_edge.py
       - name: Build backend
         run: dotnet build server/Locus.Server.csproj -c Release
       - name: Verify separated object broker and readiness
