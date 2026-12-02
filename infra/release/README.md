@@ -100,7 +100,8 @@ respective ConnectionStrings__Locus credentials. This implies the
 restricted database startup check. The HTTP process cannot access the
 daemon binding; the scheduler may only read it and update its mode.
 The scheduler cannot read or write private identity bindings, invitations,
-privacy requests, capabilities or moderation audit. The API can append
+privacy requests, capabilities or existing moderation audit rows. It may
+append publication-reset audit events. The API can append
 but cannot rewrite/delete existing moderation audit rows, and can redeem
 but not issue/revoke/delete invitations. Privacy requests can only be
 inserted as new pending receipts, with completion reserved for the trusted
@@ -112,8 +113,10 @@ The combined profile (the script default) exists for the private test
 stand and trusted local operator commands, not for separated deployment.
 Use separate trusted operator credentials for administrative commands,
 never put the schema owner or combined credential in service environments.
-Both service roles still have broad game-table DML needed by the current
-application. This is a partial separation, not a row-level game-data or
+Both service roles still have broad DML on some game tables. Verified
+scores are insert-only for the scheduler and approval-column-only for the
+API; neither may delete them. Recalculation state is operator-only and
+visibility/removal audit is append-only for both. This is a partial separation, not a row-level game-data or
 OS identity/storage boundary. CI checks actual PostgreSQL denials, rejects
 wrong runtime profiles and processes a real isolated publication under
 the scheduler login.

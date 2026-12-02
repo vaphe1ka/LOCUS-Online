@@ -160,7 +160,19 @@ internal static class Database
     {
         await RequireRestrictedRuntimeAsync(source,ct);
         await using var q=source.CreateCommand("""
-            SELECT CASE WHEN @scheduler THEN
+            SELECT NOT EXISTS (
+                SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+                WHERE n.nspname='public' AND c.relname IN
+                    ('score_recalculation_generations','score_recalculation_values','score_recalculation_active')
+                AND (has_any_column_privilege(c.oid,'INSERT,UPDATE,REFERENCES')
+                    OR has_table_privilege(c.oid,'DELETE,TRUNCATE,TRIGGER')))
+            AND NOT EXISTS (
+                SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+                WHERE n.nspname='public' AND c.relname IN ('set_visibility_audit','difficulty_removal_audit')
+                AND (has_any_column_privilege(c.oid,'UPDATE,REFERENCES')
+                    OR has_table_privilege(c.oid,'DELETE,TRUNCATE,TRIGGER')))
+            AND NOT has_table_privilege('public.verified_scores','DELETE,TRUNCATE,TRIGGER')
+            AND CASE WHEN @scheduler THEN
                 has_table_privilege('public.worker_daemon_binding','SELECT')
                 AND has_column_privilege('public.worker_daemon_binding','mode','UPDATE')
                 AND NOT has_column_privilege('public.worker_daemon_binding','singleton','UPDATE')
@@ -169,13 +181,28 @@ internal static class Database
                 AND NOT EXISTS (
                     SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
                     WHERE n.nspname='public' AND c.relname IN
-                        ('player_identities','account_invitations','privacy_requests','player_capabilities','moderation_audit')
+                        ('player_identities','account_invitations','privacy_requests','player_capabilities')
                     AND (has_any_column_privilege(c.oid,'SELECT,INSERT,UPDATE,REFERENCES')
                         OR has_table_privilege(c.oid,'DELETE,TRUNCATE,TRIGGER')))
                 AND NOT has_sequence_privilege('public.privacy_requests_sequence_seq','SELECT,USAGE,UPDATE')
-                AND NOT has_sequence_privilege('public.moderation_audit_id_seq','SELECT,USAGE,UPDATE')
+                AND has_table_privilege('public.moderation_audit','INSERT')
+                AND NOT has_any_column_privilege('public.moderation_audit','SELECT,UPDATE,REFERENCES')
+                AND NOT has_table_privilege('public.moderation_audit','DELETE,TRUNCATE,TRIGGER')
+                AND has_sequence_privilege('public.moderation_audit_id_seq','USAGE')
+                AND NOT has_sequence_privilege('public.moderation_audit_id_seq','SELECT,UPDATE')
+                AND has_table_privilege('public.verified_scores','INSERT')
+                AND NOT has_any_column_privilege('public.verified_scores','UPDATE,REFERENCES')
             ELSE
                 NOT has_any_column_privilege('public.worker_daemon_binding','SELECT,INSERT,UPDATE,REFERENCES')
+                AND NOT has_any_column_privilege('public.verified_scores','INSERT,REFERENCES')
+                AND has_column_privilege('public.verified_scores','board_approved','UPDATE')
+                AND has_column_privilege('public.verified_scores','rank_approved','UPDATE')
+                AND NOT EXISTS (
+                    SELECT 1 FROM pg_attribute a
+                    WHERE a.attrelid='public.verified_scores'::regclass
+                        AND a.attnum>0 AND NOT a.attisdropped
+                        AND a.attname NOT IN ('board_approved','rank_approved')
+                        AND has_column_privilege(a.attrelid,a.attnum,'UPDATE'))
                 AND NOT has_table_privilege('public.worker_daemon_binding','DELETE,TRUNCATE,TRIGGER')
                 AND NOT has_any_column_privilege('public.moderation_audit','UPDATE,REFERENCES')
                 AND NOT has_table_privilege('public.moderation_audit','DELETE,TRUNCATE,TRIGGER')

@@ -1177,6 +1177,12 @@ def verification_tests(env, valid, path, random_path, revision):
 
 
 def publication_updates(env, valid):
+    # All real publication updates and replay verification use the separated
+    # worker login. Ranking/recalculation CLI retain trusted fixture login.
+    worker_env=dict(env)
+    if "LOCUS_TEST_SCHEDULER_CONNECTION" in env:
+        worker_env.update(ConnectionStrings__Locus=env["LOCUS_TEST_SCHEDULER_CONNECTION"],
+                          Deployment__SeparatedDatabaseRoles="true")
     work = Path(sys.argv[3]).resolve()
     good = (work / "prepared.locuspack").read_bytes()
     changed = (work / "publication-v2.locuspack").read_bytes()
@@ -1192,7 +1198,7 @@ def publication_updates(env, valid):
     def run():
         result = subprocess.run(["dotnet", str(dll), "publication-queue", "run-one",
                                  str(work/"stage"), str(work/"queue-input")],
-                                env=env, capture_output=True, text=True, timeout=500)
+                                env=worker_env, capture_output=True, text=True, timeout=500)
         assert result.returncode == 0, (result.stdout, result.stderr)
         return json.loads(result.stdout)
     wrong = path()
@@ -1212,7 +1218,7 @@ def publication_updates(env, valid):
     old_revision, competition = chart["revisionId"], chart["competitionId"]
     before_ranking = request("/api/v1/rankings/players")["items"]
     def command(*args):
-        result = subprocess.run(["dotnet", str(dll), *map(str,args)],env=env,
+        result = subprocess.run(["dotnet", str(dll), *map(str,args)],env=worker_env if args[0]=="replay-queue" else env,
                                 capture_output=True,text=True,timeout=500)
         assert result.returncode==0,(args,result.stdout,result.stderr)
         return json.loads(result.stdout)

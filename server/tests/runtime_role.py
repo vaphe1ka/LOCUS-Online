@@ -112,6 +112,33 @@ for table in ("player_identities","account_invitations","privacy_requests",
               "player_capabilities","moderation_audit"):
     sql("SELECT * FROM "+table,user=scheduler_role,expected=False)
     sql("DELETE FROM "+table,user=scheduler_role,expected=False)
+# Both service roles can append their permitted audit events, but not
+# overwrite history or mutate operator-only score recalculation state.
+for user in (api_role,scheduler_role):
+    for statement in ("DELETE FROM verified_scores",
+                      "UPDATE verified_scores SET pp=9999 WHERE false",
+                      "UPDATE score_recalculation_active SET generation_id=NULL",
+                      "DELETE FROM score_recalculation_generations",
+                      "UPDATE score_recalculation_values SET pp=0",
+                      "DELETE FROM set_visibility_audit",
+                      "DELETE FROM difficulty_removal_audit",
+                      "UPDATE moderation_audit SET reason='forged'"):
+        sql(statement,user=user,expected=False)
+sql("UPDATE verified_scores SET board_approved=false,rank_approved=false WHERE false",user=api_role)
+sql("UPDATE verified_scores SET board_approved=false WHERE false",user=scheduler_role,expected=False)
+assert sql("SELECT has_table_privilege('verified_scores','INSERT')",user=api_role)=="f"
+assert sql("SELECT has_table_privilege('verified_scores','INSERT')",user=scheduler_role)=="t"
+assert sql("SELECT has_table_privilege('moderation_audit','INSERT')",user=scheduler_role)=="t"
+sql(f"GRANT UPDATE(pp) ON verified_scores TO {api_role}")
+try:
+    start(api_env,False)
+finally:
+    sql(f"REVOKE UPDATE(pp) ON verified_scores FROM {api_role}")
+sql(f"GRANT UPDATE(generation_id) ON score_recalculation_active TO {api_role}")
+try:
+    start(api_env,False)
+finally:
+    sql(f"REVOKE UPDATE(generation_id) ON score_recalculation_active FROM {api_role}")
 sql("BEGIN; UPDATE worker_daemon_binding SET mode='rootful'; ROLLBACK",user=scheduler_role)
 sql("UPDATE worker_daemon_binding SET singleton=true",user=scheduler_role,expected=False)
 sql("DELETE FROM worker_daemon_binding",user=scheduler_role,expected=False)

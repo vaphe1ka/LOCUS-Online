@@ -59,10 +59,25 @@ BEGIN
             CONTINUE;
         ELSIF profile='scheduler' AND (rel.relname IN
             ('player_identities','account_invitations','privacy_requests','privacy_requests_sequence_seq',
-             'player_capabilities','moderation_audit','moderation_audit_id_seq')) THEN
+             'player_capabilities')) THEN
             CONTINUE;
+        ELSIF profile='scheduler' AND rel.relname='moderation_audit' THEN
+            -- Publication snapshot removal resets reviews and appends an audit.
+            -- It never needs to read existing audit rows.
+            EXECUTE format('GRANT INSERT ON TABLE public.moderation_audit TO %I',runtime_name);
+        ELSIF profile='scheduler' AND rel.relname='moderation_audit_id_seq' THEN
+            EXECUTE format('GRANT USAGE ON SEQUENCE public.moderation_audit_id_seq TO %I',runtime_name);
         ELSIF profile='api' AND rel.relname='moderation_audit' THEN
             EXECUTE format('GRANT SELECT, INSERT ON TABLE public.moderation_audit TO %I',runtime_name);
+        ELSIF profile IN ('api','scheduler') AND rel.relname IN
+            ('score_recalculation_generations','score_recalculation_values','score_recalculation_active') THEN
+            EXECUTE format('GRANT SELECT ON TABLE public.%I TO %I',rel.relname,runtime_name);
+        ELSIF profile='api' AND rel.relname='verified_scores' THEN
+            EXECUTE format('GRANT SELECT, UPDATE(board_approved,rank_approved) ON TABLE public.verified_scores TO %I',runtime_name);
+        ELSIF profile='scheduler' AND rel.relname='verified_scores' THEN
+            EXECUTE format('GRANT SELECT, INSERT ON TABLE public.verified_scores TO %I',runtime_name);
+        ELSIF profile IN ('api','scheduler') AND rel.relname IN ('set_visibility_audit','difficulty_removal_audit') THEN
+            EXECUTE format('GRANT SELECT, INSERT ON TABLE public.%I TO %I',rel.relname,runtime_name);
         ELSIF profile='api' AND rel.relname='privacy_requests' THEN
             -- Only new pending receipts; terminal decisions are operator-only.
             EXECUTE format('GRANT SELECT, INSERT(id,player_id,kind,version) ON TABLE public.privacy_requests TO %I',runtime_name);
