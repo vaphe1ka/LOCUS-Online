@@ -38,6 +38,7 @@ internal sealed class FileBlobStore : IBlobStore
     private readonly string root;
     private readonly long reserveBytes;
     internal string Root => root;
+    internal long ReserveBytes => reserveBytes;
     private FileBlobStore(string root, long reserveBytes)
     {
         this.root = root;
