@@ -152,10 +152,15 @@ builder.Services.AddSingleton<NpgsqlDataSource>(_ => Database.Connect(builder.Co
 var app = builder.Build();
 // Resolve configuration immediately, not on the first public request.
 var runtimeDb=app.Services.GetRequiredService<NpgsqlDataSource>();
-if(builder.Configuration.GetValue<bool>("Deployment:RestrictedDatabase"))
+var separatedDatabase=builder.Configuration.GetValue<bool>("Deployment:SeparatedDatabaseRoles");
+if(separatedDatabase||builder.Configuration.GetValue<bool>("Deployment:RestrictedDatabase"))
 {
     using var startup=new CancellationTokenSource(TimeSpan.FromSeconds(30));
-    try{await Database.RequireRestrictedRuntimeAsync(runtimeDb,startup.Token);}
+    try
+    {
+        if(separatedDatabase)await Database.RequireSeparatedRuntimeAsync(runtimeDb,false,startup.Token);
+        else await Database.RequireRestrictedRuntimeAsync(runtimeDb,startup.Token);
+    }
     catch(Exception){Console.Error.WriteLine("Restricted database runtime check failed.");return 1;}
 }
 app.UseExceptionHandler();
