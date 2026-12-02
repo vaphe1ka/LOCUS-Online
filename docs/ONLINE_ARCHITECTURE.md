@@ -603,3 +603,9 @@ Replay streaming shares the archive admission slots, verifies the entire stored
 object before sending bytes, and rechecks the descriptor and requesting player.
 No request UUID, storage key or private filesystem path is exposed. Range is
 unsupported; in-flight bytes already delivered cannot be revoked retroactively.
+
+The portable public-score contract has a distinct spectator-only descriptor.
+Client verification binds the exact map gameplay hash, duration, rule versions,
+replay hash, mod settings and authoritative chart offset; rejudging must match
+all grades and combo. Server PP stays presentation data. A public descriptor
+never becomes an issued attempt or a replay outbox record.
