@@ -61,3 +61,18 @@ existing attempt/publication epochs, resets competition reviews and removes PP
 in the same transaction. Release restores only the underlying visibility, never
 Ranked status. A moderator cannot release a hold on their own map. Legacy holds
 without known underlying state remain fail-closed. No new delete operation.
+
+## Reports and score evidence (schema 29)
+
+Authenticated players can PUT `/api/v1/reports/{requestId}` with target
+(revision/player/score), targetId and reason. A successful retry returns the
+same case; conflicting reuse returns 409. At most ten new cases per rolling
+24 hours, one unresolved case per target/reporter. Only the reporter can GET
+their request or appeal a dismissed/resolved case once. Moderators list and
+resolve/dismiss open or appealed cases by exact case ID and version. Reporters
+cannot moderate their own cases. Case disposition never implicitly bans,
+unranks or revokes; those independent audited actions are required. Evidence
+is a bounded snapshot of server-known IDs and hashes, not user uploads.
+Reviewers and moderators can inspect `/api/v1/moderation/score-evidence/{id}`
+and the pending score queue. Replay reuse across players on identical gameplay
+and audio is a review signal only; it is not proof of cheating.

@@ -131,6 +131,7 @@ app.Use(async (context, next) =>
         context.Request.Path.StartsWithSegments("/api/v1/revisions", StringComparison.OrdinalIgnoreCase) ||
         context.Request.Path.StartsWithSegments("/api/v1/scores", StringComparison.OrdinalIgnoreCase) ||
         context.Request.Path.StartsWithSegments("/api/v1/moderation", StringComparison.OrdinalIgnoreCase) ||
+        context.Request.Path.StartsWithSegments("/api/v1/reports", StringComparison.OrdinalIgnoreCase) ||
         context.Request.Path.StartsWithSegments("/api/v1/players", StringComparison.OrdinalIgnoreCase) ||
         context.Request.Path.StartsWithSegments("/api/v1/rankings", StringComparison.OrdinalIgnoreCase) ||
         context.Request.Path.StartsWithSegments("/api/v1/maps", StringComparison.OrdinalIgnoreCase))
@@ -144,6 +145,7 @@ PlayerAuth.Map(app);
 ModerationApi.Map(app);
 CompetitionReview.Map(app);
 SetModerationApi.Map(app);
+ReportApi.Map(app);
 OwnerLibraryApi.Map(app);
 PublicationApi.Map(app);
 AttemptApi.Map(app);

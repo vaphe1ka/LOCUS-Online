@@ -924,7 +924,44 @@ def verification_tests(env, valid, path, random_path, revision):
     assert logs["items"][0]["actorId"]==beta and logs["items"][0]["reason"]=="Review withdrawn"
     assert logs["items"][0]["previousState"]=="public" and logs["items"][0]["nextState"]=="private"
     assert request(moderation+"/audit?limit=2&before="+str(logs["next"]),valid)["items"][0]["id"]<logs["next"]
+    # Reports are idempotent and private; independent moderator resolves a case.
+    command("moderation","grant",alpha,"moderator","CI reports")
+    report_id=str(uuid.uuid4())
+    report_path="/api/v1/reports/"+report_id
+    body={"target":"player","targetId":beta,"reason":"Account concern"}
+    def report(route,fields,bearer=beta_token,expected=201):
+        return request(route,bearer,expected,"PUT",json.dumps(fields).encode(),{"Content-Type":"application/json"})
+    request(report_path,beta_token,404)
+    report(report_path,body,None,401)
+    case=report(report_path,body)
+    assert case["state"]=="open" and case["version"]==0 and case["reporterId"]==beta
+    assert report(report_path,body,expected=200)==case
+    report(report_path,dict(body,reason="Different"),expected=409)
+    report("/api/v1/reports/"+str(uuid.uuid4()),body,expected=409)
+    request(report_path,valid,404)
+    request(moderation+"/reports",beta_token,403)
+    assert any(x["id"]==case["id"] for x in request(moderation+"/reports",valid)["items"])
+    case_route=moderation+"/reports/"+case["id"]
+    def resolve(operation,version,bearer=valid,expected=200):
+        return report(case_route,{"operation":operation,"expectedVersion":version,"reason":"Case decision"},bearer,expected)
+    resolve("dismiss",0,beta_token,403)
+    dismissed=resolve("dismiss",0)
+    assert dismissed["state"]=="dismissed"
+    resolve("resolve",0,expected=409)
+    appeal=report(report_path+"/appeal",{"expectedVersion":1,"reason":"Additional review requested"},expected=200)
+    assert appeal["state"]=="appealed" and appeal["version"]==2
+    resolve("resolve",2)
+    report(report_path+"/appeal",{"expectedVersion":3,"reason":"Again"},expected=409)
+    # Private score evidence is visible only to authorized reviewers.
+    evidence=moderation+"/score-evidence/"+all_scores[0]["attemptId"]
+    request(evidence,None,401)
+    item=request(evidence,beta_token)
+    assert item["attemptId"]==all_scores[0]["attemptId"] and not item["boardApproved"]
+    assert item["replaySha256"] and "riskFlags" in item
+    assert any(x["attemptId"]==item["attemptId"] for x in request(moderation+"/score-evidence",beta_token)["items"])
+    command("moderation","revoke",alpha,"moderator","CI reports cleanup")
     grant(beta,"ranking-reviewer",False,True)
+    request(evidence,beta_token,403)
     request(moderation+"/audit",beta_token,403)
     put_decision(target,decision,beta_token,403)
     assert request(moderation+"/capabilities",beta_token)=={"items":[]}

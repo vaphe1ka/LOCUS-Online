@@ -1327,6 +1327,97 @@ paths:
       responses:
         '200': {description: Pending and Qualified current competitions in stable competition-ID order}
         '403': {description: Reviewer or moderator required}
+  /api/v1/reports/{id}:
+    put:
+      summary: Submit an idempotent private report by request UUID
+      security: [{PlayerBearer: []}]
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [target, targetId, reason]
+              properties:
+                target: {type: string, enum: [revision, player, score]}
+                targetId: {type: string, format: uuid}
+                reason: {type: string, minLength: 1, maxLength: 256}
+      responses:
+        '201': {description: Report created}
+        '200': {description: Existing identical report}
+        '409': {description: Conflicting request or unresolved duplicate}
+        '429': {description: Report admission limit}
+    get:
+      summary: Read own report by request UUID
+      security: [{PlayerBearer: []}]
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200': {description: Own report}
+        '404': {description: Missing or foreign report}
+  /api/v1/reports/{id}/appeal:
+    put:
+      summary: Reporter appeals final disposition once
+      security: [{PlayerBearer: []}]
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200': {description: Appealed case}
+        '409': {description: Invalid or stale transition}
+  /api/v1/moderation/reports:
+    get:
+      summary: Moderator unresolved case queue
+      security: [{PlayerBearer: []}]
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - {name: after, in: query, schema: {type: string, format: uuid}}
+      responses:
+        '200': {description: Case page}
+        '403': {description: Moderator required}
+  /api/v1/moderation/reports/{id}:
+    put:
+      summary: Resolve or dismiss report with version and reason
+      security: [{PlayerBearer: []}]
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [operation, expectedVersion, reason]
+              properties:
+                operation: {type: string, enum: [resolve, dismiss]}
+                expectedVersion: {type: integer, format: int64, minimum: 0}
+                reason: {type: string, minLength: 1, maxLength: 256}
+      responses:
+        '200': {description: Committed disposition}
+        '403': {description: Independent moderator required}
+        '409': {description: Stale or illegal disposition}
+  /api/v1/moderation/score-evidence:
+    get:
+      summary: Pending verified score evidence
+      security: [{PlayerBearer: []}]
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - {name: after, in: query, schema: {type: string, format: uuid}}
+      responses:
+        '200': {description: Score evidence page}
+        '403': {description: Reviewer or moderator required}
+  /api/v1/moderation/score-evidence/{id}:
+    get:
+      summary: Private mathematical score evidence by attempt
+      security: [{PlayerBearer: []}]
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200': {description: Verified score evidence and review signals}
+        '403': {description: Reviewer or moderator required}
+        '404': {description: No verified evidence}
 components:
   securitySchemes:
     PlayerBearer:
