@@ -16,6 +16,13 @@ internal static class BlobBroker
             // Fixed phases and exception class only: never print host paths,
             // request bodies, connection strings or configuration values.
             Console.Error.WriteLine($"Object broker failure: {phase}; {e.GetType().Name}; 0x{e.HResult:x8}");
+            // Method identities are useful for runtime diagnostics without
+            // logging exception messages or source paths.
+            foreach(var frame in new System.Diagnostics.StackTrace(e,false).GetFrames().Take(8))
+            {
+                var method=frame.GetMethod();
+                Console.Error.WriteLine($"  {method?.DeclaringType?.FullName}.{method?.Name}");
+            }
             return 1;
         }
     }
@@ -46,24 +53,19 @@ internal static class BlobBroker
         LinuxPrivateFiles.RemoveStaleBrokerSocket(socket,owner,group);
 
         phase("host-build");
-        var builder=WebApplication.CreateSlimBuilder(new WebApplicationOptions
+        // Empty builder avoids external environment/JSON providers and
+        // does not mutate the host configuration after construction.
+        var builder=WebApplication.CreateEmptyBuilder(new WebApplicationOptions
         {
             Args=Array.Empty<string>(),
             ApplicationName=typeof(BlobBroker).Assembly.GetName().Name!,
             EnvironmentName=Environments.Production,
             ContentRootPath=AppContext.BaseDirectory
         });
-        // Preserve the host identity keys validated by WebApplicationBuilder
-        // when ConfigureKestrel is registered. Remove all external providers;
-        // the private listener cannot inherit API endpoints or TLS settings.
-        var application=builder.Environment.ApplicationName;
-        var environment=builder.Environment.EnvironmentName;
-        var contentRoot=builder.Environment.ContentRootPath;
-        builder.Configuration.Sources.Clear();
-        builder.Configuration["applicationName"]=application;
-        builder.Configuration["environment"]=environment;
-        builder.Configuration["contentRoot"]=contentRoot;
-        builder.Logging.ClearProviders();
+        phase("host-services");
+        builder.WebHost.UseKestrelCore();
+        builder.Services.AddRouting();
+        builder.Services.AddLogging();
         phase("host-limits");
         builder.Configuration["Limits:ConcurrentRequests"]="16";
         builder.Configuration["Limits:Connections"]="32";
@@ -79,6 +81,7 @@ internal static class BlobBroker
         builder.Services.Configure<HostOptions>(options=>options.ShutdownTimeout=TimeSpan.FromMinutes(4));
         phase("host-finalize");
         await using var app=builder.Build();
+        app.UseRouting();
         app.UseRateLimiter();
         app.Use(async (http,next)=>
         {
@@ -127,6 +130,12 @@ internal static class BlobBroker
         {
             phase("listener-start");
             await app.StartAsync();
+            // The one Unix listener is the entire deployment contract.
+            // Never consider a host with any extra bound address ready.
+            var addresses=app.Services.GetRequiredService<Microsoft.AspNetCore.Hosting.Server.IServer>()
+                .Features.Get<Microsoft.AspNetCore.Hosting.Server.Features.IServerAddressesFeature>()?.Addresses;
+            if(addresses is null||addresses.Count!=1||addresses.Single()!="http://unix:"+socket)
+                throw new IOException("Unexpected broker listener.");
             phase("socket-mode");
             LinuxPrivateFiles.ConfigureBrokerSocket(socket,owner,group);
             phase("service-notify");

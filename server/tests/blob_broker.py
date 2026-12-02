@@ -77,6 +77,10 @@ class Boundary:
             notify.bind(notify_path)
             notify.settimeout(20)
             env["NOTIFY_SOCKET"]=notify_path
+            # Explicitly poison external endpoint configuration. The empty
+            # broker host must not inherit these network listeners.
+            env["ASPNETCORE_URLS"]="http://127.0.0.1:5098"
+            env["Kestrel__Endpoints__Injected__Url"]="http://127.0.0.1:5099"
             self.broker = subprocess.Popen([self.dotnet, str(self.dll), "blob-broker"],
                                            env=env, stdout=subprocess.PIPE,
                                            stderr=subprocess.PIPE, text=True)
@@ -98,6 +102,10 @@ class Boundary:
         line = self.broker.stdout.readline()
         assert line and json.loads(line)=={"state":"broker-ready"}, line
         assert self.client("check")=={"state":"ready"}
+        for port in (5098,5099):
+            with socket.socket(socket.AF_INET,socket.SOCK_STREAM) as probe:
+                probe.settimeout(1)
+                assert probe.connect_ex(("127.0.0.1",port))!=0,"Broker inherited TCP listener"
 
     def stop(self, crash=False):
         if self.broker is None:

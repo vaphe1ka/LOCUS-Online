@@ -339,3 +339,7 @@ and set thumbnails; original revision gameplay/audio/digest fields cannot
 be updated by either service. API set changes are limited to visibility,
 scheduler set changes to publication metadata. Neither can delete these
 records; operator maintenance requires separate credentials.
+
+The broker uses an empty ASP.NET host with explicit routing and Kestrel
+core, and verifies its single Unix listener before signaling readiness.
+It does not load API environment/JSON endpoint configuration.
