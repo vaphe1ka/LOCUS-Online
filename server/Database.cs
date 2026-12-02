@@ -150,6 +150,38 @@ internal static class Database
             throw new InvalidOperationException("Restricted runtime database login required.");
     }
 
+    // Opt-in deployment boundary: the HTTP login cannot touch the daemon
+    // fence, and the worker login cannot read private account/role data.
+    // Check effective privileges (including PUBLIC and column grants), not
+    // role names or only the direct grants installed by our SQL script.
+    internal static async Task RequireSeparatedRuntimeAsync(NpgsqlDataSource source,bool scheduler,CancellationToken ct)
+    {
+        await RequireRestrictedRuntimeAsync(source,ct);
+        await using var q=source.CreateCommand("""
+            SELECT CASE WHEN @scheduler THEN
+                has_table_privilege('public.worker_daemon_binding','SELECT')
+                AND has_column_privilege('public.worker_daemon_binding','mode','UPDATE')
+                AND NOT has_column_privilege('public.worker_daemon_binding','singleton','UPDATE')
+                AND NOT has_any_column_privilege('public.worker_daemon_binding','INSERT,REFERENCES,UPDATE WITH GRANT OPTION')
+                AND NOT has_table_privilege('public.worker_daemon_binding','DELETE,TRUNCATE,TRIGGER,SELECT WITH GRANT OPTION')
+                AND NOT EXISTS (
+                    SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+                    WHERE n.nspname='public' AND c.relname IN
+                        ('player_identities','account_invitations','privacy_requests','player_capabilities','moderation_audit')
+                    AND (has_any_column_privilege(c.oid,'SELECT,INSERT,UPDATE,REFERENCES')
+                        OR has_table_privilege(c.oid,'DELETE,TRUNCATE,TRIGGER')))
+                AND NOT has_sequence_privilege('public.privacy_requests_sequence_seq','SELECT,USAGE,UPDATE')
+                AND NOT has_sequence_privilege('public.moderation_audit_id_seq','SELECT,USAGE,UPDATE')
+            ELSE
+                NOT has_any_column_privilege('public.worker_daemon_binding','SELECT,INSERT,UPDATE,REFERENCES')
+                AND NOT has_table_privilege('public.worker_daemon_binding','DELETE,TRUNCATE,TRIGGER')
+            END
+            """);
+        q.Parameters.AddWithValue("scheduler",scheduler);
+        if(await q.ExecuteScalarAsync(ct) is not true)
+            throw new InvalidOperationException("Separated runtime database privileges required.");
+    }
+
     internal static async Task<bool> ReadyAsync(NpgsqlDataSource source, CancellationToken ct)
     {
         await using var command = source.CreateCommand(
