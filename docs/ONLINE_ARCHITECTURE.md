@@ -546,7 +546,7 @@ private history. The presenter renders rank, player, PP, accuracy, combo and mod
 
 Public `/api/v1/players/{id}/profile` returns active player identity and join date, count of active ranked competitions with a Performance V4 approved score,
 and top ten best results (one per competition, PP/accuracy/attempt ID order,
-with exact package revision on the score). The existing identity route is unchanged. The query reads only approved ranked scores in a single statement snapshot; no private attempts, replay paths, credentials or aggregate PP are exposed. Native ONLINE PROFILE opens the current player's public profile, and selecting a player from a leaderboard opens theirs with a return-to-board action. The account worker binds the bounded public response to the selected UUID and discards late results on cancellation/logout. Global PP aggregation is supplied separately by Ranking V1 below.
+with exact package revision on the score). The existing identity route is unchanged. The query reads only approved ranked scores in a single statement snapshot; no private attempts, replay paths or credentials are exposed. Global Ranking V1 PP and position come from the same statement snapshot; unranked players have zero PP and a null position. Native ONLINE PROFILE opens the current player's public profile, and selecting a player from a leaderboard opens theirs with a return-to-board action. The account worker binds the bounded public response to the selected UUID and discards late results on cancellation/logout. Ranking V1 below supplies the aggregate projection.
 
 Global Ranking V1 uses a rebuildable indexed PostgreSQL projection table
 (schema 24) with one best positive rank-approved Performance V4 score per

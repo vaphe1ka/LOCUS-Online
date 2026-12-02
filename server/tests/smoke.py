@@ -89,8 +89,10 @@ with (root / "server.log").open("w+") as log:
         assert profile["rankedRevisions"] == 1 and profile["performanceVersion"] == 4, profile
         assert [x["pp"] for x in profile["items"]] == [20], profile
         assert profile["items"][0]["attemptId"] == board["items"][0]["attemptId"]
+        assert (profile["rankingVersion"],profile["totalPp"],profile["rank"]) == (1,20,1), profile
         beta = request("/api/v1/players/00000000-0000-0000-0000-000000000002/profile")
         assert beta["rankedRevisions"] == 1 and [x["pp"] for x in beta["items"]] == [15], beta
+        assert (beta["totalPp"],beta["rank"]) == (15,2), beta
         request("/api/v1/players/00000000-0000-0000-0000-000000000003/profile", 404)
         request("/api/v1/players/00000000-0000-0000-0000-000000000099/profile", 404)
         ranking = request("/api/v1/rankings/players")
@@ -107,6 +109,8 @@ with (root / "server.log").open("w+") as log:
             subprocess.run(["dotnet",str(dll),"refresh-ranking"],check=True,timeout=130)
             changed=request("/api/v1/rankings/players")
             assert [(x["displayName"],x["totalPp"]) for x in changed["items"]]==[("Beta",15),("Alpha",10)], changed
+            updated=request("/api/v1/players/00000000-0000-0000-0000-000000000001/profile")
+            assert (updated["totalPp"],updated["rank"])==(10,2), updated
         finally:
             sql("UPDATE verified_scores SET rank_approved=true WHERE attempt_id='40000000-0000-0000-0000-000000000002'")
             subprocess.run(["dotnet",str(dll),"refresh-ranking"],check=True,timeout=130)

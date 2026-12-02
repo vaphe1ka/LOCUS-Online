@@ -175,7 +175,7 @@ internal static class ReadApi
     {
         // One best score per active ranked competition; retain the exact
         // historical package revision on each returned score.
-        // One statement snapshot covers identity, count and top results.
+        // One statement snapshot covers identity, count, global rank and top results.
         await using var command = db.CreateCommand("""
             WITH active_player AS (
                 SELECT id, display_name, created_at FROM players WHERE id=@id AND active
@@ -184,11 +184,22 @@ internal static class ReadApi
                 FROM ranked_best_v1 WHERE player_id=@id
             ), top_scores AS (
                 SELECT * FROM best ORDER BY pp DESC, accuracy_percent DESC, attempt_id LIMIT 10
+            ), projection AS (
+                SELECT g.total_pp,g.ranked_difficulties,
+                    1 + (SELECT count(*) FROM global_ranking_v1 a
+                        JOIN players ap ON ap.id=a.player_id AND ap.active
+                        WHERE a.total_pp>g.total_pp)
+                      + (SELECT count(*) FROM global_ranking_v1 a
+                        JOIN players ap ON ap.id=a.player_id AND ap.active
+                        WHERE a.total_pp=g.total_pp AND a.player_id<g.player_id) AS position
+                FROM global_ranking_v1 g WHERE g.player_id=@id
             )
             SELECT p.id,p.display_name,p.created_at,(SELECT count(*) FROM best),
                 t.attempt_id,t.revision_id,COALESCE(mp.title,s.title),COALESCE(mp.artist,s.artist),
-                r.title,t.pp,t.accuracy_percent,t.max_combo,t.rate_percent,t.mod_flags
+                r.title,t.pp,t.accuracy_percent,t.max_combo,t.rate_percent,t.mod_flags,
+                COALESCE(g.total_pp,0)::double precision,g.position,g.ranked_difficulties
             FROM active_player p
+            LEFT JOIN projection g ON true
             LEFT JOIN top_scores t ON true
             LEFT JOIN revisions r ON r.id=t.revision_id
             LEFT JOIN difficulties d ON d.id=r.difficulty_id
@@ -202,6 +213,13 @@ internal static class ReadApi
         var name = rows.GetString(1);
         var createdAt = rows.GetDateTime(2);
         var rankedRevisions = rows.GetInt64(3);
+        var totalPp = rows.GetDouble(14);
+        long? rank = rows.IsDBNull(15) ? null : rows.GetInt64(15);
+        var projectedCount = rows.IsDBNull(16) ? 0L : rows.GetInt64(16);
+        // Supported writes update the projection in the same transaction.
+        // Fail closed on detected drift from out-of-band database edits.
+        if (rankedRevisions != projectedCount || (rankedRevisions > 0) != rank.HasValue)
+            return Results.StatusCode(503);
         var items = new List<ProfileScore>(10);
         do
         {
@@ -210,7 +228,7 @@ internal static class ReadApi
                     rows.GetString(8),rows.GetDouble(9),rows.GetDouble(10),rows.GetInt32(11),
                     rows.GetInt32(12),rows.GetInt32(13)));
         } while (await rows.ReadAsync(ct));
-        return Results.Ok(new { id, displayName=name, createdAt, performanceVersion=WorkerContract.PerformanceVersion, rankedRevisions, items });
+        return Results.Ok(new { id, displayName=name, createdAt, performanceVersion=WorkerContract.PerformanceVersion, rankingVersion=1, totalPp, rank, rankedRevisions, items });
     }
 
     private sealed record ScoreEntry(Guid AttemptId, Guid PlayerId, string DisplayName,
