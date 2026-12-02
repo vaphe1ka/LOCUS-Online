@@ -1,3 +1,5 @@
+using Npgsql;
+
 namespace Locus.Server;
 
 // Private single-host supervisor. Use the exact existing claim/verify/
@@ -5,10 +7,65 @@ namespace Locus.Server;
 // Recover interrupted claims only after proving exclusive, clean workspace ownership.
 internal static class QueueService
 {
+    internal sealed record QueueBucket(string Kind, string State, long Count, long LogicalBytes,
+        DateTime? OldestActivityUtc);
+    internal sealed record Status(DateTime SnapshotUtc, DateTime RankingRefreshedUtc,
+        long StorageCapacityBytes, long StorageFreeBytes, IReadOnlyList<QueueBucket> Queues);
+
+    // Operator-only read. One SQL snapshot, no locks on ingress or workers,
+    // no per-job identities, and no filesystem scan in the health path.
+    private static async Task<Status> ReadStatusAsync(NpgsqlDataSource db, CancellationToken ct)
+    {
+        var store = FileBlobStore.Open(Environment.GetEnvironmentVariable("LOCUS_OBJECT_ROOT"));
+        var drive = new DriveInfo(store.Root);
+        await using var connection = await db.OpenConnectionAsync(ct);
+        await using var command = new NpgsqlCommand("""
+            WITH states(state) AS (VALUES ('uploading'),('retryable'),('queued'),('running')),
+            work AS (
+                SELECT 'publication' AS kind,state,archive_bytes AS bytes,created_at AS activity
+                FROM publication_jobs WHERE state IN ('uploading','retryable','queued','running')
+                UNION ALL
+                SELECT 'replay',state,replay_bytes,COALESCE(received_at,issued_at)
+                FROM attempts WHERE state IN ('uploading','retryable','queued','running')
+            ),
+            kinds(kind) AS (VALUES ('publication'),('replay')),
+            totals AS (
+                SELECT kind,state,count(*) AS count,COALESCE(sum(bytes),0)::bigint AS bytes,
+                    min(activity) AS oldest FROM work GROUP BY kind,state
+            )
+            SELECT transaction_timestamp(),snapshot.refreshed_at,k.kind,s.state,
+                COALESCE(t.count,0),COALESCE(t.bytes,0),t.oldest
+            FROM global_ranking_snapshot snapshot CROSS JOIN kinds k CROSS JOIN states s
+            LEFT JOIN totals t ON t.kind=k.kind AND t.state=s.state
+            WHERE snapshot.singleton ORDER BY k.kind,s.state
+            """, connection);
+        await using var rows = await command.ExecuteReaderAsync(ct);
+        var buckets = new List<QueueBucket>(8);
+        DateTime snapshot = default, ranking = default;
+        while (await rows.ReadAsync(ct))
+        {
+            snapshot = rows.GetDateTime(0);
+            ranking = rows.GetDateTime(1);
+            buckets.Add(new(rows.GetString(2), rows.GetString(3), rows.GetInt64(4),
+                rows.GetInt64(5), rows.IsDBNull(6) ? null : rows.GetDateTime(6)));
+        }
+        if (buckets.Count != 8) throw new InvalidOperationException("Missing queue status snapshot.");
+        return new(snapshot, ranking, drive.TotalSize, drive.AvailableFreeSpace, buckets.AsReadOnly());
+    }
+
     internal static async Task<int> RunAsync(string[] args)
     {
+        if (args is ["status"])
+        {
+            using var budget = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            await using var db = Database.Connect(Environment.GetEnvironmentVariable("ConnectionStrings__Locus"));
+            if (!await Database.ReadyAsync(db, budget.Token))
+                throw new InvalidOperationException("Database schema not ready.");
+            WorkerProcess.Write(await ReadStatusAsync(db, budget.Token));
+            return 0;
+        }
         if (args.Length != 3 || args[0] is not ("run" or "cycle" or "reconcile" or "reconcile-ingress"))
-            throw new ArgumentException("Usage: queues run|cycle|reconcile|reconcile-ingress STAGE INPUT");
+            throw new ArgumentException("Usage: queues status | run|cycle|reconcile|reconcile-ingress STAGE INPUT");
         var once = args[0] == "cycle";
         using var stopping = new CancellationTokenSource();
         ConsoleCancelEventHandler stop = (_, e) => { e.Cancel = true; stopping.Cancel(); };
