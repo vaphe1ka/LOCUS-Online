@@ -113,3 +113,38 @@ claiming a new job. This does not release HTTP upload reservations.
 changing state if any HTTP writer owns the shared object-root lock. Recovery
 preserves the declared digest and consumed upload run and requires a fresh
 body retry; it cannot infer a successful upload from an existing object.
+
+## Rootless daemon option for a controlled pilot
+
+The existing rootful adapter is retained for the disposable CI/dev stand.
+For a dedicated non-root account, LOCUS_WORKER_DAEMON=rootless selects
+only /run/user/<effective-uid>/docker.sock. It rejects rootful socket
+write access and unknown daemon mode; there is no fallback to rootful
+Docker or inherited Docker contexts. The runtime directory/socket must
+belong to the service account. Docker info must report rootless mode,
+builtin seccomp, systemd cgroup v2, and delegated memory, swap, CPU and
+PID limits. Do not ignore cgroup delegation errors or relax resource
+flags. Install/configure rootless Docker using the supported host's
+documentation; ensure the service user has no sudo or rootful Docker
+group. See https://docs.docker.com/engine/security/rootless/tips/ and
+https://docs.docker.com/engine/security/rootless/uid-gid-mapping/ .
+
+Rootless container UID 0 maps to the unprivileged daemon owner, enabling
+the same owner-only host bind stage. It is not host root; cap-drop ALL,
+no-new-privileges, no network/IPC, read-only root, mount restrictions
+and all existing resource limits still apply. Use the rootless daemon
+to build/import the immutable worker and media image IDs; the rootful
+dev stand helper is not a rootless installer. Stage must be visible in
+that daemon's mount namespace. Before taking a job, run:
+
+    LOCUS_WORKER_DAEMON=rootless dotnet Locus.Server.dll worker host-check
+
+The probe checks the daemon contract and absence of labeled orphan
+containers; then run the full real-worker smoke, including scratch,
+media, cleanup, timeout and quota checks under that daemon and record
+actual cgroup enforcement. CI currently checks the rootful path and
+rootless refusal on a rootful-capable user, not successful rootless
+execution. Do not enable public uploads on this evidence alone.
+Same-UID processes still share game-data trust; this option removes
+the intentional rootful-daemon path, not the need for distinct
+API/scheduler storage/OS isolation.

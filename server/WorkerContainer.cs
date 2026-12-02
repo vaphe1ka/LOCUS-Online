@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.InteropServices;
+using System.Text.Json;
 
 namespace Locus.Server;
 
@@ -15,6 +16,57 @@ internal static class WorkerContainer
     private static extern uint EffectiveUid();
     [DllImport("libc", EntryPoint = "getegid")]
     private static extern uint EffectiveGid();
+    [DllImport("libc", EntryPoint = "getuid")]
+    private static extern uint RealUid();
+    [DllImport("libc", EntryPoint = "access", SetLastError = true)]
+    private static extern int Access([MarshalAs(UnmanagedType.LPUTF8Str)] string path,int mode);
+
+    private sealed record Daemon(string Socket,bool Rootless)
+    {
+        internal string User => Rootless ? "0:0" : FormattableString.Invariant($"{EffectiveUid()}:{EffectiveGid()}");
+    }
+
+    private static async Task<Daemon> ResolveDaemonAsync(CancellationToken ct)
+    {
+        EnsureOperator();
+        var mode=Environment.GetEnvironmentVariable("LOCUS_WORKER_DAEMON")??"rootful";
+        if(mode=="rootful")return new("/var/run/docker.sock",false);
+        if(mode!="rootless")throw new InvalidOperationException("Unknown worker daemon mode.");
+        // Do not accept an arbitrary socket, environment Docker context,
+        // group membership in a rootful daemon, or privilege-changing UID.
+        if(RealUid()!=EffectiveUid()||Access("/var/run/docker.sock",2)==0||
+            Access("/run/docker.sock",2)==0)
+            throw new InvalidOperationException("Rootless worker requires a dedicated non-root service account without rootful Docker access.");
+        var socket=FormattableString.Invariant($"/run/user/{EffectiveUid()}/docker.sock");
+        LinuxPrivateFiles.RequirePrivateSocket(socket);
+        var profile=new Daemon(socket,true);
+        using var budget=CancellationTokenSource.CreateLinkedTokenSource(ct);
+        budget.CancelAfter(TimeSpan.FromSeconds(10));
+        var info=await WorkerProcess.ExecuteAsync(Docker(profile,["info","--format","{{json .}}"]),budget.Token);
+        if(info.ExitCode!=0)throw new InvalidOperationException("Rootless Docker unavailable.");
+        using var document=JsonDocument.Parse(info.Output,new JsonDocumentOptions{MaxDepth=16});
+        var root=document.RootElement;
+        static bool Text(JsonElement root,string name,string expected)=>
+            root.TryGetProperty(name,out var value)&&value.ValueKind==JsonValueKind.String&&value.GetString()==expected;
+        static bool Enabled(JsonElement root,string name)=>
+            root.TryGetProperty(name,out var value)&&value.ValueKind==JsonValueKind.True;
+        if(root.ValueKind!=JsonValueKind.Object||
+            !root.TryGetProperty("SecurityOptions",out var options)||options.ValueKind!=JsonValueKind.Array||
+            !options.EnumerateArray().Any(v=>v.ValueKind==JsonValueKind.String&&v.GetString()=="name=rootless")||
+            !options.EnumerateArray().Any(v=>v.ValueKind==JsonValueKind.String&&v.GetString()=="name=seccomp,profile=builtin")||
+            !Text(root,"CgroupVersion","2")||!Text(root,"CgroupDriver","systemd")||
+            !Enabled(root,"MemoryLimit")||!Enabled(root,"SwapLimit")||!Enabled(root,"CpuCfsQuota")||!Enabled(root,"PidsLimit"))
+            throw new InvalidOperationException("Rootless worker requires seccomp and delegated cgroup v2 memory/swap/CPU/PID limits.");
+        return profile;
+    }
+
+    internal static async Task<int> CheckHostAsync(CancellationToken ct)
+    {
+        var daemon=await ResolveDaemonAsync(ct);
+        await RequireNoContainersAsync(daemon,ct);
+        WorkerProcess.Write(new{state="ready",daemon=daemon.Rootless?"rootless":"rootful"});
+        return 0;
+    }
 
     internal static async Task<WorkerProcess.Outcome> RunAsync(string[] args, CancellationToken ct)
     {
@@ -79,7 +131,11 @@ internal static class WorkerContainer
         // An unpredictable name also lets cleanup address a container after
         // the attached Docker client has been killed or disconnected.
         var name = "locus-job-" + Guid.NewGuid().ToString("N");
-        var user = FormattableString.Invariant($"{EffectiveUid()}:{EffectiveGid()}");
+        // In rootless Docker container UID 0 maps to the unprivileged
+        // daemon owner, not host root. This is required to write our
+        // private stage; all capabilities and privilege elevation stay off.
+        var daemon=await ResolveDaemonAsync(ct);
+        var user=daemon.User;
         var create = new List<string>
         {
             "create", "--pull", "never", "--name", name,
@@ -99,10 +155,10 @@ internal static class WorkerContainer
 
         try
         {
-            var created = await WorkerProcess.ExecuteAsync(Docker(create), ct);
+            var created = await WorkerProcess.ExecuteAsync(Docker(daemon,create), ct);
             if (created.ExitCode != 0)
                 throw new InvalidOperationException("Cannot create isolated worker.");
-            return await WorkerProcess.ExecuteAsync(Docker(["start", "--attach", name]), ct);
+            return await WorkerProcess.ExecuteAsync(Docker(daemon,["start", "--attach", name]), ct);
         }
         finally
         {
@@ -110,7 +166,7 @@ internal static class WorkerContainer
             // A daemon failure is not a successful verification. Operators
             // must reap labeled orphan containers after daemon recovery.
             using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-            var removed = await WorkerProcess.ExecuteAsync(Docker(["rm", "--force", name]), cleanup.Token);
+            var removed = await WorkerProcess.ExecuteAsync(Docker(daemon,["rm", "--force", name]), cleanup.Token);
             if (removed.ExitCode != 0)
                 throw new InvalidOperationException("Worker container cleanup unconfirmed.");
         }
@@ -118,22 +174,24 @@ internal static class WorkerContainer
 
     // Dedicated scheduler hosts may not start another job while an orphan
     // container from any isolated worker operation still exists.
-    internal static async Task RequireNoContainersAsync(CancellationToken ct)
+    internal static async Task RequireNoContainersAsync(CancellationToken ct)=>
+        await RequireNoContainersAsync(await ResolveDaemonAsync(ct),ct);
+
+    private static async Task RequireNoContainersAsync(Daemon daemon,CancellationToken ct)
     {
-        EnsureOperator();
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct);
         budget.CancelAfter(TimeSpan.FromSeconds(10));
-        var result = await WorkerProcess.ExecuteAsync(Docker(["ps", "-aq", "--filter", "label=org.locus.worker=1"]), budget.Token);
+        var result = await WorkerProcess.ExecuteAsync(Docker(daemon,["ps", "-aq", "--filter", "label=org.locus.worker=1"]), budget.Token);
         if (result.ExitCode != 0 || !string.IsNullOrWhiteSpace(result.Output))
             throw new InvalidOperationException("Worker host requires container reconciliation.");
     }
 
-    private static ProcessStartInfo Docker(IEnumerable<string> args)
+    private static ProcessStartInfo Docker(Daemon daemon,IEnumerable<string> args)
     {
         // Fixed local daemon; no inherited database credentials, Docker
         // context, proxy settings or credential helpers from server env.
         var start = WorkerProcess.Start("/usr/bin/docker",
-            new[] { "--host", "unix:///var/run/docker.sock", "--config", "/nonexistent" }.Concat(args));
+            new[] { "--host", "unix://"+daemon.Socket, "--config", "/nonexistent" }.Concat(args));
         start.Environment["PATH"] = "/usr/bin:/bin";
         start.Environment["HOME"] = "/nonexistent";
         return start;

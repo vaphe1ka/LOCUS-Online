@@ -120,3 +120,10 @@ is outside the contract: stop both services before volume maintenance.
 CI uses a disposable real ext4 image and tests physical exhaustion,
 dedup under low capacity, recovery after releasing extents, nonmount
 rejection and rejection of an aliased mount.
+
+An opt-in rootless worker daemon adapter is available for a controlled
+pilot (see ../worker/README.md). It requires a dedicated non-root account
+without rootful socket write access and verified cgroup v2 delegation;
+the private dev stand continues using rootful Docker. Validate the
+rootless runtime on the selected host before use. This does not yet
+separate same-UID game-data access between API and scheduler.

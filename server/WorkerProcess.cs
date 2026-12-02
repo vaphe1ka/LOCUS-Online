@@ -12,6 +12,7 @@ internal static class WorkerProcess
 
     internal static async Task<int> RunAsync(string[] args, CancellationToken ct)
     {
+        if(args is ["host-check"])return await WorkerContainer.CheckHostAsync(ct);
         if (args.Length == 3 && args[0] == "media")
             return await WorkerMedia.RunAsync(args[1], args[2], ct);
         if (args.Length == 3 && args[0] == "prepare")

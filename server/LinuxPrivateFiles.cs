@@ -80,6 +80,14 @@ internal static class LinuxPrivateFiles
             throw new IOException("Storage directory must be private and operator-owned.");
     }
 
+    internal static void RequirePrivateSocket(string path)
+    {
+        RequirePrivateDirectory(Path.GetDirectoryName(path)!);
+        var s=Read(path);
+        if((s.Mode&0xf000)!=0xc000||s.Uid!=EffectiveUid()||(s.Mode&0xfff) is not (0x180 or 0x1b0))
+            throw new IOException("Expected an owner-controlled Unix socket.");
+    }
+
     // No replacement, even for two concurrent writers of the same object.
     // Unsupported filesystem/kernel fails closed; no non-atomic fallback.
     internal static bool Publish(string source, string target)
