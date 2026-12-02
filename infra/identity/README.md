@@ -148,3 +148,9 @@ build directory for each deployment; ordinary development builds leave
 both values empty. This embeds only public HTTPS addresses, not secrets
 or certificate trust exceptions. Real DNS, certificate validation and
 release acceptance still apply.
+
+A separate versioned production template is now in
+../release/identity with the private realm generator
+../release/render_identity.py. See ../release/README.md. This keeps the
+development realm disposable; do not copy fixture credentials into
+the production configuration.

@@ -66,6 +66,7 @@ jobs:
           python3 server/tests/backup_manifest.py
           python3 server/tests/separated_backup.py
           python3 server/tests/release_preflight.py
+          python3 server/tests/release_identity.py
           python3 server/tests/release_candidate.py
           python3 server/tests/service_units.py
           python3 server/tests/publish_metrics.py

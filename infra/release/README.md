@@ -400,3 +400,56 @@ allowlists, traversal rejection, cross-SNI host rejection, forwarded-header
 replacement, body limits, redirects and absence of secrets in access logs.
 External DNS, certificates, firewall, Keycloak production configuration,
 authenticated end-to-end traffic and real host acceptance remain separate.
+
+## Production identity provider (invite-only)
+
+The separate identity/ production composition uses an optimized, pinned
+Keycloak image and its own PostgreSQL database and login. The private
+development stand remains unchanged. Build the image, inspect the ID and
+review vendor security updates before deployment:
+
+    docker build -t locus-identity:26.8.2 infra/release/identity
+    docker image inspect --format '{{.Id}}' locus-identity:26.8.2
+
+Set LOCUS_IDENTITY_IMAGE to that local sha256 image ID and keep the
+provider environment in an operator-owned private 0600 file outside the
+repository. Set LOCUS_IDENTITY_ORIGIN to the exact public identity HTTPS
+origin (without /realms/locus), LOCUS_IDENTITY_PROXY_ADDRESS to the actual
+single trusted private proxy peer as observed by the container (never
+0.0.0.0/0 or an untrusted subnet), and LOCUS_IDENTITY_DB_URL,
+LOCUS_IDENTITY_DB_USER, LOCUS_IDENTITY_DB_PASSWORD to a dedicated reachable
+PostgreSQL database/role. Use verified DB TLS when the DB is off-host.
+The identity role must never have access to the game database. Verify
+the selected bridge and database firewall; the only published port is
+127.0.0.1:5081. Do not publish the management port 9000. The Docker daemon
+administrator can inspect container secrets and must be trusted.
+
+For first installation only, create a private 0700 import directory and
+a 0600 smtp.json containing exactly host, port (465 or 587), from, user,
+password. Use actual authenticated TLS SMTP credentials, not fixture
+values. Generate a new import with:
+
+    python3 infra/release/render_identity.py --api https://api.example.net --issuer https://identity.example.net/realms/locus --smtp /private/smtp.json --output /private/locus-realm.json
+
+The generator preserves the native public client, mandatory S256,
+immutable subject mapper, 120s access tokens and one-use refresh
+rotation; replaces the API audience; requires email verification;
+enables recovery; keeps self-registration disabled. The import contains
+SMTP credentials: keep it private, give only the provider read access
+(e.g. its UID 1000), and delete the import after bootstrap. Never commit
+it, publish it, or use it to overwrite an existing realm.
+
+For a fresh empty provider DB only, add compose.bootstrap.yaml to the
+base compose.yaml, set LOCUS_IDENTITY_REALM_FILE to the import and supply
+temporary LOCUS_IDENTITY_BOOTSTRAP_USER/PASSWORD privately. Use a unique
+Compose project and the private environment file. After the first
+successful startup, create and verify a permanent restricted admin
+account with MFA through a private admin channel, remove the temporary
+admin, and recreate the container using only compose.yaml. Existing
+realms are not updated by import; changes require reviewed provider
+administration. Never use down -v for production. The base composition
+has no import mount or bootstrap credentials and uses --optimized,
+loopback HTTP behind Nginx, bounded resources and an internal readiness
+probe that includes DB health. Actual SMTP verification/recovery,
+private admin access, provider storage and host backup remain acceptance
+tasks. See Keycloak's production, container and reverse-proxy guides.

@@ -1,0 +1,42 @@
+# Production template, not the disposable infra/identity stand.
+services:
+  identity:
+    image: ${LOCUS_IDENTITY_IMAGE:?set locally built immutable image ID}
+    pull_policy: never
+    command: ["start", "--optimized"]
+    environment:
+      KC_HOSTNAME: ${LOCUS_IDENTITY_ORIGIN:?set public HTTPS identity origin}
+      KC_HOSTNAME_STRICT: "true"
+      KC_HTTP_ENABLED: "true"
+      KC_HTTP_PORT: "8080"
+      KC_PROXY_HEADERS: xforwarded
+      KC_PROXY_TRUSTED_ADDRESSES: ${LOCUS_IDENTITY_PROXY_ADDRESS:?set exact private proxy peer}
+      KC_HTTP_MANAGEMENT_SCHEME: http
+      KC_HTTP_MANAGEMENT_PORT: "9000"
+      KC_DB_URL: ${LOCUS_IDENTITY_DB_URL:?set dedicated identity PostgreSQL URL}
+      KC_DB_USERNAME: ${LOCUS_IDENTITY_DB_USER:?set dedicated identity DB user}
+      KC_DB_PASSWORD: ${LOCUS_IDENTITY_DB_PASSWORD:?set private identity DB password}
+      KC_DB_POOL_INITIAL_SIZE: "2"
+      KC_DB_POOL_MIN_SIZE: "2"
+      KC_DB_POOL_MAX_SIZE: "16"
+      KC_HTTP_ACCESS_LOG_ENABLED: "false"
+      KC_LOG_LEVEL: INFO
+    ports:
+      - "127.0.0.1:5081:8080"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 512
+    cpus: 2.0
+    mem_limit: 1536m
+    stop_grace_period: 60s
+    restart: unless-stopped
+    healthcheck:
+      test:
+        - CMD
+        - /bin/bash
+        - -ec
+        - 'exec 3<>/dev/tcp/127.0.0.1/9000; printf "GET /health/ready HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n" >&3; IFS= read -r status <&3; [[ "$$status" == "HTTP/1.1 200 "* ]]'
+      interval: 15s
+      timeout: 5s
+      start_period: 90s
+      retries: 4

@@ -1,0 +1,10 @@
+# One-time first-install overlay only; remove after creating a permanent
+# administrator and importing the private realm. Do not mount it on upgrades.
+services:
+  identity:
+    command: ["start", "--optimized", "--import-realm"]
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${LOCUS_IDENTITY_BOOTSTRAP_USER:?set temporary administrator}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${LOCUS_IDENTITY_BOOTSTRAP_PASSWORD:?set temporary administrator password}
+    volumes:
+      - ${LOCUS_IDENTITY_REALM_FILE:?set generated private realm file}:/opt/keycloak/data/import/locus-realm.json:ro
