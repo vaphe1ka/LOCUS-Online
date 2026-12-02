@@ -246,6 +246,19 @@ case "${1:-help}" in
         esac
         exec dotnet "$dll" queues run "$stage" "$input"
         ;;
+    object)
+        [[ $# -ge 2 ]] || die "Usage: stand.sh object inventory|reference-audit|reap-pending|scrub ..."
+        case "$2" in
+            reference-audit) db_env ;;
+            inventory|reap-pending|scrub) ;;
+            *) die "Unsupported maintenance command." ;;
+        esac
+        exec dotnet "$dll" object "${@:2}"
+        ;;
+    queue-status)
+        db_env
+        exec dotnet "$dll" queues status
+        ;;
     status)
         db_env
         local_docker
@@ -285,7 +298,7 @@ case "${1:-help}" in
         if mountpoint -q "$stage"; then sudo umount "$stage"; fi
         ;;
     help)
-        printf '%s\n' "init | trust-linux | build | prepare | api | scheduler | status | stop-services | unmount --scheduler-stopped" "Manual setup: services | storage | migrate | refresh-ranking | ranking revision UUID rank|unrank | ranking score UUID approve|publish|revoke | provision SUBJECT NAME | demo PLAYER_UUID"
+        printf '%s\n' "init | trust-linux | build | prepare | api | scheduler | status | queue-status | object COMMAND | stop-services | unmount --scheduler-stopped" "Manual setup: services | storage | migrate | refresh-ranking | ranking revision UUID rank|unrank | ranking score UUID approve|publish|revoke | provision SUBJECT NAME | demo PLAYER_UUID"
         ;;
     *) die "Unknown command; use help." ;;
 esac
