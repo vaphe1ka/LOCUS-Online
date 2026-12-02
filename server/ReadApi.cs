@@ -7,18 +7,29 @@ internal static class ReadApi
 {
     internal static void Map(WebApplication app)
     {
+        // Only resolve the storage service for the explicit separated
+        // deployment, not for read-only/offline development.
+        var broker=app.Configuration.GetValue<bool>("Deployment:SeparatedObjectStore")
+            ? app.Services.GetRequiredService<IIngressBlobStore>() as BrokerBlobStore : null;
         app.MapGet("/health/live", () => Results.Ok(new { status = "ok" })).AllowAnonymous();
         app.MapGet("/health/ready", async (HttpContext http,NpgsqlDataSource db, CancellationToken ct) =>
         {
             http.Response.Headers.CacheControl="no-store";
             try
             {
-                return await Database.ReadyAsync(db, ct)
-                    ? Results.Ok(new { status = "ready", schemaVersion = Database.SchemaVersion })
-                    : Results.StatusCode(503);
+                if(!await Database.ReadyAsync(db,ct))return Results.StatusCode(503);
+                if(broker is not null)
+                {
+                    using var budget=CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    budget.CancelAfter(TimeSpan.FromSeconds(3));
+                    await broker.CheckAsync(budget.Token);
+                }
+                return Results.Ok(new { status = "ready", schemaVersion = Database.SchemaVersion });
             }
             catch (NpgsqlException) { return Results.StatusCode(503); }
             catch (TimeoutException) { return Results.StatusCode(503); }
+            catch (IOException) { return Results.StatusCode(503); }
+            catch (OperationCanceledException) { return Results.StatusCode(503); }
         }).AllowAnonymous();
 
         var v1 = app.MapGroup("/api/v1");

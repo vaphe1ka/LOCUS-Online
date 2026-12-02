@@ -145,9 +145,10 @@ media, cleanup, timeout and quota checks under that daemon and record
 actual cgroup enforcement. CI currently checks the rootful path and
 rootless refusal on a rootful-capable user, not successful rootless
 execution. Do not enable public uploads on this evidence alone.
-Same-UID processes still share game-data trust; this option removes
-the intentional rootful-daemon path, not the need for distinct
-API/scheduler storage/OS isolation.
+The private same-UID stand still shares game-data trust. For a
+separate API UID, provision the Unix object broker described in
+../release/README.md. Rootless real-host acceptance and system
+permissions must still be verified.
 
 A scheduler database binds the selected daemon profile (schema 37);
 automatic recovery rejects a different profile before touching scratch

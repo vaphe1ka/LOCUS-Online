@@ -797,3 +797,24 @@ profile. The command fences both scratch directories and database,
 refuses any running job, and checks the expected old profile.
 It does not prove old-host shutdown: --offline is an explicit operator
 attestation. Never use it to bypass interrupted-job recovery.
+
+### Separated object store
+
+The private stand uses the original direct FileBlobStore. For a controlled
+deployment the HTTP layer may instead use a local immutable object broker
+through IIngressBlobStore, with a different OS UID. The storage owner
+runs `blob-broker` and the scheduler; the API runs under a separate UID
+with read/traverse permission on the 0750 root inode only. The broker
+socket directory is 2750 and the fixed blob.sock is 0660. Shards remain
+0700 and objects 0400. See ../infra/release/README.md for provisioning,
+environment settings, migration and acceptance constraints.
+
+All existing SQL admission, quotas, digest checks and reference
+finalization remain in force. The API's shared kernel lock lives across
+the entire upload reservation even if the broker disconnects. The broker
+has no public listener, SQL dependency, deletion or worker operation.
+`blob-client check` verifies local socket and root identity; trusted
+diagnostic put/verify operations use the same streaming client. The
+explicit separated profile fails startup without a broker and reports
+unready during an outage. This is a private service boundary, not a new
+game protocol or storage format.

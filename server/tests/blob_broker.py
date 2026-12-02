@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import pwd
 import shutil
+import select
 import stat
 import subprocess
 import tempfile
@@ -34,6 +35,7 @@ class Boundary:
         assert self.dotnet
         self.env = dict(os.environ, LOCUS_OBJECT_ROOT=str(self.store),
                         LOCUS_OBJECT_SHARED_GID=str(account.pw_gid),
+                        LOCUS_OBJECT_OWNER_UID=str(os.getuid()),
                         LOCUS_OBJECT_BROKER_SOCKET=str(self.socket))
         self.client_env = {
             "LOCUS_OBJECT_ROOT": str(self.store),
@@ -71,14 +73,11 @@ class Boundary:
         self.broker = subprocess.Popen([self.dotnet, str(self.dll), "blob-broker"],
                                        env=env, stdout=subprocess.PIPE,
                                        stderr=subprocess.PIPE, text=True)
-        for _ in range(100):
-            if self.broker.poll() is not None:
-                raise AssertionError(self.broker.communicate())
-            if self.socket.exists() and stat.S_IMODE(self.socket.stat().st_mode) == 0o660:
-                assert self.client("check") == {"state": "ready"}
-                return
-            time.sleep(.1)
-        raise AssertionError("Broker did not start")
+        ready, _, _ = select.select([self.broker.stdout], [], [], 20)
+        assert ready, "Broker did not start"
+        line = self.broker.stdout.readline()
+        assert line and json.loads(line)=={"state":"broker-ready"}, line
+        assert self.client("check")=={"state":"ready"}
 
     def stop(self, crash=False):
         if self.broker is None:

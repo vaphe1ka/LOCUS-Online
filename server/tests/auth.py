@@ -1828,9 +1828,12 @@ try:
                 # Failure does not create a queued job; a retry after broker
                 # restart must reconcile the exact same durable reservation.
                 broker.stop(crash=True)
+                request("/health/ready",expected=503)
+                assert request("/health/live")["status"]=="ok"
                 request(path+"?base=none&rights=1",bearer,503,"PUT",data,headers)
                 assert request(path,bearer)["state"]=="retryable"
                 broker.start()
+                assert request("/health/ready")["status"]=="ready"
                 receipt=request(path+"?base=none&rights=1",bearer,202,"PUT",data,headers)
                 assert receipt["state"]=="queued" and receipt["uploadRuns"]==2
                 assert (broker.store/hash_value[:2]/hash_value).read_bytes()==data

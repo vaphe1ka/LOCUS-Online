@@ -35,11 +35,10 @@ Use independent authenticated two-account acceptance as well.
 - Use separate identity/API origins with publicly trusted TLS, private
   PostgreSQL and worker networks, firewall-denied admin access, and a
   reverse proxy with bounded connections, request sizes and bandwidth.
-- Keep the API out of the Docker daemon trust boundary. The current
-  single-host storage implementation requires its object-root owner UID;
-  do not treat same-UID API and rootful-Docker scheduler as a production
-  isolation boundary. Separate runtime security/credentials and verify
-  cross-service access on the chosen host before enabling public writes.
+- Keep the API out of the Docker daemon trust boundary. Use the separate
+  object broker and different service UIDs described below, not the
+  same-UID private stand. Verify cross-service access and rootless worker
+  isolation on the selected host before enabling public writes.
 - Provision dedicated capacity, quotas and backup/restore; keep all secret
   material off the release artifact. Build the Windows client with the
   trusted CMake origin pair for this deployment.
@@ -122,8 +121,8 @@ the scheduler login.
 ## Dedicated object volume
 
 Provision a separately mounted durable ext4 or XFS filesystem for
-LOCUS_OBJECT_ROOT. Its mount root must be owned by the service UID, mode
-0700, with rw,nosuid,nodev,noexec; no lost+found or other non-store content,
+LOCUS_OBJECT_ROOT. Its mount root must be owned by the scheduler/storage UID, mode
+0750 for the separated broker profile (0700 for the private stand), with rw,nosuid,nodev,noexec; no lost+found or other non-store content,
 bind aliases or nested mounts. Set LOCUS_OBJECT_VOLUME_MAX_BYTES to the
 approved physical byte ceiling in both runtime environments. The server
 fails closed if the actual filesystem exceeds it, is a directory on the
@@ -148,8 +147,7 @@ An opt-in rootless worker daemon adapter is available for a controlled
 pilot (see ../worker/README.md). It requires a dedicated non-root account
 without rootful socket write access and verified cgroup v2 delegation;
 the private dev stand continues using rootful Docker. Validate the
-rootless runtime on the selected host before use. This does not yet
-separate same-UID game-data access between API and scheduler.
+rootless runtime on the selected host before use. Use the separate object broker profile for API/scheduler filesystem isolation.
 
 Schema 37 fences rootful/rootless profile changes in the scheduler DB
 binding. A new rootless pilot should use a fresh database and workspace;
@@ -157,6 +155,60 @@ for an existing deployment, reconcile the previous profile completely,
 stop its daemon and workers, verify the new workspace, and use the explicit
 offline rebind command documented in server/README.md. Never switch daemon
 profiles after a crash to bypass orphan reconciliation.
+
+## Separate API and object-storage OS identities
+
+Create distinct unprivileged API and scheduler accounts and a dedicated
+shared group containing the API account. Neither account may use sudo;
+the API must not belong to Docker or other privileged groups. The
+scheduler/storage owner runs the rootless worker daemon and the broker.
+Provision an absolute canonical object mount root, owned by that owner
+UID and shared GID, mode 0750. All existing shards and the allocation
+directory must stay owner-only 0700, committed objects 0400. Provision a
+separate canonical socket directory owned by the same UID and shared GID,
+mode 2750 (setgid), with a short absolute path to blob.sock. Parent paths
+must be traversable by the intended identities, not writable by the API.
+Keep scheduler scratch, database credentials and Docker runtime directory
+private; only the broker socket is shared. Never share other service files
+via this group.
+
+Configure LOCUS_OBJECT_ROOT and LOCUS_OBJECT_SHARED_GID for all three
+processes. Set LOCUS_OBJECT_VOLUME_MAX_BYTES and LOCUS_OBJECT_RESERVE_BYTES
+for scheduler and broker to the same approved storage policy. The broker
+and API receive LOCUS_OBJECT_BROKER_SOCKET; the API additionally receives
+LOCUS_OBJECT_OWNER_UID and Deployment__SeparatedObjectStore=true.
+Give the broker no DB connection, JWT, TLS or Docker credentials.
+Start `dotnet Locus.Server.dll blob-broker` under the scheduler/storage
+owner, then check `dotnet Locus.Server.dll blob-client check` under the
+API UID with the API storage configuration. Start the scheduler and API
+with their distinct database credentials and existing separated-role guard.
+
+Only a local HTTP/1 Unix-domain socket listener is created. The socket is
+0660 and the broker accepts only bounded immutable PUT and verified GET;
+the API never opens a shard for data or receives a writable object handle.
+The API independently holds the same kernel directory flock from SQL
+reservation to finalization, even if the broker crashes. Root device/inode
+identity is checked on each broker request. A replacement mount requires
+stopping all processes; do not hot-swap it. The shared group is trusted
+for admission and reads, not arbitrary filesystem modification. This is
+not isolation between the broker and scheduler (same storage-owner UID),
+nor a guarantee against denial of service or compromised API game-table DML.
+Verify that no alternate Docker socket, ACL, sudo rule or credential
+grants the API access. The startup guard checks the usual daemon sockets.
+
+The explicit separated deployment requires a successful broker probe
+before startup; readiness becomes 503 during broker outages while
+liveness and non-storage API routes remain available. No public socket
+or fail-open direct-storage fallback is provided.
+
+Drain/stop API, scheduler and broker before migration, backup, changing
+UID/GID, or mount maintenance. The existing private stand backup tool is
+for its original 0700-root layout; a separated deployment needs a reviewed
+offline backup/restore procedure and re-provisioned identities/modes.
+The private dev stand stays unchanged and must remain off the Internet.
+CI exercises distinct Linux UIDs and actual authenticated ingress/delivery;
+successful rootless-host operation and deployment acceptance still need
+the selected host.
 
 ## Private monitoring export
 

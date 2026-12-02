@@ -188,8 +188,8 @@ internal sealed class BrokerBlobStore : IIngressBlobStore, IDisposable
         {
             var reference=BlobReference.FromDigest(new(long.Parse(size,NumberStyles.None,CultureInfo.InvariantCulture),digest));
             await using var stream=await client.OpenVerifiedAsync(new(reference.Bytes,reference.Sha256),ct);
-            using var hash=System.Security.Cryptography.SHA256.Create();
-            var actual=Convert.ToHexStringLower(await hash.ComputeHashAsync(stream,ct));
+            using var sha256=System.Security.Cryptography.SHA256.Create();
+            var actual=Convert.ToHexStringLower(await sha256.ComputeHashAsync(stream,ct));
             if(actual!=reference.Sha256)throw new IOException("Broker read digest mismatch.");
             WorkerProcess.Write(reference);
             return 0;
