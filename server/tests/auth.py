@@ -1603,8 +1603,14 @@ def large_catalog_tests(valid, env):
 
 @contextmanager
 def running(env):
+    # Only the HTTP process uses the dedicated API login. Local operator
+    # commands retain the separate trusted fixture credentials.
+    api_env = env
+    if "LOCUS_TEST_API_CONNECTION" in env:
+        api_env = dict(env,ConnectionStrings__Locus=env["LOCUS_TEST_API_CONNECTION"],
+                       Deployment__SeparatedDatabaseRoles="true")
     with (root / "api.log").open("w+") as log:
-        process = subprocess.Popen(["dotnet", str(dll), "--urls", base], env=env,
+        process = subprocess.Popen(["dotnet", str(dll), "--urls", base], env=api_env,
                                    stdout=log, stderr=subprocess.STDOUT)
         try:
             for _ in range(80):
