@@ -353,3 +353,9 @@ append-only. Worker role cannot access reports. Account and capability
 checks lock the player first and re-read the binding and grants in a
 fresh statement; trusted operator identity unlink/rebind must run
 offline or lock that player exclusively before touching the binding.
+
+Use pg_dump and pg_restore from the same PostgreSQL major as the source
+database (the backup tool rejects a mismatch before capture). Verification
+uses a matching pg_restore, including catalog parsing. On CI the real dump
+and restore use the already-pulled PostgreSQL 17 image instead of the
+runner's potentially older default client.

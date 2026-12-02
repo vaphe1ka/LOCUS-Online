@@ -119,6 +119,17 @@ def command(*args,stdout=subprocess.PIPE):
     return result.stdout
 
 
+def require_client_major(version,tools=("pg_dump","pg_restore")):
+    # Custom dump archives are versioned. Do not start a large snapshot
+    # using a host's default client from an older PostgreSQL major.
+    expected=version//10000
+    for tool in tools:
+        output=command(tool,"--version").decode("ascii",errors="strict")
+        match=re.fullmatch(r"pg_(?:dump|restore) \(PostgreSQL\) ([0-9]+)(?:\.[0-9]+)*(?: [^\r\n]*)?\n?",output)
+        if not match or int(match[1])!=expected:
+            raise ValueError("PostgreSQL client major does not match the backup server")
+
+
 def no_other_clients():
     value=command("psql","-X","-qAt","-w","-v","ON_ERROR_STOP=1","-c",
         "SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() "
@@ -214,6 +225,7 @@ def create(root,destination,identity,commit,provider):
         no_other_clients()
         version=int(command("psql","-X","-qAt","-w","-v","ON_ERROR_STOP=1",
                             "-c","SHOW server_version_num").strip())
+        require_client_major(version)
         with tempfile.TemporaryDirectory(prefix=".locus-backup-",dir=parent) as temp:
             temporary=Path(temp)
             with (temporary/"postgres.dump").open("xb") as out:
@@ -318,12 +330,16 @@ def main():
             result=create(args.objects,args.destination,args.identity_tar,args.commit,args.identity_version)
         elif args.action=="verify":
             result=verify(args.backup)
+            require_client_major(result["postgresVersionNum"],("pg_restore",))
             command("pg_restore","--list",str(args.backup/"postgres.dump"),stdout=subprocess.DEVNULL)
         else:
             result=restore_objects(args.backup,args.objects,args.commit)
         print(json.dumps({"ok":True,"commit":result["commit"],**result["storage"]}))
+    except subprocess.CalledProcessError as error:
+        tool=Path(error.cmd[0]).name
+        parser.exit(1,f"Separated backup client failed: {tool} (exit {error.returncode}).\n")
     except (OSError,ValueError,TypeError,KeyError,AttributeError,tarfile.TarError,subprocess.SubprocessError):
-        parser.exit(1,"Separated backup operation failed; inspect private inputs and restore marker offline.\n")
+        parser.exit(1,"Separated backup operation failed; inspect private inputs, client version and restore marker offline.\n")
 
 
 if __name__=="__main__":

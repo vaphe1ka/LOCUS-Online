@@ -3,6 +3,8 @@ import hashlib
 import importlib.util
 import os
 from pathlib import Path
+import shlex
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -27,6 +29,24 @@ def sql(statement,db="locus"):
 
 with tempfile.TemporaryDirectory(prefix="locus-backup-ci-") as raw:
     root=Path(raw)
+    # Use the already-pulled exact server-major image, not the runner's
+    # potentially older default pg_dump/pg_restore.
+    version=int(sql("SHOW server_version_num"))
+    assert version//10000==17
+    wrappers=root/"bin"
+    wrappers.mkdir()
+    docker=shutil.which("docker")
+    assert docker
+    for tool in ("pg_dump","pg_restore"):
+        command=[docker,"run","--rm","--network","host","--read-only",
+                 "--user",f"{os.getuid()}:{os.getgid()}",
+                 "--env","PGHOST","--env","PGPORT","--env","PGUSER","--env","PGDATABASE","--env","PGPASSWORD",
+                 "--mount",f"type=bind,source={root},target={root},readonly",
+                 "postgres:17",tool]
+        wrapper=wrappers/tool
+        wrapper.write_text("#!/bin/sh\nexec "+shlex.join(command)+' "$@"\n',encoding="utf-8")
+        wrapper.chmod(0o700)
+    os.environ["PATH"]=str(wrappers)+":"+os.environ["PATH"]
     objects=root/"objects"
     restored=root/"restore"
     for path in (objects,restored):

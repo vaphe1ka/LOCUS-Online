@@ -64,4 +64,14 @@ with tempfile.TemporaryDirectory() as temp:
     reject(lambda:module.verify(backup))
     blob.chmod(0o600)
     reject(lambda:module.archive_objects(objects,root/"bad.tar"))
-print("Separated object archive, lease, digest and restore checks passed.")
+# Client-version mismatch must fail before expensive backup I/O.
+original=module.command
+try:
+    module.command=lambda tool,*args: (tool+" (PostgreSQL) 17.12 (Debian fixture)\n").encode()
+    module.require_client_major(170012)
+    reject(lambda:module.require_client_major(160000))
+    module.command=lambda tool,*args: b"unexpected client output\n"
+    reject(lambda:module.require_client_major(170000))
+finally:
+    module.command=original
+print("Separated object archive, lease, digest, restore and PostgreSQL client version checks passed.")
