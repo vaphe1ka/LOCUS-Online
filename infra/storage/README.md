@@ -74,6 +74,9 @@ object as corruption. Publication and operator admission hold the shared root
 lease until their SQL references commit, preventing a concurrent audit from
 observing newly committed bytes without their in-flight reference. This is a
 size/metadata audit, not a full SHA-256 scrub or a GC deletion manifest.
+Legacy replay rows without a recorded length still protect their digest if
+present; missing legacy objects are optional and unknown lengths do not
+count as size mismatches.
 
 ### Content integrity scrub
 
