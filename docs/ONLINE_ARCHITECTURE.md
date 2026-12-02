@@ -587,3 +587,9 @@ profile count/top use that same eligibility. Score writes update one player;
 competition/set changes update affected players only. Mutation, projection and
 snapshot stamp commit together under the existing advisory lock. Operator
 `refresh-ranking` is a full MVCC-safe rebuild; no routine full rebuild is needed.
+
+Public profile history is a separate current-formula mode of the profile endpoint,
+with ten attempts per page, stable PP/accuracy/attempt order, and cursor scoped
+to the same active player and visible board-approved scores. Repeated attempts
+are retained; revoked, private, hidden and old-rule scores are excluded. The
+native account worker binds page requests to the current profile snapshot.

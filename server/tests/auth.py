@@ -802,7 +802,15 @@ def verification_tests(env, valid, path, random_path, revision):
         "items": all_scores[1:], "next": None}
     assert request(history + "?after=" + foreign[0]["attemptId"], valid) == {"items": [], "next": None}
     assert request(history + "?after=" + all_scores[0]["attemptId"], beta_token) == {"items": [], "next": None}
-    print("Transactional replay verification and private score history passed.")
+    # Board-only results can appear in public history, revoked/private results cannot.
+    public_beta=request(f"/api/v1/players/{beta}/profile?history=true")
+    assert public_beta["history"] and public_beta["next"] is None
+    assert [x["attemptId"] for x in public_beta["items"]]==[foreign[0]["attemptId"]]
+    public_alpha=request(f"/api/v1/players/{alpha}/profile?history=true")
+    assert not any(x["attemptId"] in {v["attemptId"] for v in all_scores} for x in public_alpha["items"])
+    assert request(f"/api/v1/players/{beta}/profile?history=true&after="+all_scores[0]["attemptId"])["items"]==[]
+    request(f"/api/v1/players/{beta}/profile?after="+foreign[0]["attemptId"],expected=400)
+    print("Transactional replay verification and private/public score history passed.")
 
 def publication_updates(env, valid):
     work = Path(sys.argv[3]).resolve()

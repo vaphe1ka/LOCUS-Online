@@ -171,8 +171,10 @@ internal static class ReadApi
         string Artist, string Difficulty, double Pp, double AccuracyPercent,
         int MaxCombo, int RatePercent, int ModFlags);
 
-    private static async Task<IResult> Profile(Guid id, NpgsqlDataSource db, CancellationToken ct)
+    private static async Task<IResult> Profile(Guid id, NpgsqlDataSource db, bool? history,Guid? after,CancellationToken ct)
     {
+        var showHistory=history==true;
+        if(after==Guid.Empty||(!showHistory&&after.HasValue))return Results.BadRequest();
         // One best score per active ranked competition; retain the exact
         // historical package revision on each returned score.
         // One statement snapshot covers identity, count, global rank and top results.
@@ -182,8 +184,21 @@ internal static class ReadApi
             ), best AS MATERIALIZED (
                 SELECT attempt_id,revision_id,pp,accuracy_percent,max_combo,rate_percent,mod_flags
                 FROM ranked_best_v1 WHERE player_id=@id
+            ), public_history AS MATERIALIZED (
+                SELECT a.id AS attempt_id,a.revision_id,v.pp,v.accuracy_percent,v.max_combo,a.rate_percent,a.mod_flags
+                FROM attempts a JOIN verified_scores v ON v.attempt_id=a.id
+                JOIN revisions r ON r.id=a.revision_id JOIN difficulties d ON d.id=r.difficulty_id
+                JOIN song_sets s ON s.id=d.set_id JOIN active_player p ON p.id=a.player_id
+                WHERE @history AND v.board_approved AND a.state='verified'
+                    AND r.publication='published' AND s.visibility='published'
+                    AND v.performance_version=@performance AND v.difficulty_version=@difficulty
+            ), candidates AS (
+                SELECT * FROM best WHERE NOT @history
+                UNION ALL SELECT * FROM public_history h WHERE NOT @hasAfter OR
+                    (-h.pp,-h.accuracy_percent,h.attempt_id)>
+                    (SELECT -c.pp,-c.accuracy_percent,c.attempt_id FROM public_history c WHERE c.attempt_id=@after)
             ), top_scores AS (
-                SELECT * FROM best ORDER BY pp DESC, accuracy_percent DESC, attempt_id LIMIT 10
+                SELECT * FROM candidates ORDER BY pp DESC, accuracy_percent DESC, attempt_id LIMIT @limit
             ), projection AS (
                 SELECT g.total_pp,g.ranked_difficulties,
                     1 + (SELECT count(*) FROM global_ranking_v1 a
@@ -208,6 +223,12 @@ internal static class ReadApi
             ORDER BY t.pp DESC,t.accuracy_percent DESC,t.attempt_id
             """);
         command.Parameters.AddWithValue("id", id);
+        command.Parameters.AddWithValue("history",showHistory);
+        command.Parameters.AddWithValue("hasAfter",after.HasValue);
+        command.Parameters.AddWithValue("after",after??Guid.Empty);
+        command.Parameters.AddWithValue("performance",WorkerContract.PerformanceVersion);
+        command.Parameters.AddWithValue("difficulty",WorkerContract.DifficultyVersion);
+        command.Parameters.AddWithValue("limit",showHistory?11:10);
         await using var rows = await command.ExecuteReaderAsync(ct);
         if (!await rows.ReadAsync(ct)) return Results.NotFound();
         var name = rows.GetString(1);
@@ -228,7 +249,9 @@ internal static class ReadApi
                     rows.GetString(8),rows.GetDouble(9),rows.GetDouble(10),rows.GetInt32(11),
                     rows.GetInt32(12),rows.GetInt32(13)));
         } while (await rows.ReadAsync(ct));
-        return Results.Ok(new { id, displayName=name, createdAt, performanceVersion=WorkerContract.PerformanceVersion, rankingVersion=1, totalPp, rank, rankedRevisions, items });
+        var more=items.Count>10;
+        if(more)items.RemoveAt(10);
+        return Results.Ok(new { id, displayName=name, createdAt, performanceVersion=WorkerContract.PerformanceVersion, rankingVersion=1, totalPp, rank, rankedRevisions, history=showHistory, next=more?items[^1].AttemptId:(Guid?)null, items });
     }
 
     private sealed record ScoreEntry(Guid AttemptId, Guid PlayerId, string DisplayName,

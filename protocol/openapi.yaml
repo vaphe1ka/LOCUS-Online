@@ -637,9 +637,11 @@ paths:
   /api/v1/players/{id}/profile:
     get:
       operationId: playerProfile
-      description: Public active player, count of active ranked competitions with an approved Performance V4 score, and top 10 best results (one per competition, PP then accuracy then attempt ID). Includes global Ranking V1 total PP and position (null if unranked). No private history.
+      description: Public active player, count of active ranked competitions with an approved Performance V4 score, and top 10 best results (one per competition, PP then accuracy then attempt ID). Includes global Ranking V1 total PP and position (null if unranked). Public history mode lists current-rule board-approved plays only; private history is never exposed.
       parameters:
         - $ref: '#/components/parameters/Id'
+        - {name: history, in: query, schema: {type: boolean, default: false}}
+        - {name: after, in: query, schema: {type: string, format: uuid}}
       responses:
         '200':
           description: Ranked profile summary
@@ -647,7 +649,7 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [id, displayName, createdAt, performanceVersion, rankingVersion, totalPp, rank, rankedRevisions, items]
+                required: [id, displayName, createdAt, performanceVersion, rankingVersion, totalPp, rank, rankedRevisions, history, next, items]
                 properties:
                   id: {type: string, format: uuid}
                   displayName: {type: string}
@@ -657,6 +659,8 @@ paths:
                   totalPp: {type: number, minimum: 0}
                   rank: {type: [integer, 'null'], minimum: 1, format: int64}
                   rankedRevisions: {type: integer, minimum: 0, format: int64}
+                  history: {type: boolean}
+                  next: {type: [string, 'null'], format: uuid}
                   items:
                     type: array
                     maxItems: 10
@@ -1008,9 +1012,11 @@ components:
   /api/v1/players/{id}/profile:
     get:
       operationId: playerProfile
-      description: Public active player, count of active ranked competitions with an approved Performance V4 score, and top 10 best results (one per competition, PP then accuracy then attempt ID). Includes global Ranking V1 total PP and position (null if unranked). No private history.
+      description: Public active player, count of active ranked competitions with an approved Performance V4 score, and top 10 best results (one per competition, PP then accuracy then attempt ID). Includes global Ranking V1 total PP and position (null if unranked). Public history mode lists current-rule board-approved plays only; private history is never exposed.
       parameters:
         - $ref: '#/components/parameters/Id'
+        - {name: history, in: query, schema: {type: boolean, default: false}}
+        - {name: after, in: query, schema: {type: string, format: uuid}}
       responses:
         '200':
           description: Ranked profile summary
@@ -1018,7 +1024,7 @@ components:
             application/json:
               schema:
                 type: object
-                required: [id, displayName, createdAt, performanceVersion, rankingVersion, totalPp, rank, rankedRevisions, items]
+                required: [id, displayName, createdAt, performanceVersion, rankingVersion, totalPp, rank, rankedRevisions, history, next, items]
                 properties:
                   id: {type: string, format: uuid}
                   displayName: {type: string}
@@ -1028,6 +1034,8 @@ components:
                   totalPp: {type: number, minimum: 0}
                   rank: {type: [integer, 'null'], minimum: 1, format: int64}
                   rankedRevisions: {type: integer, minimum: 0, format: int64}
+                  history: {type: boolean}
+                  next: {type: [string, 'null'], format: uuid}
                   items:
                     type: array
                     maxItems: 10
