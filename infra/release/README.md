@@ -78,23 +78,30 @@ those roles. Set unique passwords interactively through psql's password
 command or your secrets system. As the database/schema owner, apply
 `runtime-role.sql` once for each login after migration:
 
-    psql -X -v ON_ERROR_STOP=1 -v runtime_role=locus_api -f infra/release/runtime-role.sql
-    psql -X -v ON_ERROR_STOP=1 -v runtime_role=locus_scheduler -f infra/release/runtime-role.sql
+    psql -X -v ON_ERROR_STOP=1 -v runtime_role=locus_api -v runtime_profile=api -f infra/release/runtime-role.sql
+    psql -X -v ON_ERROR_STOP=1 -v runtime_role=locus_scheduler -v runtime_profile=scheduler -f infra/release/runtime-role.sql
 
 This revokes PUBLIC schema-creation/temp privileges in the dedicated DB,
 grants current game table DML and sequence usage, read-only views and
 migration checksums, and no schema DDL, ownership or TRUNCATE. No default
 grants: reapply after migrating, while API and scheduler are stopped.
-Set Deployment__RestrictedDatabase=true for both services. Startup
-rejects privileged roles and invalid migration history before accepting
-HTTP or claiming jobs. Do not expose owner credentials to runtime.
+Set Deployment__SeparatedDatabaseRoles=true in both services, with their
+respective ConnectionStrings__Locus credentials. This implies the
+restricted database startup check. The HTTP process cannot access the
+daemon binding; the scheduler may only read it and update its mode.
+The scheduler cannot read or write private identity bindings, invitations,
+privacy requests, capabilities or moderation audit. Startup rejects swapped
+or combined roles and unexpected effective column privileges.
 
-This is a runtime-vs-schema-owner boundary, not API-vs-worker table
-authorization: both roles still have broad game-table DML needed by the
-current application. A compromised runtime can mutate game data. OS
-identity/storage and per-service database grants are separate gates.
-CI exercises the full integration suite using restricted runtime DML
-with a separate privileged fixture connection.
+The combined profile (the script default) exists for the private test
+stand and trusted local operator commands, not for separated deployment.
+Use separate trusted operator credentials for administrative commands,
+never put the schema owner or combined credential in service environments.
+Both service roles still have broad game-table DML needed by the current
+application. This is a partial separation, not a row-level game-data or
+OS identity/storage boundary. CI checks actual PostgreSQL denials, rejects
+wrong runtime profiles and processes a real isolated publication under
+the scheduler login.
 
 ## Dedicated object volume
 
