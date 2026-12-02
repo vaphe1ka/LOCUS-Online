@@ -75,10 +75,47 @@ try:
 finally:
     sql(f"REVOKE pg_read_all_data FROM {role}")
 start(runtime,True)
+# Dedicated profiles must reject role swaps and effective column grants.
+api_role="locus_api_ci"
+scheduler_role="locus_scheduler_ci"
+def profile_env(name, profile):
+    sql(f"CREATE ROLE {name} LOGIN PASSWORD '{password}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS")
+    for _ in range(2):
+        subprocess.run(["psql","-X","-q","-v","ON_ERROR_STOP=1","-h","127.0.0.1",
+                        "-U","locus","-d","locus","-v","runtime_role="+name,
+                        "-v","runtime_profile="+profile,
+                        "-f",str(repo/"infra/release/runtime-role.sql")],env=admin,check=True,timeout=30)
+    return dict(runtime,ConnectionStrings__Locus=runtime["ConnectionStrings__Locus"].replace(
+        "Username="+role+";","Username="+name+";"),Deployment__SeparatedDatabaseRoles="true")
+
+api_env=profile_env(api_role,"api")
+scheduler_env=profile_env(scheduler_role,"scheduler")
+start(api_env,True)
+start(scheduler_env,False)
+start(dict(runtime,Deployment__SeparatedDatabaseRoles="true"),False)
+for statement in ("SELECT mode FROM worker_daemon_binding",
+                  "UPDATE worker_daemon_binding SET mode=NULL",
+                  "DELETE FROM worker_daemon_binding"):
+    sql(statement,user=api_role,expected=False)
+for table in ("player_identities","account_invitations","privacy_requests",
+              "player_capabilities","moderation_audit"):
+    sql("SELECT * FROM "+table,user=scheduler_role,expected=False)
+    sql("DELETE FROM "+table,user=scheduler_role,expected=False)
+sql("BEGIN; UPDATE worker_daemon_binding SET mode='rootful'; ROLLBACK",user=scheduler_role)
+sql("UPDATE worker_daemon_binding SET singleton=true",user=scheduler_role,expected=False)
+sql("DELETE FROM worker_daemon_binding",user=scheduler_role,expected=False)
+sql(f"GRANT SELECT(mode) ON worker_daemon_binding TO {api_role}")
+try:
+    start(api_env,False)
+finally:
+    sql(f"REVOKE SELECT(mode) ON worker_daemon_binding FROM {api_role}")
+start(api_env,True)
 # Run the remaining entire backend suite under the restricted role.
 # Keep the fixture's psql admin connection separate.
 if "GITHUB_ENV" in os.environ:
     with open(os.environ["GITHUB_ENV"],"a",encoding="utf-8") as output:
         output.write("ConnectionStrings__Locus="+runtime["ConnectionStrings__Locus"]+"\n")
         output.write("Deployment__RestrictedDatabase=true\n")
+        output.write("LOCUS_TEST_SCHEDULER_CONNECTION="+scheduler_env["ConnectionStrings__Locus"]+"\n")
+        output.write("LOCUS_TEST_API_CONNECTION="+api_env["ConnectionStrings__Locus"]+"\n")
 print("Restricted runtime permissions and fail-closed startup passed.")
