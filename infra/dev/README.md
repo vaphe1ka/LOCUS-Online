@@ -317,3 +317,36 @@ Use `bash infra/dev/stand.sh object inventory`, `object reference-audit`,
 `object scrub HH [AFTER_SHA256]` and `object reap-pending --apply` via the
 same stand wrapper. See [storage maintenance](../storage/README.md) for
 limits and busy/retry semantics. No committed-object removal is enabled.
+
+### Offline backup (generated stand only)
+
+Stop the foreground API and scheduler gracefully in their terminals.
+Keep PostgreSQL running; stop the identity container using the wrapper.
+Use a private backup parent on a separate durable Linux volume:
+
+```sh
+bash infra/dev/stand.sh stop-identity
+mkdir -m 700 /absolute/private-backups
+bash infra/dev/stand.sh backup /absolute/private-backups/backup-001 --offline
+bash infra/dev/stand.sh verify-backup /absolute/private-backups/backup-001
+bash infra/dev/stand.sh services
+```
+
+The backup takes an exclusive stand lifetime lease and object-root lease,
+requires a clean identity shutdown and no other DB client sessions or worker
+containers, then captures a custom PostgreSQL dump, the stopped Keycloak
+data volume, immutable objects (including quarantine but excluding pending
+transfers), and the generated bootstrap configuration. A versioned manifest
+records the Git commit, image IDs, original root and file SHA-256; object
+archive members are separately verified against their content names before
+atomic publication. The output contains credentials, password hashes, TLS
+private keys and player data: keep it owner-only, encrypted at rest and
+off-host. Do not copy it to a public share or Git. Verification detects
+corruption, not malicious replacement of both data and manifest.
+
+Do not run direct SQL, raw dotnet, Docker or unwrapped services during backup;
+the stand lease cannot control external processes. Older running stand
+processes started before this lease was introduced must be stopped manually.
+The procedure is offline, not a hot/distributed snapshot. A fresh-host
+restore command and end-to-end recovery/RPO/RTO evidence remain pending;
+do not treat a sealed archive alone as a proven recovery path.

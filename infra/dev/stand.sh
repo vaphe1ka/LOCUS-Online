@@ -55,11 +55,11 @@ auto_config(){
     source "$bootstrap/env.sh"
 }
 if [[ -e "$bootstrap" || -L "$bootstrap" ]]; then
-    case "${1:-help}" in init|help) ;; *) auto_config ;; esac
+    case "${1:-help}" in init|help|verify-backup) ;; *) auto_config ;; esac
 fi
 # Distinct compose projects for the automatic stand; never reuse the
 # previous manually provisioned realm or database by accident.
-if [[ -f "$bootstrap/generated" && "${1:-help}" != init && "${1:-help}" != help ]]; then
+if [[ -f "$bootstrap/generated" && "${1:-help}" != init && "${1:-help}" != help && "${1:-help}" != verify-backup ]]; then
     [[ "$LOCUS_DEV_SUBJECT" =~ ^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$ ]] ||
         die "Invalid generated subject."
     project="locus-playtest-${LOCUS_DEV_SUBJECT//-/}"
@@ -68,6 +68,21 @@ if [[ -f "$bootstrap/generated" && "${1:-help}" != init && "${1:-help}" != help 
 fi
 self="$repo/infra/dev/stand.sh"
 export LOCUS_DEV_ROOT="$root"
+# Stand-level lifetime lease: backup excludes all supported service/CLI
+# mutations, including the foreground API and scheduler after exec.
+# Direct dotnet, Docker and SQL commands are outside this private contract.
+case "${1:-help}" in
+    prepare|services|storage|migrate|ranking|refresh-ranking|provision|demo|api|scheduler|object|stop-services|stop-identity|unmount)
+        private_dir "$root"
+        exec 8<"$root"
+        flock -sn 8 || die "Offline stand maintenance active."
+        ;;
+    backup)
+        private_dir "$root"
+        exec 8<"$root"
+        flock -xn 8 || die "Stop API, scheduler and all other stand commands first."
+        ;;
+esac
 case "${1:-help}" in
     init)
         local_docker
@@ -284,6 +299,74 @@ case "${1:-help}" in
         printf '%s\n' "Scheduler: inspect its foreground terminal for job results/errors."
         exit "$failed"
         ;;
+    stop-identity)
+        db_env
+        local_docker
+        id_compose stop identity
+        ;;
+    backup)
+        [[ $# == 3 && "$3" == --offline ]] || die "Usage: stand.sh backup ABSOLUTE_NEW_DIRECTORY --offline"
+        auto_config
+        db_env
+        local_docker
+        dest="$2"
+        [[ "$dest" = /* && "$dest" = "$(realpath -m -- "$dest")" && "$dest" != / &&
+           "$dest" != "$root" && "$dest" != "$root/"* &&
+           "$dest" != "$repo" && "$dest" != "$repo/"* &&
+           "$root" != "$dest/"* && "$repo" != "$dest/"* &&
+           "$dest" != /mnt/* && ! -e "$dest" && ! -L "$dest" ]] ||
+            die "Use a new canonical backup directory outside the stand and checkout."
+        parent="$(dirname -- "$dest")"
+        [[ -d "$parent" && ! -L "$parent" && "$(stat -c '%u:%a' -- "$parent")" = "$(id -u):700" ]] ||
+            die "Backup parent must already be a private owner-only directory."
+        identity="$(id_compose ps -aq identity)"
+        postgres="$(db_compose ps -q postgres)"
+        [[ "$identity" =~ ^[a-f0-9]{64}$ && "$postgres" =~ ^[a-f0-9]{64}$ ]] ||
+            die "Expected one existing identity and running PostgreSQL container."
+        [[ "$(docker inspect --format '{{.State.Status}}' "$identity")" == exited ]] ||
+            die "Stop identity gracefully using stand.sh stop-identity."
+        [[ "$(docker inspect --format '{{.State.ExitCode}}' "$identity")" == 0 ]] ||
+            die "Identity did not stop cleanly; inspect before backing up."
+        [[ -z "$(docker ps -aq --filter label=org.locus.worker=1)" ]] ||
+            die "Reconcile all worker containers before backup."
+        volume="$(docker inspect --format '{{range .Mounts}}{{if and (eq .Type "volume") (eq .Destination "/opt/keycloak/data")}}{{.Name}}{{end}}{{end}}' "$identity")"
+        [[ "$volume" =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]*$ && -z "$(docker ps -q --filter "volume=$volume")" ]] ||
+            die "Identity volume is missing or still mounted by a running container."
+        pg_image="$(docker inspect --format '{{.Image}}' "$postgres")"
+        id_image="$(docker inspect --format '{{.Image}}' "$identity")"
+        commit="$(git -C "$repo" rev-parse HEAD)"
+        [[ -z "$(git -C "$repo" status --porcelain --untracked-files=no)" ]] ||
+            die "Use a clean tracked checkout for a versioned backup."
+        audit="$(dotnet "$dll" object reference-audit)"
+        python3 -c 'import json,sys; a=json.load(sys.stdin); sys.exit(0 if not a["busy"] and not any(a[k] for k in ("missingRequired","sizeMismatches","conflictingDigests")) else 1)' <<<"$audit" ||
+            die "Object reference audit is busy or inconsistent."
+        # Exclusive object-root lock extends through the entire snapshot.
+        exec 7<"$LOCUS_OBJECT_ROOT"
+        flock -xn 7 || die "Object store has active writers."
+        [[ "$(db_compose exec -T postgres psql -X -qAt -v ON_ERROR_STOP=1 -U locus -d locus -c "SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND pid<>pg_backend_pid() AND backend_type='client backend'")" == 0 ]] ||
+            die "Other database clients are connected; stop them before backup."
+        tmp="$(mktemp -d "$parent/.locus-backup.XXXXXXXX")"
+        trap 'rm -rf -- "$tmp"' EXIT
+        db_compose exec -T postgres pg_dump -U locus -d locus --format=custom >"$tmp/postgres.dump"
+        db_compose exec -T postgres pg_restore --list <"$tmp/postgres.dump" >/dev/null
+        docker run --rm --network none --read-only --entrypoint tar \
+            --mount "type=volume,source=$volume,target=/data,readonly" "$pg_image" \
+            --numeric-owner -C /data -cf - . >"$tmp/identity.tar"
+        tar --exclude='./??/.pending-*' -C "$LOCUS_OBJECT_ROOT" -cf "$tmp/objects.tar" .
+        tar -C "$bootstrap" -cf "$tmp/bootstrap.tar" .
+        python3 "$repo/infra/dev/backup_bundle.py" seal "$tmp" "$commit" "$root" "$pg_image" "$id_image"
+        # No overwrite; same-parent atomic publication. GNU mv -n may return
+        # success on a collision, so verify that the source actually moved.
+        mv -Tn -- "$tmp" "$dest"
+        [[ ! -e "$tmp" ]] || die "Backup destination already exists."
+        python3 -c 'import os,sys; fd=os.open(sys.argv[1],os.O_RDONLY|os.O_DIRECTORY); os.fsync(fd); os.close(fd)' "$parent"
+        trap - EXIT
+        printf 'Private backup sealed: %s\n' "$dest"
+        ;;
+    verify-backup)
+        [[ $# == 2 ]] || die "Usage: stand.sh verify-backup ABSOLUTE_DIRECTORY"
+        exec python3 "$repo/infra/dev/backup_bundle.py" verify "$2"
+        ;;
     stop-services)
         db_env
         local_docker
@@ -298,7 +381,7 @@ case "${1:-help}" in
         if mountpoint -q "$stage"; then sudo umount "$stage"; fi
         ;;
     help)
-        printf '%s\n' "init | trust-linux | build | prepare | api | scheduler | status | queue-status | object COMMAND | stop-services | unmount --scheduler-stopped" "Manual setup: services | storage | migrate | refresh-ranking | ranking revision UUID rank|unrank | ranking score UUID approve|publish|revoke | provision SUBJECT NAME | demo PLAYER_UUID"
+        printf '%s\n' "init | trust-linux | build | prepare | api | scheduler | status | queue-status | object COMMAND | stop-identity | backup DEST --offline | verify-backup DEST | stop-services | unmount --scheduler-stopped" "Manual setup: services | storage | migrate | refresh-ranking | ranking revision UUID rank|unrank | ranking score UUID approve|publish|revoke | provision SUBJECT NAME | demo PLAYER_UUID"
         ;;
     *) die "Unknown command; use help." ;;
 esac
