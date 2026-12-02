@@ -46,14 +46,38 @@ internal static class BlobBroker
         LinuxPrivateFiles.RemoveStaleBrokerSocket(socket,owner,group);
 
         phase("host-build");
-        var builder=WebApplication.CreateSlimBuilder(Array.Empty<string>());
+        var builder=WebApplication.CreateSlimBuilder(new WebApplicationOptions
+        {
+            Args=Array.Empty<string>(),
+            ApplicationName=typeof(BlobBroker).Assembly.GetName().Name!,
+            EnvironmentName=Environments.Production,
+            ContentRootPath=AppContext.BaseDirectory
+        });
+        // Preserve the host identity keys validated by WebApplicationBuilder
+        // when ConfigureKestrel is registered. Remove all external providers;
+        // the private listener cannot inherit API endpoints or TLS settings.
+        var application=builder.Environment.ApplicationName;
+        var environment=builder.Environment.EnvironmentName;
+        var contentRoot=builder.Environment.ContentRootPath;
         builder.Configuration.Sources.Clear();
+        builder.Configuration["applicationName"]=application;
+        builder.Configuration["environment"]=environment;
+        builder.Configuration["contentRoot"]=contentRoot;
         builder.Logging.ClearProviders();
+        phase("host-limits");
         builder.Configuration["Limits:ConcurrentRequests"]="16";
         builder.Configuration["Limits:Connections"]="32";
         ApiLimits.Configure(builder);
-        builder.WebHost.ConfigureKestrel(options=>options.ListenUnixSocket(socket,listen=>listen.Protocols=HttpProtocols.Http1));
+        phase("host-listener");
+        builder.WebHost.ConfigureKestrel(options=>
+        {
+            // Explicit empty endpoint configuration, even if a Kestrel
+            // configuration loader was registered by the default builder.
+            options.Configure(new ConfigurationBuilder().Build(),reloadOnChange:false);
+            options.ListenUnixSocket(socket,listen=>listen.Protocols=HttpProtocols.Http1);
+        });
         builder.Services.Configure<HostOptions>(options=>options.ShutdownTimeout=TimeSpan.FromMinutes(4));
+        phase("host-finalize");
         await using var app=builder.Build();
         app.UseRateLimiter();
         app.Use(async (http,next)=>
