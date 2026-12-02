@@ -225,6 +225,17 @@ try:
 finally:
     sql(f"REVOKE INSERT(state) ON privacy_requests FROM {api_role}")
 start(api_env,True)
+# Fail early if the real two-UID HTTP process cannot start with the actual
+# separated DB login. The longer auth suite still exercises data transfer,
+# replay/publication and broker restart against a populated database.
+from blob_broker import boundary
+with boundary(dll,transport=False) as broker:
+    config={"ConnectionStrings__Locus":api_env["ConnectionStrings__Locus"],
+            "Deployment__SeparatedDatabaseRoles":"true",
+            "Deployment__SeparatedObjectStore":"true"}
+    with broker.api(config,"http://127.0.0.1:5089"):
+        with urllib.request.urlopen("http://127.0.0.1:5089/health/ready",timeout=3) as response:
+            assert response.status==200
 # Run trusted fixture/CLI operations under the combined role; actual
 # HTTP processes and the scheduler publication probe use dedicated logins.
 # Keep the fixture's psql admin connection separate.

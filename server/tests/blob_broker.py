@@ -31,6 +31,12 @@ class Boundary:
         app = root / "app"
         shutil.copytree(dll.parent, app)
         self.dll = app / dll.name
+        # The HTTP host uses a physical content-root file provider and
+        # .NET may access per-user configuration. Do not inherit the
+        # runner's repository CWD or the nologin account's absent HOME.
+        home = root / "api-home"
+        home.mkdir(mode=0o700)
+        subprocess.run(["sudo","-n","chown",f"{account.pw_uid}:{account.pw_gid}",str(home)],check=True)
         self.dotnet = shutil.which("dotnet")
         assert self.dotnet
         self.env = dict(os.environ, LOCUS_OBJECT_ROOT=str(self.store),
@@ -44,6 +50,10 @@ class Boundary:
             "LOCUS_OBJECT_BROKER_SOCKET": str(self.socket),
             "DOTNET_ROOT": str(Path(self.dotnet).resolve().parent),
             "PATH": os.environ["PATH"],
+            "HOME": str(home),
+            "DOTNET_CLI_HOME": str(home),
+            "DOTNET_CLI_TELEMETRY_OPTOUT": "1",
+            "DOTNET_NOLOGO": "1",
         }
         self.broker = None
 
@@ -184,29 +194,46 @@ class Boundary:
 
     @contextlib.contextmanager
     def api(self, config, base):
-        proc = subprocess.Popen(self.command("--urls", base, extra=config),
-                                stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
-        try:
-            import urllib.request
-            for _ in range(100):
-                assert proc.poll() is None,"Separated API failed to start"
-                try:
-                    with urllib.request.urlopen(base+"/health/ready",timeout=1) as r:
-                        assert r.status==200
-                    break
-                except OSError:
-                    time.sleep(.2)
-            else:
-                raise AssertionError("Separated API not ready")
-            yield
-        finally:
-            if proc.poll() is None:
-                proc.terminate()
-                try:
-                    proc.wait(timeout=20)
-                except subprocess.TimeoutExpired:
-                    proc.kill()
-                    proc.wait(timeout=10)
+        # Keep startup diagnostics, but avoid dumping arbitrary request logs
+        # or the process environment. The file is private and disposable.
+        with tempfile.TemporaryFile(mode="w+t",encoding="utf-8") as log:
+            proc = subprocess.Popen(self.command("--urls", base, "--contentRoot", self.dll.parent, extra=config),
+                                    cwd=self.dll.parent,stdout=log,stderr=subprocess.STDOUT)
+            try:
+                import urllib.request
+                for _ in range(150):
+                    if proc.poll() is not None:
+                        raise AssertionError(f"Separated API exited during startup ({proc.returncode})")
+                    try:
+                        with urllib.request.urlopen(base+"/health/ready",timeout=1) as r:
+                            assert r.status==200
+                        break
+                    except OSError:
+                        time.sleep(.2)
+                else:
+                    raise AssertionError("Separated API not ready")
+                yield
+            except BaseException:
+                log.seek(0)
+                data=log.read(32768)
+                # Synthetic fixture credentials only; never output config
+                # values or raw connection strings from this process.
+                for k,v in config.items():
+                    if v and ("ConnectionStrings" in k or "Password" in k or "Secret" in k):
+                        data=data.replace(v,"[redacted]")
+                        for part in v.split(";"):
+                            if part.lower().startswith("password="):
+                                data=data.replace(part.split("=",1)[1],"[redacted]")
+                print("Separated API diagnostics:",data,flush=True)
+                raise
+            finally:
+                if proc.poll() is None:
+                    proc.terminate()
+                    try:
+                        proc.wait(timeout=20)
+                    except subprocess.TimeoutExpired:
+                        proc.kill()
+                        proc.wait(timeout=10)
 
 
 @contextlib.contextmanager
