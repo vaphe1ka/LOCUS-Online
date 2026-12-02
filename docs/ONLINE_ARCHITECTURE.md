@@ -609,3 +609,8 @@ Client verification binds the exact map gameplay hash, duration, rule versions,
 replay hash, mod settings and authoritative chart offset; rejudging must match
 all grades and combo. Server PP stays presentation data. A public descriptor
 never becomes an issued attempt or a replay outbox record.
+
+Spectator preparation uses the existing authenticated revision transport,
+immutable archive installer and bounded binary download. A separate disposable
+stage holds the replay only while verification runs. The worker reauthorizes
+the score after rejudging; the spectator payload contains no issuance receipt.
