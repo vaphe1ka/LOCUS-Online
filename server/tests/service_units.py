@@ -39,6 +39,8 @@ assert "Publication__HttpEnabled=false" in (root/"api.env.example").read_text()
 assert "Maintenance__ReadOnly=true" in (root/"api.env.example").read_text()
 assert "LOCUS_WORKER_DAEMON=rootless" in (root/names[1]).read_text()
 assert "Deployment__SeparatedObjectStore=true" in (root/names[2]).read_text()
+assert "Auth__MaxAccessTokenSeconds=120" in (root/names[2]).read_text()
+assert "Auth__RequireVerifiedEmail=true" in (root/names[2]).read_text()
 assert "Deployment__SeparatedDatabaseRoles=true" in (root/names[2]).read_text()
 assert "Deployment__SeparatedDatabaseRoles=true" in (root/names[1]).read_text()
 if shutil.which("systemd-analyze"):

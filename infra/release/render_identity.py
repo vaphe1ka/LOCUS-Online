@@ -84,6 +84,16 @@ def render(api, issuer, smtp):
     if len(mappers) != 1:
         raise ValueError("Unexpected API audience mapper")
     mappers[0]["config"]["included.custom.audience"] = api
+    scope=next(s for s in realm["clientScopes"] if s["name"]=="locus.player")
+    scope["protocolMappers"].append({
+        "name":"LOCUS verified email flag",
+        "protocol":"openid-connect",
+        "protocolMapper":"oidc-usermodel-property-mapper",
+        "consentRequired":False,
+        "config":{"user.attribute":"emailVerified","claim.name":"email_verified",
+                  "jsonType.label":"boolean","access.token.claim":"true",
+                  "id.token.claim":"false","introspection.token.claim":"true"},
+    })
     return realm
 
 

@@ -31,6 +31,8 @@ Environment=LOCUS_OBJECT_ROOT=/var/lib/locus/objects
 Environment=LOCUS_OBJECT_BROKER_SOCKET=/run/locus/blob/blob.sock
 Environment=Deployment__SeparatedDatabaseRoles=true
 Environment=Deployment__SeparatedObjectStore=true
+Environment=Auth__MaxAccessTokenSeconds=120
+Environment=Auth__RequireVerifiedEmail=true
 ExecStart=/usr/bin/env dotnet /opt/locus/current/Locus.Server.dll --urls http://127.0.0.1:5080
 TimeoutStopSec=5min
 KillMode=mixed

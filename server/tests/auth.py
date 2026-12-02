@@ -1709,6 +1709,29 @@ try:
     assert any(e["Route"] == "(unmatched)" and e["StatusCode"] == 401 for e in events)
     assert any(e["Route"] == "(unmatched)" and e["StatusCode"] == 404 for e in events)
     assert all(e["ElapsedMs"] >= 0 and e["RequestId"] for e in events)
+    with running(dict(env,Auth__MaxAccessTokenSeconds="120",Auth__RequireVerifiedEmail="true",
+                      Registration__InvitesEnabled="true")):
+        def production_token(subject="alpha",**claims):
+            now=int(time.time())
+            values=dict(iat=now,exp=now+120,email_verified=True)
+            values.update(claims)
+            return token(subject,**values)
+        assert request(bearer=production_token())["id"]==alpha
+        request(bearer=token(email_verified=True),expected=401)
+        now=int(time.time())
+        for invalid in (production_token(iat=now+60,exp=now+120),
+                        production_token(iat=None),production_token(exp=now+121,iat=now)):
+            request(bearer=invalid,expected=401)
+        for unverified in (production_token(email_verified=False),
+                           production_token(email_verified="true"),
+                           production_token(email_verified=None)):
+            request(bearer=unverified,expected=403)
+            request("/api/v1/account/register",unverified,403,"PUT",
+                    b'{"acceptInvite":true}',{"Content-Type":"application/json"})
+        # Privacy/status remain available to a verified signed subject even
+        # when gameplay access is denied by the email policy.
+        request("/api/v1/account/privacy",production_token(email_verified=False))
+        request("/api/v1/account/status",production_token(email_verified=False))
     with running(dict(env,Registration__InvitesEnabled="true")):
         invitation_tests(env)
         privacy_tests(env)

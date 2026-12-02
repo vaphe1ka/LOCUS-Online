@@ -25,10 +25,12 @@ internal static class AccountInvitations
         return q;
     }
 
-    private static async Task<IResult> RedeemAsync(HttpContext http,NpgsqlDataSource db)
+    private static async Task<IResult> RedeemAsync(HttpContext http,NpgsqlDataSource db,IConfiguration config)
     {
         var identity=PlayerAuth.Identity(http.User);
-        if(identity is null)return Results.Forbid();
+        if(identity is null||
+            (config.GetValue<bool>("Auth:RequireVerifiedEmail")&&!PlayerAuth.VerifiedEmail(http.User)))
+            return Results.Forbid();
         using var budget=CancellationTokenSource.CreateLinkedTokenSource(http.RequestAborted);
         budget.CancelAfter(TimeSpan.FromSeconds(15));
         var ct=budget.Token;

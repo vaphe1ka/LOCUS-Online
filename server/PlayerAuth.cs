@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using System.Globalization;
 using System.Text;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
@@ -27,6 +28,10 @@ internal static class PlayerAuth
         var issuer = builder.Configuration["Auth:Issuer"];
         var audience = builder.Configuration["Auth:Audience"];
         var enabled = issuer is not null || audience is not null;
+        var maximumLifetime=builder.Configuration.GetValue<int?>("Auth:MaxAccessTokenSeconds");
+        var requireEmail=builder.Configuration.GetValue<bool>("Auth:RequireVerifiedEmail");
+        if(maximumLifetime is <30 or >600||(!enabled&&(maximumLifetime.HasValue||requireEmail)))
+            throw new InvalidOperationException("Invalid production access-token policy.");
         if (enabled && (!ValidIssuer(issuer) ||
             string.IsNullOrWhiteSpace(audience) || audience.Length > 256 ||
             audience.Any(char.IsWhiteSpace)))
@@ -53,6 +58,13 @@ internal static class PlayerAuth
                 options.Authority = issuer;
                 options.Audience = audience;
                 options.BackchannelTimeout = TimeSpan.FromSeconds(10);
+                if(maximumLifetime is int seconds)
+                    options.Events.OnTokenValidated=context=>
+                    {
+                        if(context.Principal is not ClaimsPrincipal principal||!BoundedLifetime(principal,seconds))
+                            context.Fail("Unexpected access-token lifetime.");
+                        return Task.CompletedTask;
+                    };
                 options.TokenValidationParameters = new TokenValidationParameters
                 {
                     ValidateIssuer = true,
@@ -94,17 +106,35 @@ internal static class PlayerAuth
             .RequireAuthorization(Policy);
     }
 
+    private static string? Single(ClaimsPrincipal p,string name)
+    {
+        using var claims=p.FindAll(name).GetEnumerator();
+        if(!claims.MoveNext())return null;
+        var value=claims.Current.Value;return claims.MoveNext()?null:value;
+    }
+
+    private static bool BoundedLifetime(ClaimsPrincipal principal,int maximum)
+    {
+        // A provider configuration regression must not silently extend the
+        // access-token revocation window. No external introspection per call.
+        var now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        return long.TryParse(Single(principal,"iat"),NumberStyles.None,CultureInfo.InvariantCulture,out var issued)
+            && long.TryParse(Single(principal,"exp"),NumberStyles.None,CultureInfo.InvariantCulture,out var expires)
+            && issued>0&&issued<=now+30&&expires>issued&&expires-issued<=maximum;
+    }
+
+    internal static bool VerifiedEmail(ClaimsPrincipal principal)
+    {
+        var claims=principal.FindAll("email_verified").ToArray();
+        return claims.Length==1&&claims[0].ValueType==ClaimValueTypes.Boolean&&
+            bool.TryParse(claims[0].Value,out var verified)&&verified;
+    }
+
     // Inactive accounts may read their own status using the same signed
     // identity/scope checks, without gaining the active-player policy.
     internal static (string Issuer,string Subject)? Identity(ClaimsPrincipal user)
     {
         if(user.Identity?.IsAuthenticated!=true||user.HasClaim(c=>c.Type=="act"))return null;
-        static string? Single(ClaimsPrincipal p,string name)
-        {
-            using var claims=p.FindAll(name).GetEnumerator();
-            if(!claims.MoveNext())return null;
-            var value=claims.Current.Value;return claims.MoveNext()?null:value;
-        }
         var issuer=Single(user,"iss");var subject=Single(user,"sub");var scope=Single(user,"scope");
         if(issuer is null||Encoding.UTF8.GetByteCount(issuer)>512||!ValidSubject(subject)||
             scope is null||!scope.Split(' ',StringSplitOptions.RemoveEmptyEntries).Contains(Scope,StringComparer.Ordinal))return null;
@@ -114,13 +144,14 @@ internal static class PlayerAuth
     private sealed class ActivePlayerRequirement : IAuthorizationRequirement { }
 
     private sealed class ActivePlayerHandler(NpgsqlDataSource db, CurrentPlayer current,
-        IHttpContextAccessor http) : AuthorizationHandler<ActivePlayerRequirement>
+        IHttpContextAccessor http,IConfiguration config) : AuthorizationHandler<ActivePlayerRequirement>
     {
         protected override async Task HandleRequirementAsync(AuthorizationHandlerContext context,
             ActivePlayerRequirement requirement)
         {
             var identity=Identity(context.User);
-            if(identity is null)return;
+            if(identity is null||
+                (config.GetValue<bool>("Auth:RequireVerifiedEmail")&&!VerifiedEmail(context.User)))return;
             var (issuer,subject)=identity.Value;
 
             var request = http.HttpContext;

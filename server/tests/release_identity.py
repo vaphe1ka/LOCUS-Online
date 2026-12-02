@@ -39,6 +39,10 @@ assert not client["directAccessGrantsEnabled"] and not client["serviceAccountsEn
 assert client["redirectUris"] == ["http://127.0.0.1"]
 mapper = realm["clientScopes"][0]["protocolMappers"][0]
 assert mapper["config"]["included.custom.audience"] == API
+email_mapper=realm["clientScopes"][0]["protocolMappers"][-1]
+assert email_mapper["config"]["claim.name"]=="email_verified"
+assert email_mapper["config"]["jsonType.label"]=="boolean"
+assert email_mapper["config"]["user.attribute"]=="emailVerified"
 for settings in (SMTP | {"port": 25}, SMTP | {"port": "587"},
                  SMTP | {"host": "evil.invalid\n"}, SMTP | {"from": "malformed"},
                  SMTP | {"password": ""}, SMTP | {"extra": "unknown"}):

@@ -538,3 +538,16 @@ Use the exact provider image and re-provision provider/edge secrets.
 CI covers real PostgreSQL capture/restore with representative realm and
 user tables; actual Keycloak login, signing key and game identity
 continuity after a complete fresh-host restore remain acceptance.
+
+Production API units require a signed boolean email_verified claim for
+active-player operations and invitation redemption, and reject access
+tokens with an issued-at/expiry lifetime over 120 seconds (existing
+30-second clock skew remains). The generated realm maps only the
+verification flag, not the address, into the player token. Signed-account
+privacy/status still work for unverified or suspended linked users.
+The disposable stand leaves these optional guards off. Provider session
+revocation stops refresh immediately, while already issued access JWTs
+remain bounded by expiration plus clock skew (at most about 150 seconds);
+LOCUS account suspension/unlink denies the next active authorization
+without waiting for expiry. No per-request provider introspection or
+immediate individual-session access-token revocation is promised.
