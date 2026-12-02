@@ -16,7 +16,7 @@ FILES = ("postgres.dump", "identity.tar", "objects.tar", "bootstrap.tar")
 MANIFEST = "manifest.json"
 CHUNK = 1024 * 1024
 MAX_BLOB = 320 * 1024 * 1024
-MAX_ENTRIES = 1_000_257
+MAX_ENTRIES = 1_000_258
 
 def private_root(root):
     root = Path(root)
@@ -65,7 +65,8 @@ def check_objects(path):
                 raise ValueError("Unexpected object archive path")
             seen.add(name)
             if member.isdir():
-                if parts and (len(parts) != 1 or not re.fullmatch(r"[a-f0-9]{2}", parts[0])):
+                if parts and (len(parts) != 1 or
+                              (parts[0] != ".allocation" and not re.fullmatch(r"[a-f0-9]{2}", parts[0]))):
                     raise ValueError("Unexpected object archive directory")
                 if member.mode & 0o7777 != 0o700:
                     raise ValueError("Nonprivate object directory in archive")

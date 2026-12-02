@@ -60,9 +60,19 @@ older than one hour. `object reap-pending --apply` deletes at most 256 of
 those pending files after validating the complete bounded inventory. Busy
 writers return a busy result; unknown layout, links, nonprivate directories
 and invalid files fail closed before mutation. No committed object is deleted.
-Put checks available space including a 64 MiB reserve and requests file
-preallocation; provision a dedicated hard-capacity filesystem for actual
-aggregate disk limits. The free-space check alone is not a concurrent quota.
+A separate empty private .allocation directory serializes free-space
+admission across all writer processes/shards. Linux fallocate(KEEP_SIZE)
+reserves actual blocks before the gate is released; unsupported allocation
+or insufficient space fails closed. Streaming does not hold the allocation
+gate. The default 64 MiB filesystem reserve can be increased with
+LOCUS_OBJECT_RESERVE_BYTES (integer bytes, minimum 64 MiB). Existing immutable
+content is verified along with the entire incoming body without allocating
+another file. Provision a dedicated capacity-limited filesystem for the
+object root and input workspace; the kernel enforces that physical limit.
+The gate prevents cooperating allocations racing the reserve, but unrelated
+filesystem writers/metadata and other mount users are outside its guarantee.
+The empty .allocation inode is part of the private storage layout; do not
+remove or replace it while the service runs.
 
 `object reference-audit` additionally reads a repeatable-read PostgreSQL
 snapshot of all publication archives/assets/thumbnails, retained publication

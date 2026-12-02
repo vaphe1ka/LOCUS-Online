@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Globalization;
 using System.Security.Cryptography;
 
 namespace Locus.Server;
@@ -32,9 +33,16 @@ internal interface IBlobStore
 // Operator provisions a durable local filesystem and exclusive service UID.
 internal sealed class FileBlobStore : IBlobStore
 {
+    internal const string AllocationDirectory = ".allocation";
+    private const long DefaultReserveBytes = 64L * 1024 * 1024;
     private readonly string root;
+    private readonly long reserveBytes;
     internal string Root => root;
-    private FileBlobStore(string root) => this.root = root;
+    private FileBlobStore(string root, long reserveBytes)
+    {
+        this.root = root;
+        this.reserveBytes = reserveBytes;
+    }
 
     internal static FileBlobStore Open(string? path)
     {
@@ -42,7 +50,13 @@ internal sealed class FileBlobStore : IBlobStore
             throw new InvalidOperationException("A private Linux object root is required.");
         var root = WorkerContainer.SafePath(path, true);
         LinuxPrivateFiles.RequirePrivateDirectory(root);
-        return new(root);
+        var configured = Environment.GetEnvironmentVariable("LOCUS_OBJECT_RESERVE_BYTES");
+        var reserve = DefaultReserveBytes;
+        if (configured is not null &&
+            (!long.TryParse(configured, NumberStyles.None, CultureInfo.InvariantCulture, out reserve) ||
+                reserve < DefaultReserveBytes))
+            throw new InvalidOperationException("Invalid object store free-space reserve.");
+        return new(root, reserve);
     }
 
     // Store and staging must not overlap: the extraction container may
@@ -59,6 +73,49 @@ internal sealed class FileBlobStore : IBlobStore
 
     private string Shard(BlobReference reference) => Path.Combine(root, reference.Sha256[..2]);
 
+    // Root shared ownership is already held. A second, empty directory inode
+    // serializes only capacity admission across every process and shard.
+    // The kernel reserves blocks before releasing this gate; streaming never
+    // holds it. Process death releases the gate and pending blocks stay visible
+    // to the filesystem until bounded maintenance removes their file.
+    private async Task<FileStream> ReserveAsync(string pending, long bytes, CancellationToken ct)
+    {
+        var gatePath = Path.Combine(root, AllocationDirectory);
+        Directory.CreateDirectory(gatePath, LinuxPrivateFiles.DirectoryMode);
+        LinuxPrivateFiles.RequirePrivateDirectory(gatePath);
+        if (Directory.EnumerateFileSystemEntries(gatePath).Any())
+            throw new IOException("Unexpected allocation gate content.");
+        LinuxPrivateFiles.SyncDirectory(root);
+        Microsoft.Win32.SafeHandles.SafeFileHandle? gate;
+        while ((gate = LinuxPrivateFiles.TryLockDirectory(gatePath, exclusive: true)) is null)
+            await Task.Delay(20, ct);
+        using (gate)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (new DriveInfo(root).AvailableFreeSpace - reserveBytes < bytes)
+                throw new IOException("Insufficient object store capacity.");
+            var file = new FileStream(pending, new FileStreamOptions
+            {
+                Mode = FileMode.CreateNew, Access = FileAccess.Write, Share = FileShare.None,
+                Options = FileOptions.Asynchronous | FileOptions.SequentialScan,
+                BufferSize = 65536, UnixCreateMode = LinuxPrivateFiles.PendingMode
+            });
+            try
+            {
+                LinuxPrivateFiles.ReserveFileSpace(file.SafeFileHandle, bytes);
+                if (new DriveInfo(root).AvailableFreeSpace < reserveBytes)
+                    throw new IOException("Insufficient object store capacity after allocation.");
+                return file;
+            }
+            catch
+            {
+                await file.DisposeAsync();
+                File.Delete(pending);
+                throw;
+            }
+        }
+    }
+
     public async Task<BlobReference> PutAsync(Stream source, WorkerContract.Digest expected, CancellationToken ct)
     {
         if (!OperatingSystem.IsLinux()) throw new PlatformNotSupportedException();
@@ -69,25 +126,25 @@ internal sealed class FileBlobStore : IBlobStore
         // exclusive counterpart of this shared directory lease.
         using var writer = TryLockIngress(exclusive: false) ??
             throw new IOException("Object store maintenance active.");
-        const long reserve = 64L * 1024 * 1024;
-        if (new DriveInfo(root).AvailableFreeSpace < reference.Bytes + reserve)
-            throw new IOException("Insufficient object store capacity.");
         var shard = Shard(reference);
         Directory.CreateDirectory(shard, LinuxPrivateFiles.DirectoryMode);
         LinuxPrivateFiles.RequirePrivateDirectory(shard);
         // Persist the shard entry even if another concurrent writer created it.
         LinuxPrivateFiles.SyncDirectory(root);
         var target = Path.Combine(shard, reference.Sha256);
+        // Existing bytes do not need another allocation. Still verify the
+        // incoming body, even if another user already owns the same digest.
+        // Never allow mere knowledge of a hash to acknowledge an upload.
+        if (File.Exists(target))
+        {
+            await CopyAndCheckAsync(source, null, reference, ct, incoming: true);
+            await using var existing = await OpenVerifiedAsync(expected, ct);
+            return reference;
+        }
         var pending = Path.Combine(shard, ".pending-" + Guid.NewGuid().ToString("N"));
         try
         {
-            await using (var file = new FileStream(pending, new FileStreamOptions
-            {
-                Mode = FileMode.CreateNew, Access = FileAccess.Write, Share = FileShare.None,
-                Options = FileOptions.Asynchronous | FileOptions.SequentialScan,
-                BufferSize = 65536, UnixCreateMode = LinuxPrivateFiles.PendingMode,
-                PreallocationSize = reference.Bytes
-            }))
+            await using (var file = await ReserveAsync(pending, reference.Bytes, ct))
             {
                 await CopyAndCheckAsync(source, file, reference, ct);
                 await file.FlushAsync(ct);
@@ -141,7 +198,7 @@ internal sealed class FileBlobStore : IBlobStore
     }
 
     private static async Task CopyAndCheckAsync(Stream source, Stream? destination,
-        BlobReference expected, CancellationToken ct)
+        BlobReference expected, CancellationToken ct, bool incoming = false)
     {
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         var buffer = ArrayPool<byte>.Shared.Rent(65536);
@@ -156,14 +213,14 @@ internal sealed class FileBlobStore : IBlobStore
             {
                 total += count;
                 if (total > expected.Bytes)
-                    throw destination is not null ? new BlobContentMismatchException() :
+                    throw destination is not null || incoming ? new BlobContentMismatchException() :
                         new IOException("Stored object exceeds expected size.");
                 hash.AppendData(buffer, 0, count);
                 if (destination is not null)
                     await destination.WriteAsync(buffer.AsMemory(0, count), ct);
             }
             if (total != expected.Bytes || Convert.ToHexStringLower(hash.GetHashAndReset()) != expected.Sha256)
-                throw destination is not null ? new BlobContentMismatchException() :
+                throw destination is not null || incoming ? new BlobContentMismatchException() :
                     new IOException("Stored object digest mismatch.");
         }
         finally { ArrayPool<byte>.Shared.Return(buffer, clearArray: true); }

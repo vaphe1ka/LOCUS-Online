@@ -33,6 +33,9 @@ internal static class LinuxPrivateFiles
     private static extern int Flock(int fd, int operation);
     [DllImport("libc", EntryPoint = "fsync", SetLastError = true)]
     private static extern int Fsync(int fd);
+    [DllImport("libc", EntryPoint = "fallocate", SetLastError = true)]
+    private static extern int Allocate(Microsoft.Win32.SafeHandles.SafeFileHandle fd,
+        int mode, long offset, long length);
     [DllImport("libc", EntryPoint = "close")]
     private static extern int Close(int fd);
     [DllImport("libc", EntryPoint = "renameat2", SetLastError = true)]
@@ -105,6 +108,14 @@ internal static class LinuxPrivateFiles
         handle.Dispose();
         if (error == 11) return null; // Linux EWOULDBLOCK
         throw new IOException("Cannot lock private directory.");
+    }
+
+    // Require real kernel block reservation (KEEP_SIZE). Unsupported
+    // filesystems and ENOSPC fail closed, never silently use sparse files.
+    internal static void ReserveFileSpace(Microsoft.Win32.SafeHandles.SafeFileHandle file, long bytes)
+    {
+        if (bytes <= 0 || Allocate(file, 1, 0, bytes) != 0)
+            throw new IOException("Cannot reserve object storage blocks.");
     }
 
     internal static void SyncDirectory(string path)

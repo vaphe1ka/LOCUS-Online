@@ -45,6 +45,40 @@ inode = target.stat().st_ino
 assert call("object", "verify", h, size) == expected
 assert call("object", "put", source, h, size) == expected
 assert target.stat().st_ino == inode
+# An existing digest needs no additional allocation, but the body must
+# still match. An impossibly high reserve rejects a new object before IO.
+capacity = call("object", "inventory")["capacityBytes"]
+full = dict(env, LOCUS_OBJECT_RESERVE_BYTES=str(capacity + 1))
+assert call("object", "put", source, h, size, custom_env=full) == expected
+different = root / "capacity-blob"
+different.write_bytes(os.urandom(4096))
+other_hash, other_size = digest(different)
+call("object", "put", different, other_hash, other_size, expected=1, custom_env=full)
+call("object", "put", different, h, size, expected=1, custom_env=full)
+assert not object_path(other_hash).exists()
+assert not list(store.glob("*/.pending-*"))
+call("object", "inventory", expected=1, custom_env=dict(env, LOCUS_OBJECT_RESERVE_BYTES="0"))
+gate = store / ".allocation"
+assert gate.is_dir() and not list(gate.iterdir())
+# Every process must wait for the same allocation gate, independently
+# of shard. Existing-object verification may proceed while it is held.
+fd = os.open(gate, os.O_RDONLY | os.O_DIRECTORY)
+try:
+    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    with subprocess.Popen(["dotnet", str(dll), "object", "put", str(different),
+                           other_hash, str(other_size)], env=env,
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as pending:
+        time.sleep(0.5)
+        assert pending.poll() is None
+        assert not object_path(other_hash).exists()
+        assert call("object", "put", source, h, size) == expected
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        stdout, stderr = pending.communicate(timeout=75)
+        assert pending.returncode == 0, stderr
+        assert json.loads(stdout)["sha256"] == other_hash
+finally:
+    os.close(fd)
+assert object_path(other_hash).read_bytes() == different.read_bytes()
 call("object", "put", source, "0"*64, size, expected=1)
 call("object", "put", source, h, size-1, expected=1)
 call("object", "verify", "../x", size, expected=1)

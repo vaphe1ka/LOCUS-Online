@@ -40,6 +40,13 @@ internal static class StorageMaintenance
         {
             ct.ThrowIfCancellationRequested();
             var prefix = Path.GetFileName(shard);
+            if (prefix == FileBlobStore.AllocationDirectory)
+            {
+                LinuxPrivateFiles.RequirePrivateDirectory(shard);
+                if (Directory.EnumerateFileSystemEntries(shard).Any())
+                    throw new IOException("Unexpected allocation gate content.");
+                continue;
+            }
             if (++shards > 256 || !Hex(prefix, 2))
                 throw new IOException("Invalid object shard layout.");
             LinuxPrivateFiles.RequirePrivateDirectory(shard);
