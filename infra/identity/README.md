@@ -138,3 +138,13 @@ messages/passwords stay in Keycloak. Never change a user's immutable
 subject or bind a different subject by email during recovery. The private
 fixture deliberately has recovery disabled; SMTP credentials, delivery
 and real-user recovery acceptance are not provided by the repository.
+
+For a controlled Windows beta build, set both CMake cache values
+`-DLOCUS_RELEASE_ISSUER=https://identity.example/realms/locus` and
+`-DLOCUS_RELEASE_API=https://api.example` (replace example hosts with
+your verified deployment). The pair is compiled into locus.exe and cannot
+be overridden by LOCUS_ONLINE_ISSUER/API at runtime. Use a separate fresh
+build directory for each deployment; ordinary development builds leave
+both values empty. This embeds only public HTTPS addresses, not secrets
+or certificate trust exceptions. Real DNS, certificate validation and
+release acceptance still apply.
