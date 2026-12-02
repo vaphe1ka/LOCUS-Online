@@ -557,3 +557,9 @@ Private rank moderation now has operator CLI commands for rank/unrank and approv
 Current set detail includes `authoringDifficultyId` on each difficulty. Clients
 match an installed snapshot by origin, set, publication and authored difficulty
 ID, never by title or list order. A changed publication requires explicit update.
+
+Downloaded PLAY menu media uses one debounced asynchronous reader keyed by immutable
+publication, not extracted paths. It verifies the archive, reads encoded audio,
+decodes artwork and releases the temporary extraction on the worker. Only bytes
+and CPU pixels reach the window/audio owner. Inventory V3 adds previewStartMs;
+older derived indexes rebuild automatically.
