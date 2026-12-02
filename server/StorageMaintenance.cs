@@ -98,7 +98,7 @@ internal static class StorageMaintenance
     {
         using var lease = store.TryLockIngress(exclusive: true);
         if (lease is null) return new(true,null,0,0,0,0,0,0,0,0,0,[],[]);
-        var refs = new Dictionary<string,(long Minimum,long Maximum,bool Required)>(StringComparer.Ordinal);
+        var refs = new Dictionary<string,(long? Minimum,long? Maximum,bool Required)>(StringComparer.Ordinal);
         var conflicts = 0;
         await using (var connection = await db.OpenConnectionAsync(ct))
         await using (var tx = await connection.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, ct))
@@ -112,7 +112,7 @@ internal static class StorageMaintenance
                     UNION ALL SELECT archive_sha256,archive_bytes,state IN ('queued','running','succeeded')
                         FROM publication_jobs
                     UNION ALL SELECT replay_sha256,replay_bytes,state IN ('queued','running','verified')
-                        FROM attempts WHERE replay_sha256 IS NOT NULL AND replay_bytes IS NOT NULL
+                        FROM attempts WHERE replay_sha256 IS NOT NULL
                 )
                 SELECT digest,min(bytes),max(bytes),bool_or(required) FROM refs GROUP BY digest
                 """, connection, tx);
@@ -122,12 +122,14 @@ internal static class StorageMaintenance
                 {
                     if (refs.Count == MaxEntries) throw new IOException("Reference inventory budget exceeded.");
                     var digest = rows.GetString(0);
-                    var minimum = rows.GetInt64(1);
-                    var maximum = rows.GetInt64(2);
-                    if (!Hex(digest,64) || minimum < 1 || maximum > BlobReference.MaxBytes)
+                    long? minimum = rows.IsDBNull(1) ? null : rows.GetInt64(1);
+                    long? maximum = rows.IsDBNull(2) ? null : rows.GetInt64(2);
+                    if (!Hex(digest,64) || minimum is < 1 || maximum is > BlobReference.MaxBytes)
                         throw new IOException("Invalid retained content identity.");
                     if (minimum != maximum) conflicts++;
-                    refs.Add(digest, (minimum, maximum, rows.GetBoolean(3)));
+                    var required = rows.GetBoolean(3);
+                    if (required && minimum is null) throw new IOException("Required content length missing.");
+                    refs.Add(digest, (minimum, maximum, required));
                 }
             await tx.CommitAsync(ct);
         }
@@ -141,7 +143,10 @@ internal static class StorageMaintenance
             {
                 referenced++;
                 referencedBytes += bytes;
-                if (bytes != reference.Minimum || bytes != reference.Maximum) mismatches++;
+                // Legacy attempts retained a digest but no byte length. They
+                // still protect existing bytes; only known lengths can disagree.
+                if (reference.Minimum is not null &&
+                    (bytes != reference.Minimum || bytes != reference.Maximum)) mismatches++;
             }
             else
             {
