@@ -63,8 +63,8 @@ for damage, restore in [
      f"UPDATE schema_migrations SET checksum='{checksum('001_initial.sql')}' WHERE version=1"),
     ("DELETE FROM schema_migrations WHERE version=1",
      f"INSERT INTO schema_migrations(version,checksum) VALUES (1,'{checksum('001_initial.sql')}')"),
-    ("INSERT INTO schema_migrations(version,checksum) VALUES (25,'unknown')",
-     "DELETE FROM schema_migrations WHERE version=25"),
+    ("INSERT INTO schema_migrations(version,checksum) VALUES (2147483647,'unknown')",
+     "DELETE FROM schema_migrations WHERE version=2147483647"),
 ]:
     psql(damage, "locus_upgrade")
     migrate("locus_upgrade", expected=False)
