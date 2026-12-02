@@ -293,6 +293,7 @@ internal static class PublicationQueue
         switch (args)
         {
             case ["enqueue", var player, var request, var hash, var bytes]:
+            {
                 var digest = new WorkerContract.Digest(long.Parse(bytes, NumberStyles.None, CultureInfo.InvariantCulture), hash);
                 var blob = BlobReference.FromDigest(digest);
                 var store = FileBlobStore.Open(Environment.GetEnvironmentVariable("LOCUS_OBJECT_ROOT"));
@@ -301,6 +302,7 @@ internal static class PublicationQueue
                 await using (var verified = await store.OpenVerifiedAsync(digest, token)) { }
                 WorkerProcess.Write(await EnqueueAsync(db, Guid.ParseExact(player, "D"), Guid.ParseExact(request, "D"), blob, token));
                 return 0;
+            }
             case ["abort-upload", var uploadId, "--api-stopped"]:
                 // Retain the explicit operator command, but prove writer
                 // exclusion rather than trusting the flag by itself.
