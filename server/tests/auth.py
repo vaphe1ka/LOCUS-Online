@@ -292,6 +292,9 @@ def delivery_tests(valid):
     detail=request("/api/v1/maps/sets/"+detail_id,valid)
     assert detail["setId"]==detail_id and detail["difficulties"] and detail["archiveBytes"]>0
     assert all(x["revisionId"] in all_ids for x in detail["difficulties"])
+    authoring_ids=[x["authoringDifficultyId"] for x in detail["difficulties"]]
+    assert len(set(authoring_ids))==len(authoring_ids)
+    assert all(len(x)==32 and all(ch in "0123456789abcdef" for ch in x) for x in authoring_ids)
     request("/api/v1/maps/sets/"+detail_id,expected=401)
     request("/api/v1/maps/sets/"+str(uuid.uuid4()),valid,404)
     for query in ("status=invalid","sort=invalid","minStars=-1","minStars=5&maxStars=4","maxStars=NaN"):
