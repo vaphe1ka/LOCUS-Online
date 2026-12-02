@@ -81,6 +81,15 @@ class Boundary:
                                            env=env, stdout=subprocess.PIPE,
                                            stderr=subprocess.PIPE, text=True)
             try:
+                # Detect premature exit immediately rather than masking its
+                # failure with a notification timeout or cleanup assertion.
+                ready, _, _ = select.select([notify,self.broker.stderr], [], [], 20)
+                if self.broker.stderr in ready:
+                    proc,self.broker=self.broker,None
+                    if proc.poll() is None:
+                        proc.terminate()
+                    raise AssertionError(("Broker startup failed",proc.communicate(timeout=10)))
+                assert notify in ready,"Broker startup notification missing"
                 assert notify.recv(128)==b"READY=1"
             finally:
                 Path(notify_path).unlink()
@@ -193,7 +202,7 @@ class Boundary:
 
 
 @contextlib.contextmanager
-def boundary(dll):
+def boundary(dll, *, transport=True):
     # This is deliberately a real second system identity, not a chmod-only
     # fixture or a simulated permission error.
     subprocess.run(["sudo","-n","useradd","--system","--user-group",
@@ -205,7 +214,8 @@ def boundary(dll):
             fixture=Boundary(dll,root)
             try:
                 fixture.start()
-                fixture.verify_transport()
+                if transport:
+                    fixture.verify_transport()
                 yield fixture
             finally:
                 fixture.stop()

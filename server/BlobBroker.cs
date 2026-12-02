@@ -9,10 +9,24 @@ internal static class BlobBroker
 {
     internal static async Task<int> RunAsync()
     {
+        var phase="configuration";
+        try { return await ServeAsync(p=>phase=p); }
+        catch(Exception e)
+        {
+            // Fixed phases and exception class only: never print host paths,
+            // request bodies, connection strings or configuration values.
+            Console.Error.WriteLine($"Object broker failure: {phase}; {e.GetType().Name}; 0x{e.HResult:x8}");
+            return 1;
+        }
+    }
+
+    private static async Task<int> ServeAsync(Action<string> phase)
+    {
         if(!OperatingSystem.IsLinux())throw new PlatformNotSupportedException();
         var group=LinuxPrivateFiles.SharedObjectGid()??throw new IOException("Shared object group required.");
         var owner=LinuxPrivateFiles.EffectiveUid();
         var store=FileBlobStore.Open(Environment.GetEnvironmentVariable("LOCUS_OBJECT_ROOT"));
+        phase("object-root");
         var identity=LinuxPrivateFiles.RequireSharedDirectory(store.Root,owner,group,false);
         // Existing shards must still be private after migration to the
         // group-readable root. This is bounded by the 256 shard names.
@@ -23,6 +37,7 @@ internal static class BlobBroker
                 throw new IOException("Unexpected shared object root entry.");
             LinuxPrivateFiles.RequirePrivateDirectory(entry);
         }
+        phase("socket-directory");
         var socket=BrokerBlobStore.SocketPath(Environment.GetEnvironmentVariable("LOCUS_OBJECT_BROKER_SOCKET"));
         var directory=Path.GetDirectoryName(socket)!;
         store.RequireSeparate(directory);
@@ -30,6 +45,7 @@ internal static class BlobBroker
             ??throw new IOException("Object broker already active.");
         LinuxPrivateFiles.RemoveStaleBrokerSocket(socket,owner,group);
 
+        phase("host-build");
         var builder=WebApplication.CreateSlimBuilder(Array.Empty<string>());
         builder.Configuration.Sources.Clear();
         builder.Logging.ClearProviders();
@@ -85,11 +101,14 @@ internal static class BlobBroker
         });
         try
         {
+            phase("listener-start");
             await app.StartAsync();
-            File.SetUnixFileMode(socket,UnixFileMode.UserRead|UnixFileMode.UserWrite|UnixFileMode.GroupRead|UnixFileMode.GroupWrite);
-            LinuxPrivateFiles.RequireBrokerSocket(socket,owner,group);
+            phase("socket-mode");
+            LinuxPrivateFiles.ConfigureBrokerSocket(socket,owner,group);
+            phase("service-notify");
             ServiceNotify.Ready();
             WorkerProcess.Write(new{state="broker-ready"});
+            phase("serving");
             await app.WaitForShutdownAsync();
             return 0;
         }

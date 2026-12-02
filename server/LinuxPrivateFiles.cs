@@ -124,6 +124,19 @@ internal static class LinuxPrivateFiles
             throw new IOException("API must not have Docker daemon access.");
     }
 
+    [DllImport("libc", EntryPoint = "chmod", SetLastError = true)]
+    private static extern int Chmod([MarshalAs(UnmanagedType.LPUTF8Str)] string path,uint mode);
+
+    internal static void ConfigureBrokerSocket(string path,uint owner,uint group)
+    {
+        var s=Read(path);
+        if((s.Mode&0xf000)!=0xc000||s.Uid!=owner||s.Gid!=group)
+            throw new IOException("Unexpected bound broker socket identity.");
+        if(Chmod(path,0x1b0)!=0)
+            throw new IOException("Cannot set broker socket mode.");
+        RequireBrokerSocket(path,owner,group);
+    }
+
     internal static void RequireBrokerSocket(string path,uint owner,uint group)
     {
         var s=Read(path);

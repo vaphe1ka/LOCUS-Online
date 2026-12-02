@@ -1787,7 +1787,7 @@ try:
     # Exercise actual authenticated ingress and delivery through the broker
     # as a distinct system UID. Existing private-stand tests remain intact.
     from blob_broker import boundary
-    with boundary(dll) as broker:
+    with boundary(dll,transport=False) as broker:
         source_store=Path(env["LOCUS_OBJECT_ROOT"])
         candidates=scalar("""
             SELECT r.id||'|'||p.archive_sha256||'|'||p.archive_bytes
