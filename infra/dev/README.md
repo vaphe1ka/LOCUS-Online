@@ -183,6 +183,7 @@ Command Prompt:
 
 ```bat
 git pull --ff-only
+cd C:\Projects\LOCUS
 test_online.bat
 ```
 

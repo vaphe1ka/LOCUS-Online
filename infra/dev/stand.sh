@@ -168,7 +168,11 @@ case "${1:-help}" in
 
     build)
         local_docker
-        cmake -S "$repo" -B "$build" -DCMAKE_BUILD_TYPE=Release -DLOCUS_BUILD_APP=OFF -DLOCUS_BUILD_TESTS=ON
+        sdk=()
+        if [[ -n "${LOCUS_SDK_CHECKOUT:-}" ]]; then
+            sdk+=("-DFETCHCONTENT_SOURCE_DIR_LOCUS_SDK=$(realpath -- "$LOCUS_SDK_CHECKOUT")")
+        fi
+        cmake -S "$repo" -B "$build" -DCMAKE_BUILD_TYPE=Release -DLOCUS_BUILD_TESTS=ON "${sdk[@]}"
         cmake --build "$build" --target locus_worker locus_worker_fixture --parallel "${LOCUS_DEV_BUILD_JOBS:-2}"
         dotnet build "$repo/server/Locus.Server.csproj" -c Release
         mkdir -p "$build/image"

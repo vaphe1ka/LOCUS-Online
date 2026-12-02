@@ -5,7 +5,7 @@ network server. It links the portable production package and scoring code.
 Build on Linux (or Windows) without desktop dependencies:
 
 ```sh
-cmake -S . -B build-worker -DLOCUS_BUILD_APP=OFF -DLOCUS_BUILD_TESTS=ON -DCMAKE_BUILD_TYPE=Release
+cmake -S . -B build-worker -DLOCUS_BUILD_TESTS=ON -DCMAKE_BUILD_TYPE=Release
 cmake --build build-worker --config Release --target locus_worker locus_worker_fixture
 ctest --test-dir build-worker -C Release -R locus_worker_protocol_v1 --output-on-failure
 ```

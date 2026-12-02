@@ -6,7 +6,6 @@ on:
       - "infra/**"
       - "protocol/**"
       - "workers/**"
-      - "src/**"
       - "cmake/**"
       - "CMakeLists.txt"
       - "tests/worker_fixture.cpp"
@@ -17,7 +16,6 @@ on:
       - "infra/**"
       - "protocol/**"
       - "workers/**"
-      - "src/**"
       - "cmake/**"
       - "CMakeLists.txt"
       - "tests/worker_fixture.cpp"
@@ -67,7 +65,6 @@ jobs:
           python3 server/tests/separated_backup.py
           python3 server/tests/release_preflight.py
           python3 server/tests/release_identity.py
-          python3 server/tests/release_candidate.py
           python3 server/tests/backend_candidate.py
           python3 server/tests/service_units.py
           python3 server/tests/publish_metrics.py
@@ -118,13 +115,14 @@ jobs:
         run: psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -U locus -d locus -f server/tests/seed.sql
       - name: Build real worker
         run: |
-          cmake -S . -B build/server-worker -G Ninja -DCMAKE_BUILD_TYPE=Release -DLOCUS_BUILD_APP=OFF -DLOCUS_BUILD_TESTS=ON
+          cmake -S . -B build/server-worker -G Ninja -DCMAKE_BUILD_TYPE=Release -DLOCUS_BUILD_TESTS=ON
           cmake --build build/server-worker --target locus_worker locus_worker_fixture --parallel 2
       - name: HTTP and isolated worker smoke
         run: |
           set -euo pipefail
           mkdir -p build/backend-smoke/stage build/worker-image
           cp build/server-worker/locus_worker build/worker-image/
+          ctest --test-dir build/server-worker --output-on-failure --no-tests=error
           docker build -t locus-worker-ci -f infra/worker/Dockerfile build/worker-image
           export LOCUS_WORKER_IMAGE="$(docker image inspect --format '{{.Id}}' locus-worker-ci)"
           sudo mount -t tmpfs -o size=384m,nr_inodes=1024,nosuid,nodev,noexec,mode=0700,uid="$(id -u)",gid="$(id -g)" tmpfs "$PWD/build/backend-smoke/stage"

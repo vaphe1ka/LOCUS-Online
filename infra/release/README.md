@@ -60,7 +60,7 @@ is added. Verify the manifest and ZIP downloaded from the trusted CI run before
 extracting or publishing. Supply the expected commit/version independently
 of the manifest, and either the expected deployment origins or --offline:
 
-    python3 infra/release/verify_candidate.py LOCUS-windows-x64.manifest.json LOCUS-windows-x64.zip --commit FULL_COMMIT --version X.Y.Z --offline
+    python3 ../LOCUS/tools/verify_candidate.py LOCUS-windows-x64.manifest.json LOCUS-windows-x64.zip --commit FULL_COMMIT --version X.Y.Z --offline
 
 For an online candidate replace --offline with --issuer and --api using
 the approved HTTPS deployment values. The verifier checks exact identity,
