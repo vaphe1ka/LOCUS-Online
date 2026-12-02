@@ -752,3 +752,17 @@ must review remaining categories separately. Bounded to 100k rows and
 64 MiB with no silently truncated successful output; larger requests need
 a separately reviewed export path. Keep outputs outside the repository,
 object store and logs; remove them according to operator retention policy.
+
+### Read-only maintenance
+
+Start the API with Maintenance__ReadOnly=true and optionally
+Maintenance__RetryAfterSeconds (1–3600, default 120). All mutating methods
+under /api/v1 return 503 and Retry-After before JWT/database authorization
+or body admission, including future routes. Authenticated reads, /me,
+catalog and health remain available. GET /api/v1/service is public,
+non-cacheable and reports mode/retryAfterSeconds; /me reports serviceMode,
+which the native HOME account view displays at login/refresh. New invited
+users see maintenance if registration is paused. The gate is startup
+configuration, not a transactional quiescence guarantee: drain/stop API
+and scheduler before offline backups or migrations. Worker commits,
+operator CLI and deadlines are unaffected. No public admin toggle.

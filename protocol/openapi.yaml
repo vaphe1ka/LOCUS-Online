@@ -34,6 +34,21 @@ paths:
                   schemaVersion: {type: integer}
                 required: [status, schemaVersion]
         '503': {description: Database or expected schema unavailable}
+  /api/v1/service:
+    get:
+      operationId: serviceMode
+      description: Public startup-selected HTTP service mode. In read-only mode every mutating API method returns 503 and Retry-After before body admission.
+      responses:
+        '200':
+          description: Current mode; no-store
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [mode, retryAfterSeconds]
+                properties:
+                  mode: {type: string, enum: [online, read-only]}
+                  retryAfterSeconds: {type: integer, minimum: 0, maximum: 3600}
   /api/v1/me:
     get:
       operationId: currentPlayer
@@ -47,11 +62,12 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [id, displayName, createdAt]
+                required: [id, displayName, createdAt, serviceMode]
                 properties:
                   id: {type: string, format: uuid}
                   displayName: {type: string}
                   createdAt: {type: string, format: date-time}
+                  serviceMode: {type: string, enum: [online, read-only]}
         '401': {description: Missing or invalid access token, or authentication disabled}
         '403': {description: Missing player scope, unmapped identity or inactive player}
   /api/v1/me/sets:

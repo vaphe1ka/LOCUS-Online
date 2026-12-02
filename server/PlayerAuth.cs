@@ -88,8 +88,9 @@ internal static class PlayerAuth
 
     internal static void Map(WebApplication app)
     {
-        app.MapGet("/api/v1/me", (CurrentPlayer player) =>
-            Results.Ok(player.Value ?? throw new InvalidOperationException("Missing authorized player.")))
+        app.MapGet("/api/v1/me", (CurrentPlayer player,ServiceMode mode) =>
+            Results.Ok((player.Value ?? throw new InvalidOperationException("Missing authorized player."))
+                with { ServiceMode=mode.Name }))
             .RequireAuthorization(Policy);
     }
 
@@ -144,7 +145,7 @@ internal static class PlayerAuth
     }
 }
 
-internal sealed record PlayerIdentity(Guid Id, string DisplayName, DateTime CreatedAt);
+internal sealed record PlayerIdentity(Guid Id, string DisplayName, DateTime CreatedAt,string ServiceMode="online");
 internal sealed class CurrentPlayer
 {
     internal PlayerIdentity? Value { get; set; }

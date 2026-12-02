@@ -143,6 +143,8 @@ builder.Logging.AddFilter("Microsoft.AspNetCore.Routing.EndpointMiddleware", Log
 if (string.IsNullOrEmpty(builder.Configuration["urls"]))
     builder.WebHost.UseUrls("http://127.0.0.1:5080");
 ApiLimits.Configure(builder);
+var serviceMode=new ServiceMode(builder.Configuration);
+builder.Services.AddSingleton(serviceMode);
 builder.Services.AddProblemDetails();
 builder.Services.AddHttpContextAccessor();
 PlayerAuth.Configure(builder);
@@ -172,6 +174,7 @@ app.Use(async (context, next) =>
     await next(context);
 });
 app.UseRateLimiter();
+serviceMode.Use(app);
 app.UseAuthentication();
 app.UseAuthorization();
 ReadApi.Map(app);

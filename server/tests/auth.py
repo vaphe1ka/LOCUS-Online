@@ -1700,6 +1700,29 @@ try:
     with running(dict(env,Registration__InvitesEnabled="true")):
         invitation_tests(env)
         privacy_tests(env)
+    # Read-only maintenance blocks mutating methods before body
+    # admission, preserving reads and existing receipt identities.
+    with running(dict(env,Maintenance__ReadOnly="true",Maintenance__RetryAfterSeconds="45",
+                      Registration__InvitesEnabled="true")):
+        bearer=token("beta")
+        assert request("/api/v1/service")=={"mode":"read-only","retryAfterSeconds":45}
+        assert request("/api/v1/me",bearer)["serviceMode"]=="read-only"
+        request("/api/v1/maps")
+        request("/api/v1/account/privacy",bearer)
+        for path in ("/api/v1/attempts/"+str(uuid.uuid4()),
+                     "/api/v1/map-publications/"+str(uuid.uuid4())+"?base=none&rights=1",
+                     "/api/v1/account/register","/api/v1/account/privacy/export",
+                     "/api/v1/moderation/accounts/"+str(uuid.uuid4()),
+                     "/api/v1/future-mutation"):
+            req=urllib.request.Request(base+path,data=b"not a valid request",method="PUT")
+            try:
+                with urllib.request.urlopen(req,timeout=5):
+                    raise AssertionError("Maintenance accepted a mutation")
+            except urllib.error.HTTPError as error:
+                with error:
+                    assert error.code==503 and error.headers["Retry-After"]=="45"
+                    assert error.headers["Cache-Control"]=="no-store"
+        assert request("/health/ready")["status"]=="ready"
     # A separate constrained API process exercises pre-auth concurrency
     # without changing the budgets or data of the preceding full suite.
     limited = dict(env, Limits__ConcurrentRequests="1", Limits__RequestsPerSecond="512",
