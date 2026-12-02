@@ -90,8 +90,11 @@ respective ConnectionStrings__Locus credentials. This implies the
 restricted database startup check. The HTTP process cannot access the
 daemon binding; the scheduler may only read it and update its mode.
 The scheduler cannot read or write private identity bindings, invitations,
-privacy requests, capabilities or moderation audit. Startup rejects swapped
-or combined roles and unexpected effective column privileges.
+privacy requests, capabilities or moderation audit. The API can append
+but cannot rewrite/delete existing moderation audit rows, and can redeem
+but not issue/revoke/delete invitations. Startup rejects swapped
+or combined roles and unexpected effective column privileges, including
+column-only migration ledger writes and privilege grant options.
 
 The combined profile (the script default) exists for the private test
 stand and trusted local operator commands, not for separated deployment.
