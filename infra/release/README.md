@@ -95,3 +95,28 @@ current application. A compromised runtime can mutate game data. OS
 identity/storage and per-service database grants are separate gates.
 CI exercises the full integration suite using restricted runtime DML
 with a separate privileged fixture connection.
+
+## Dedicated object volume
+
+Provision a separately mounted durable ext4 or XFS filesystem for
+LOCUS_OBJECT_ROOT. Its mount root must be owned by the service UID, mode
+0700, with rw,nosuid,nodev,noexec; no lost+found or other non-store content,
+bind aliases or nested mounts. Set LOCUS_OBJECT_VOLUME_MAX_BYTES to the
+approved physical byte ceiling in both runtime environments. The server
+fails closed if the actual filesystem exceeds it, is a directory on the
+host's main filesystem, has aliases or unsafe mount flags, or cannot hold
+one maximum object beyond LOCUS_OBJECT_RESERVE_BYTES.
+
+The kernel capacity, allocation gate and fallocate reservations account
+for actual pending/committed/quarantined blocks, not just logical job
+bytes. No per-request inventory scan. This is a whole-volume limit, not
+a quota on a subdirectory or a cloud storage implementation. Do not mount
+other service data on it. Stage remains separately bounded tmpfs and
+the single scheduler input remains separately owned and limited to one
+maximum blob. Verify total host memory/disk budgets for those paths and
+database/backup volumes too. Unmounting/replacing a live service mount
+is outside the contract: stop both services before volume maintenance.
+
+CI uses a disposable real ext4 image and tests physical exhaustion,
+dedup under low capacity, recovery after releasing extents, nonmount
+rejection and rejection of an aliased mount.

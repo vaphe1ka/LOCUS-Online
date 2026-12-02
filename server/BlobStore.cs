@@ -57,6 +57,7 @@ internal sealed class FileBlobStore : IBlobStore
             (!long.TryParse(configured, NumberStyles.None, CultureInfo.InvariantCulture, out reserve) ||
                 reserve < DefaultReserveBytes))
             throw new InvalidOperationException("Invalid object store free-space reserve.");
+        StorageVolume.Require(root,reserve,Environment.GetEnvironmentVariable("LOCUS_OBJECT_VOLUME_MAX_BYTES"));
         return new(root, reserve);
     }
 

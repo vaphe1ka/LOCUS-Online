@@ -70,6 +70,21 @@ jobs:
           build/protocol-check/bin/python server/tests/openapi_contract.py
       - name: Build backend
         run: dotnet build server/Locus.Server.csproj -c Release
+      - name: Verify dedicated object filesystem quota
+        run: |
+          set -euo pipefail
+          mkdir -p build/volume-check
+          root="$PWD/build/volume-check/objects"
+          ordinary="$PWD/build/volume-check/ordinary"
+          mkdir -m 700 "$root" "$ordinary"
+          truncate -s 512M build/volume-check/volume.img
+          mkfs.ext4 -q -F -m 0 build/volume-check/volume.img
+          sudo mount -o loop,nosuid,nodev,noexec build/volume-check/volume.img "$root"
+          trap 'sudo umount "$root"' EXIT
+          sudo rmdir "$root/lost+found"
+          sudo chown "$(id -u):$(id -g)" "$root"
+          chmod 700 "$root"
+          python3 server/tests/dedicated_volume.py server/bin/Release/net10.0/Locus.Server.dll "$root" "$ordinary"
       - name: Build real worker
         run: |
           cmake -S . -B build/server-worker -G Ninja -DCMAKE_BUILD_TYPE=Release -DLOCUS_BUILD_APP=OFF -DLOCUS_BUILD_TESTS=ON

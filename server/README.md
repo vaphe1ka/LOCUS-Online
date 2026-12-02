@@ -775,3 +775,12 @@ reconciliation. A forced kill is still recoverable by the next supervisor
 under the existing exclusive workspace/database fences; no running claim
 is cleared merely because a signal arrived. A service manager must allow
 at least nine minutes for stop before escalating to SIGKILL.
+
+A controlled deployment can require a dedicated object filesystem via
+LOCUS_OBJECT_VOLUME_MAX_BYTES (positive decimal bytes). Only an exact,
+exclusive ext4/XFS mount root with rw,nosuid,nodev,noexec and no nested
+mounts or aliases is accepted; total capacity must fit the configured
+ceiling and leave room for one maximum blob beyond the reserve.
+Ordinary private development may omit the setting. The filesystem
+provides the real physical quota for all object states; existing
+allocation fencing and fallocate enforce admission without scanning.

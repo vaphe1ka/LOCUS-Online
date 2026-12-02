@@ -156,9 +156,9 @@ internal static class WorkerContainer
         return path;
     }
 
-    private sealed record MountInfo(string Target, string Root, string Options, string Type, string SuperOptions);
+    internal sealed record MountInfo(string Target, string Root, string Options, string Type, string SuperOptions,string Device);
 
-    private static IEnumerable<MountInfo> Mounts()
+    internal static IEnumerable<MountInfo> Mounts()
     {
         foreach (var line in File.ReadLines("/proc/self/mountinfo"))
         {
@@ -171,7 +171,7 @@ internal static class WorkerContainer
             // Linux mountinfo escapes spaces, tabs, newlines and backslashes.
             var target = left[4].Replace("\\040", " ").Replace("\\011", "\t")
                 .Replace("\\012", "\n").Replace("\\134", "\\");
-            yield return new MountInfo(target, left[3], left[5], right[0], right[2]);
+            yield return new MountInfo(target, left[3], left[5], right[0], right[2],left[2]);
         }
     }
 
