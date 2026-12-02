@@ -551,3 +551,12 @@ remain bounded by expiration plus clock skew (at most about 150 seconds);
 LOCUS account suspension/unlink denies the next active authorization
 without waiting for expiry. No per-request provider introspection or
 immediate individual-session access-token revocation is promised.
+
+The production identity integration fixture builds the actual optimized
+provider image, creates a separate database/login and bridge, imports
+a generated verified-email realm, and tests browser PKCE, game invitation
+redemption, production JWT bounds and refresh revocation through the
+real TLS Nginx edge. It recreates the provider without the bootstrap
+overlay and checks persisted user IDs, signing keys and health. All
+accounts/certificates are disposable, listeners are loopback-only, and
+SMTP delivery is intentionally not simulated as real email acceptance.

@@ -17,8 +17,13 @@ import uuid
 
 dll = Path(sys.argv[1]).resolve()
 root = Path(sys.argv[2]).resolve()
-issuer = "https://127.0.0.1:5444/realms/locus"
-api = "https://127.0.0.1:5445"
+production = len(sys.argv)==4 and sys.argv[3]=="--production"
+issuer = "https://id.locus.test/realms/locus" if production else "https://127.0.0.1:5444/realms/locus"
+api = "https://api.locus.test" if production else "https://127.0.0.1:5445"
+audience = "https://api.locus.test"
+bind = "http://127.0.0.1:5080" if production else api
+first_name = "KeycloakProdCI" if production else "KeycloakCI"
+second_name = first_name+"2"
 client = "locus-desktop"
 callback = "http://127.0.0.1:39193"
 # Consume the exact same private setup as the documented playtest.
@@ -46,27 +51,30 @@ assert "S256" in metadata["code_challenge_methods_supported"]
 assert metadata.get("authorization_response_iss_parameter_supported") is True
 assert "code" in metadata["response_types_supported"]
 for endpoint in ("authorization_endpoint", "token_endpoint", "revocation_endpoint"):
-    assert metadata[endpoint].startswith("https://127.0.0.1:5444/")
+    assert metadata[endpoint].startswith(issuer+"/protocol/openid-connect/")
 
-env = dict(os.environ, Auth__Issuer=issuer, Auth__Audience="https://api.locus.test",
-           ASPNETCORE_Kestrel__Certificates__Default__Path=str(setup / "api/tls.crt"),
-           ASPNETCORE_Kestrel__Certificates__Default__KeyPath=str(setup / "api/tls.key"))
+env = dict(os.environ, Auth__Issuer=issuer, Auth__Audience=audience)
+if production:
+    env.update(Auth__MaxAccessTokenSeconds="120",Auth__RequireVerifiedEmail="true")
+else:
+    env.update(ASPNETCORE_Kestrel__Certificates__Default__Path=str(setup / "api/tls.crt"),
+               ASPNETCORE_Kestrel__Certificates__Default__KeyPath=str(setup / "api/tls.key"))
 def provision(sub, name, success=True):
     r = subprocess.run(["dotnet", str(dll), "provision-player", sub, name],
                        env=env, capture_output=True, text=True, timeout=40)
     assert (r.returncode == 0) == success, r.stderr
     return str(uuid.UUID(r.stdout.strip())) if success else None
 
-player = provision(subject, "KeycloakCI")
+player = provision(subject, first_name)
 second_user = realm["users"][1]
 second_subject = str(uuid.UUID(second_user["id"]))
 assert second_subject != subject
-invite=subprocess.run(["dotnet",str(dll),"invitations","issue",second_subject,"KeycloakCI2"],
+invite=subprocess.run(["dotnet",str(dll),"invitations","issue",second_subject,second_name],
                       env=env,capture_output=True,text=True,timeout=40)
 assert invite.returncode==0,invite.stderr
 env["Registration__InvitesEnabled"]="true"
 provision(subject, "DuplicateSubject", False)
-provision(str(uuid.uuid4()), "keycloakci", False)
+provision(str(uuid.uuid4()), first_name.lower(), False)
 provision("bad subject", "InvalidSubject", False)
 # Duplicate subject insertion must roll back the new player.
 check = subprocess.run(["psql", "-X", "-qAt", "-v", "ON_ERROR_STOP=1",
@@ -173,6 +181,11 @@ def assert_access_contract(access, expected_subject=subject):
     assert "https://api.locus.test" in audiences, "Missing LOCUS API audience"
     assert "locus.player" in claims.get("scope", "").split(), "Missing player scope"
     assert "act" not in claims, "Unexpected delegated identity"
+    if production:
+        assert claims.get("email_verified") is True,"Missing signed verified-email boolean"
+        assert "email" not in claims,"Unexpected email address exposure"
+        assert type(claims.get("iat")) is int and type(claims.get("exp")) is int
+        assert 0<claims["exp"]-claims["iat"]<=120
 
 assert_access_contract(tokens["access_token"])
 
@@ -194,14 +207,15 @@ if "LOCUS_TEST_API_CONNECTION" in env:
     api_env = dict(env,ConnectionStrings__Locus=env["LOCUS_TEST_API_CONNECTION"],
                    Deployment__SeparatedDatabaseRoles="true")
 with (root / "api.log").open("w+") as log:
-    process = subprocess.Popen(["dotnet", str(dll), "--urls", api], env=api_env,
+    process = subprocess.Popen(["dotnet", str(dll), "--urls", bind], env=api_env,
                                stdout=log, stderr=subprocess.STDOUT)
     try:
         for _ in range(80):
             if process.poll() is not None:
                 raise RuntimeError("API exited")
             try:
-                request("/health/live")
+                with urllib.request.urlopen(bind+"/health/live",timeout=1) as response:
+                    assert response.status==200
                 break
             except urllib.error.URLError:
                 time.sleep(.25)
@@ -224,7 +238,7 @@ with (root / "api.log").open("w+") as log:
         assert_access_contract(other["access_token"], second_subject)
         request("/api/v1/me",other["access_token"],403)
         joined=request("/api/v1/account/register",other["access_token"],data=b'{"acceptInvite":true}')
-        assert joined["displayName"]=="KeycloakCI2" and joined["id"]!=player
+        assert joined["displayName"]==second_name and joined["id"]!=player
         assert request("/api/v1/account/register",other["access_token"],data=b'{"acceptInvite":true}')==joined
         assert request("/api/v1/me",other["access_token"])==joined
         assert request("/api/v1/me", native["access_token"])["id"] == player
@@ -245,4 +259,11 @@ with (root / "api.log").open("w+") as log:
             process.wait()
         log.seek(0)
         print(log.read())
+if production:
+    # Record only public stable test identity and signing key IDs so the
+    # production harness can verify persistence after removing bootstrap.
+    keys=get_json(metadata["jwks_uri"])["keys"]
+    (root/"identity-proof.json").write_text(json.dumps({
+        "subject":subject,"secondSubject":second_subject,
+        "keyIds":sorted(k["kid"] for k in keys)}),encoding="utf-8")
 print("Real Keycloak browser code, PKCE, player binding and refresh rotation passed.")

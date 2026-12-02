@@ -191,6 +191,8 @@ jobs:
           trap 'docker compose -p locus-keycloak-ci -f infra/identity/compose.yaml down -v >/dev/null 2>&1 || true; rm -rf "$setup"' EXIT
           docker compose -p locus-keycloak-ci -f infra/identity/compose.yaml up -d
           python3 server/tests/keycloak.py server/bin/Release/net10.0/Locus.Server.dll build/keycloak-smoke
+      - name: Optimized production identity through the real TLS edge
+        run: python3 server/tests/production_identity.py server/bin/Release/net10.0/Locus.Server.dll
       - name: Package verified Linux backend candidate
         run: |
           set -euo pipefail
