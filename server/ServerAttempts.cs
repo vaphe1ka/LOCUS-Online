@@ -37,11 +37,12 @@ internal static class ServerAttempts
                CASE WHEN a.state IN ('issued','retryable') AND a.expires_at<=now() THEN 'expired'
                     WHEN a.state IN ('issued','retryable') AND
                         (r.publication<>'published' OR s.visibility<>'published'
-                            OR a.visibility_version<>s.visibility_version) THEN 'revoked'
+                            OR a.visibility_version<>s.visibility_version OR a.account_epoch<>account.account_epoch) THEN 'revoked'
                     ELSE a.state END,
                a.replay_sha256,a.replay_bytes
         FROM attempts a JOIN revisions r ON r.id=a.revision_id
         JOIN difficulties d ON d.id=r.difficulty_id JOIN song_sets s ON s.id=d.set_id
+        JOIN players account ON account.id=a.player_id
         WHERE a.player_id=@owner AND a.idempotency_key=@request AND a.issued_at IS NOT NULL
         """;
 
@@ -71,7 +72,11 @@ internal static class ServerAttempts
         CancellationToken ct)
     {
         await using var connection = await db.OpenConnectionAsync(ct);
-        return await FindAsync(connection, null, owner, request, false, ct);
+        await using var tx=await connection.BeginTransactionAsync(ct);
+        await using(var active=Command(connection,tx,"SELECT id FROM players WHERE id=@owner AND active FOR SHARE",("owner",owner)))
+            if(await active.ExecuteScalarAsync(ct) is not Guid)return null;
+        var result=await FindAsync(connection,tx,owner,request,false,ct);
+        await tx.CommitAsync(ct);return result;
     }
 
     internal static async Task<Reservation?> IssueAsync(NpgsqlDataSource db, Guid owner, Guid request,
@@ -160,12 +165,13 @@ internal static class ServerAttempts
             WITH retained AS (
                 SELECT a.player_id, a.state, a.expires_at,
                     r.publication='published' AND s.visibility='published'
-                        AND a.visibility_version=s.visibility_version AS visible
+                        AND a.visibility_version=s.visibility_version AND a.account_epoch=account.account_epoch AS visible
                 FROM attempts a JOIN revisions r ON r.id=a.revision_id
                 JOIN difficulties d ON d.id=r.difficulty_id JOIN song_sets s ON s.id=d.set_id
+                JOIN players account ON account.id=a.player_id
                 WHERE a.issued_at IS NOT NULL AND (a.replay_sha256 IS NOT NULL OR
                     (a.state='issued' AND a.expires_at>now() AND r.publication='published'
-                        AND s.visibility='published' AND a.visibility_version=s.visibility_version))
+                        AND s.visibility='published' AND a.visibility_version=s.visibility_version AND a.account_epoch=account.account_epoch))
             )
             SELECT count(*), count(*) FILTER (WHERE player_id=@owner),
                 count(*) FILTER (WHERE player_id=@owner AND

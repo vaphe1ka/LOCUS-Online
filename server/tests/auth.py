@@ -1211,6 +1211,28 @@ def publication_updates(env, valid):
     assert request(held_unused,bearer)["state"]=="revoked"
     assert request("/api/v1/rankings/players")["items"]==before_ranking
     assert scalar(f"SELECT count(*) FROM set_visibility_audit WHERE set_id='{target['setId']}'")=="6"
+    # Account epochs fence pre-ban issued attempts even after reinstatement.
+    epoch_path,epoch_attempt=issue(revision)
+    account_route="/api/v1/moderation/accounts/"+beta
+    account=request(account_route,valid)
+    def account_decision(active,version,bearer=valid,expected=200):
+        return request(account_route,bearer,expected,"PUT",json.dumps(dict(active=active,
+            expectedVersion=version,reason="CI account review")).encode(),{"Content-Type":"application/json"})
+    assert account["active"]
+    account_decision(False,account["version"],bearer,403)
+    suspended=account_decision(False,account["version"])
+    assert not suspended["active"] and suspended["version"]==account["version"]+1
+    request(bearer=bearer,expected=403)
+    request(epoch_path,bearer,403)
+    status=request("/api/v1/account/status",bearer)
+    assert not status["active"] and status["reason"]=="CI account review"
+    request("/api/v1/account/status",None,401)
+    account_decision(True,account["version"],expected=409)
+    account_decision(True,suspended["version"])
+    assert request(bearer=bearer)["id"]==beta
+    assert request(epoch_path,bearer)["state"]=="revoked"
+    request(epoch_path+"/replay",bearer,409,"PUT",replay,headers)
+    assert request("/api/v1/account/status",bearer)["reason"] is None
     command("moderation","revoke",alpha,"moderator","CI hold cleanup")
     print("Set withdrawal, moderation hold, restore and stale attempt/publication invalidation passed.")
 

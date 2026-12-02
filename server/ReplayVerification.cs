@@ -69,7 +69,7 @@ internal static class ReplayVerification
         // Same lock order as issuance/publication: player, then revision.
         var suffix = tx is null ? "" : " FOR SHARE";
         await using (var player = Command(connection, tx,
-            "SELECT id FROM players WHERE id=@id AND active" + suffix, ("id", job.Owner)))
+            "SELECT p.id FROM players p WHERE p.id=@id AND p.active AND EXISTS(SELECT 1 FROM attempts a WHERE a.id=@attempt AND a.player_id=p.id AND a.account_epoch=p.account_epoch)" + suffix, ("id", job.Owner),("attempt",job.Id)))
             if (await player.ExecuteScalarAsync(ct) is not Guid) return false;
         await using var map = Command(connection, tx,
             """

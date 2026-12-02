@@ -78,6 +78,7 @@ internal static class PlayerAuth
             .AddRequirements(new ActivePlayerRequirement())
             .Build();
         builder.Services.AddAuthorizationBuilder()
+            .AddPolicy("signed-account",p=>p.AddAuthenticationSchemes(JwtBearerDefaults.AuthenticationScheme).RequireAuthenticatedUser())
             .AddPolicy(Policy, policy)
             .SetDefaultPolicy(policy)
             .SetFallbackPolicy(policy);
@@ -92,6 +93,23 @@ internal static class PlayerAuth
             .RequireAuthorization(Policy);
     }
 
+    // Inactive accounts may read their own status using the same signed
+    // identity/scope checks, without gaining the active-player policy.
+    internal static (string Issuer,string Subject)? Identity(ClaimsPrincipal user)
+    {
+        if(user.Identity?.IsAuthenticated!=true||user.HasClaim(c=>c.Type=="act"))return null;
+        static string? Single(ClaimsPrincipal p,string name)
+        {
+            using var claims=p.FindAll(name).GetEnumerator();
+            if(!claims.MoveNext())return null;
+            var value=claims.Current.Value;return claims.MoveNext()?null:value;
+        }
+        var issuer=Single(user,"iss");var subject=Single(user,"sub");var scope=Single(user,"scope");
+        if(issuer is null||Encoding.UTF8.GetByteCount(issuer)>512||!ValidSubject(subject)||
+            scope is null||!scope.Split(' ',StringSplitOptions.RemoveEmptyEntries).Contains(Scope,StringComparer.Ordinal))return null;
+        return (issuer,subject!);
+    }
+
     private sealed class ActivePlayerRequirement : IAuthorizationRequirement { }
 
     private sealed class ActivePlayerHandler(NpgsqlDataSource db, CurrentPlayer current,
@@ -100,16 +118,9 @@ internal static class PlayerAuth
         protected override async Task HandleRequirementAsync(AuthorizationHandlerContext context,
             ActivePlayerRequirement requirement)
         {
-            if (context.User.Identity?.IsAuthenticated != true ||
-                context.User.HasClaim(c => c.Type == "act")) return;
-            var issuer = SingleClaim(context.User, "iss");
-            var subject = SingleClaim(context.User, "sub");
-            var scope = SingleClaim(context.User, "scope");
-            if (issuer is null || Encoding.UTF8.GetByteCount(issuer) > 512 ||
-                !ValidSubject(subject) ||
-                scope is null || !scope.Split(' ', StringSplitOptions.RemoveEmptyEntries)
-                    .Contains(Scope, StringComparer.Ordinal))
-                return;
+            var identity=Identity(context.User);
+            if(identity is null)return;
+            var (issuer,subject)=identity.Value;
 
             var request = http.HttpContext;
             if (request is null) return;
@@ -129,13 +140,7 @@ internal static class PlayerAuth
             context.Succeed(requirement);
         }
 
-        private static string? SingleClaim(ClaimsPrincipal user, string name)
-        {
-            using var claims = user.FindAll(name).GetEnumerator();
-            if (!claims.MoveNext()) return null;
-            var value = claims.Current.Value;
-            return claims.MoveNext() ? null : value;
-        }
+
     }
 }
 

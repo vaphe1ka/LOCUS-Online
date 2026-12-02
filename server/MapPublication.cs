@@ -48,6 +48,15 @@ internal static class MapPublication
             if (await active.ExecuteScalarAsync(ct) is not Guid)
                 throw new UnauthorizedAccessException("Inactive publication owner.");
 
+        if(job is not null)
+        {
+            await using var epoch=Command("""
+                SELECT j.id FROM publication_jobs j JOIN players p ON p.id=j.owner_id
+                WHERE j.id=@job AND p.id=@owner AND j.account_epoch=p.account_epoch
+                """,("job",job.Id),("owner",ownerId));
+            if(await epoch.ExecuteScalarAsync(ct) is not Guid)throw new UnauthorizedAccessException("Revoked publication job.");
+        }
+
         // Unique owner/authoring identity and row lock serialize all
         // publications for this set, including concurrent first imports.
         // Do not update mutable metadata before checking idempotency.

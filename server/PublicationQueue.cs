@@ -115,6 +115,7 @@ internal static class PublicationQueue
                 await using var retry = Command(connection, tx, """
                     UPDATE publication_jobs SET state='uploading',upload_runs=upload_runs+1
                     WHERE id=@id AND state='retryable' AND upload_runs<3
+                        AND account_epoch=(SELECT account_epoch FROM players WHERE id=owner_id AND active)
                     RETURNING
                     """ + " " + Columns, ("id", existing.Id));
                 var reserved = await OneAsync(retry, ct) ?? throw new RequestConflict();
@@ -212,9 +213,10 @@ internal static class PublicationQueue
         if (job is null) return null;
         // No cleanup on unexpected infrastructure errors: an orphan may
         // still hold the mount. Reconciliation is deliberately fail closed.
-        await using (var active = db.CreateCommand("SELECT id FROM players WHERE id=@owner AND active"))
+        await using (var active = db.CreateCommand("SELECT p.id FROM players p WHERE p.id=@owner AND p.active AND EXISTS(SELECT 1 FROM publication_jobs j WHERE j.id=@job AND j.owner_id=p.id AND j.account_epoch=p.account_epoch)"))
         {
             active.Parameters.AddWithValue("owner", job.OwnerId);
+            active.Parameters.AddWithValue("job", job.Id);
             if (await active.ExecuteScalarAsync(ct) is not Guid)
                 return await RejectAsync(scheduler, job.Id, null, ct);
         }

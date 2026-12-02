@@ -76,3 +76,18 @@ is a bounded snapshot of server-known IDs and hashes, not user uploads.
 Reviewers and moderators can inspect `/api/v1/moderation/score-evidence/{id}`
 and the pending score queue. Replay reuse across players on identical gameplay
 and audio is a review signal only; it is not proof of cheating.
+
+## Account suspension (schema 30)
+
+GET/PUT `/api/v1/moderation/accounts/{id}` requires moderator or administrator.
+PUT uses active, expectedVersion and reason. A moderator may not change their
+own account or a privileged account; only administrators may change privileged
+accounts. Suspension removes capabilities with individual audit entries, hides
+competitive contributions, and increments the durable account epoch. Existing
+attempts/publication jobs bind the epoch at creation; queued work rejects at
+verification/commit even after reinstatement. Already verified scores remain
+retained and their prior approval becomes effective again on reinstatement;
+use explicit score revocation for results that must stay hidden. Published maps
+are not automatically withdrawn: map holds are independent. The signed identity
+may GET `/api/v1/account/status` while suspended, but all active-player APIs
+remain forbidden. No private investigation details should enter the reason.
