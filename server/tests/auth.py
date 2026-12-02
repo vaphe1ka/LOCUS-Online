@@ -11,6 +11,7 @@ import json
 import os
 from pathlib import Path
 import ssl
+import socket
 import subprocess
 import sys
 import threading
@@ -1576,34 +1577,29 @@ try:
     limited = dict(env, Limits__ConcurrentRequests="1", Limits__RequestsPerSecond="512",
                    Limits__RequestBurst="1024")
     with running(limited):
-        connection=http.client.HTTPConnection("127.0.0.1",5080,timeout=10)
-        try:
-            # Valid auth and request envelope, deliberately incomplete JSON.
-            path="/api/v1/attempts/"+str(uuid.uuid4())
-            connection.putrequest("PUT",path)
-            connection.putheader("Authorization","Bearer "+token("beta"))
-            connection.putheader("Content-Type","application/json")
-            connection.putheader("Content-Length","2")
-            connection.endheaders()
-            connection.send(b"{")
-            for _ in range(50):
+        # Expect/Continue is emitted when the admitted, authorized
+        # handler first reads its body. Do not race a probe against a
+        # request that has not yet acquired the sole concurrency permit.
+        path="/api/v1/attempts/"+str(uuid.uuid4())
+        with socket.create_connection(("127.0.0.1",5080),timeout=10) as connection:
+            connection.sendall((f"PUT {path} HTTP/1.1\r\nHost: 127.0.0.1:5080\r\n"
+                f"Authorization: Bearer {token('beta')}\r\nContent-Type: application/json\r\n"
+                "Content-Length: 2\r\nExpect: 100-continue\r\nConnection: close\r\n\r\n").encode("ascii"))
+            with connection.makefile("rb") as wire:
+                assert wire.readline().startswith(b"HTTP/1.1 100 "), "PUT was not admitted"
+                assert wire.readline()==b"\r\n"
                 req=urllib.request.Request(base+"/api/v1/maps",headers={"X-Forwarded-For":"203.0.113.1"})
                 try:
-                    with urllib.request.urlopen(req,timeout=2) as response:
-                        assert response.status==200
+                    with urllib.request.urlopen(req,timeout=2):
+                        raise AssertionError("Concurrent request admission did not reject")
                 except urllib.error.HTTPError as error:
                     with error:
                         assert error.code==429 and error.headers["Retry-After"]=="1"
-                    break
-                time.sleep(.05)
-            else:
-                raise AssertionError("Concurrent request admission did not reject")
-            assert request("/health/live")["status"]=="ok"
-            connection.send(b"}")
-            with connection.getresponse() as response:
-                assert response.status==400
-        finally:
-            connection.close()
+                assert request("/health/live")["status"]=="ok"
+                connection.sendall(b"{}")
+                assert wire.readline().startswith(b"HTTP/1.1 400 ")
+                # Drain until closure; the request permit is released.
+                wire.read()
         request("/api/v1/maps")
     # Low-rate budget is process-wide and independent of forwarded IP.
     limited = dict(env, Limits__ConcurrentRequests="64", Limits__RequestsPerSecond="1",
