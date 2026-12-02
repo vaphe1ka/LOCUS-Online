@@ -8,8 +8,9 @@ internal static class ReadApi
     internal static void Map(WebApplication app)
     {
         app.MapGet("/health/live", () => Results.Ok(new { status = "ok" })).AllowAnonymous();
-        app.MapGet("/health/ready", async (NpgsqlDataSource db, CancellationToken ct) =>
+        app.MapGet("/health/ready", async (HttpContext http,NpgsqlDataSource db, CancellationToken ct) =>
         {
+            http.Response.Headers.CacheControl="no-store";
             try
             {
                 return await Database.ReadyAsync(db, ct)
