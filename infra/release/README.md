@@ -343,3 +343,13 @@ records; operator maintenance requires separate credentials.
 The broker uses an empty ASP.NET host with explicit routing and Kestrel
 core, and verifies its single Unix listener before signaling readiness.
 It does not load API environment/JSON endpoint configuration.
+
+Account and reports: the API may create new player/identity rows for
+invitation redemption but cannot rebind or delete existing identities,
+alter account epoch/creation time or rename players via raw DML.
+Capabilities are granted/revoked (not rewritten), reports can transition
+state but not rewrite submitted evidence, and attempt tombstones are
+append-only. Worker role cannot access reports. Account and capability
+checks lock the player first and re-read the binding and grants in a
+fresh statement; trusted operator identity unlink/rebind must run
+offline or lock that player exclusively before touching the binding.

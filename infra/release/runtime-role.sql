@@ -59,7 +59,7 @@ BEGIN
             CONTINUE;
         ELSIF profile='scheduler' AND (rel.relname IN
             ('player_identities','account_invitations','privacy_requests','privacy_requests_sequence_seq',
-             'player_capabilities')) THEN
+             'player_capabilities','player_reports')) THEN
             CONTINUE;
         ELSIF profile='scheduler' AND rel.relname='moderation_audit' THEN
             -- Publication snapshot removal resets reviews and appends an audit.
@@ -67,6 +67,20 @@ BEGIN
             EXECUTE format('GRANT INSERT ON TABLE public.moderation_audit TO %I',runtime_name);
         ELSIF profile='scheduler' AND rel.relname='moderation_audit_id_seq' THEN
             EXECUTE format('GRANT USAGE ON SEQUENCE public.moderation_audit_id_seq TO %I',runtime_name);
+        ELSIF profile='api' AND rel.relname='player_identities' THEN
+            EXECUTE format('GRANT SELECT, INSERT(issuer,subject,player_id) ON TABLE public.player_identities TO %I',runtime_name);
+        ELSIF profile='api' AND rel.relname='player_capabilities' THEN
+            EXECUTE format('GRANT SELECT, INSERT(player_id,capability), DELETE ON TABLE public.player_capabilities TO %I',runtime_name);
+        ELSIF profile='api' AND rel.relname='players' THEN
+            EXECUTE format('GRANT SELECT, INSERT(id,display_name,normalized_name), UPDATE(active,suspension_reason) ON TABLE public.players TO %I',runtime_name);
+        ELSIF profile='api' AND rel.relname='player_reports' THEN
+            EXECUTE format('GRANT SELECT, INSERT(id,reporter_id,request_id,target,target_id,reason,evidence), UPDATE(state,version,appealed,changed_at) ON TABLE public.player_reports TO %I',runtime_name);
+        ELSIF profile IN ('api','scheduler') AND rel.relname='attempt_tombstones' THEN
+            IF profile='api' THEN
+                EXECUTE format('GRANT SELECT, INSERT(player_id,request_id,revision_id,rate_percent,mod_flags) ON TABLE public.attempt_tombstones TO %I',runtime_name);
+            ELSE
+                EXECUTE format('GRANT SELECT ON TABLE public.attempt_tombstones TO %I',runtime_name);
+            END IF;
         ELSIF profile='api' AND rel.relname='moderation_audit' THEN
             EXECUTE format('GRANT SELECT, INSERT ON TABLE public.moderation_audit TO %I',runtime_name);
         ELSIF profile IN ('api','scheduler') AND rel.relname IN

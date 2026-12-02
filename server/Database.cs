@@ -193,6 +193,8 @@ internal static class Database
                         THEN a.attname IN ('authoring_id','title','artist','mapper','tags')
                         ELSE a.attname IN ('visibility','visibility_version','held_from') END
                     ELSE false END)
+            AND NOT has_any_column_privilege('public.attempt_tombstones','UPDATE,REFERENCES')
+            AND NOT has_table_privilege('public.attempt_tombstones','DELETE,TRUNCATE,TRIGGER')
             AND CASE WHEN @scheduler THEN
                 has_table_privilege('public.worker_daemon_binding','SELECT')
                 AND has_column_privilege('public.worker_daemon_binding','mode','UPDATE')
@@ -202,7 +204,7 @@ internal static class Database
                 AND NOT EXISTS (
                     SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
                     WHERE n.nspname='public' AND c.relname IN
-                        ('player_identities','account_invitations','privacy_requests','player_capabilities')
+                        ('player_identities','account_invitations','privacy_requests','player_capabilities','player_reports')
                     AND (has_any_column_privilege(c.oid,'SELECT,INSERT,UPDATE,REFERENCES')
                         OR has_table_privilege(c.oid,'DELETE,TRUNCATE,TRIGGER')))
                 AND NOT has_sequence_privilege('public.privacy_requests_sequence_seq','SELECT,USAGE,UPDATE')
@@ -211,10 +213,32 @@ internal static class Database
                 AND NOT has_table_privilege('public.moderation_audit','DELETE,TRUNCATE,TRIGGER')
                 AND has_sequence_privilege('public.moderation_audit_id_seq','USAGE')
                 AND NOT has_sequence_privilege('public.moderation_audit_id_seq','SELECT,UPDATE')
+                AND NOT has_any_column_privilege('public.attempt_tombstones','INSERT')
                 AND has_table_privilege('public.verified_scores','INSERT')
                 AND NOT has_any_column_privilege('public.verified_scores','UPDATE,REFERENCES')
             ELSE
                 NOT has_any_column_privilege('public.worker_daemon_binding','SELECT,INSERT,UPDATE,REFERENCES')
+                AND NOT has_table_privilege('public.players','DELETE,TRUNCATE,TRIGGER')
+                AND NOT has_table_privilege('public.player_identities','DELETE,TRUNCATE,TRIGGER')
+                AND NOT has_table_privilege('public.player_reports','DELETE,TRUNCATE,TRIGGER')
+                AND NOT has_any_column_privilege('public.player_identities','UPDATE,REFERENCES')
+                AND NOT has_any_column_privilege('public.player_capabilities','UPDATE,REFERENCES')
+                AND NOT EXISTS (
+                    SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+                    JOIN pg_attribute a ON a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped
+                    WHERE n.nspname='public' AND c.relname IN
+                        ('players','player_identities','player_capabilities','player_reports','attempt_tombstones')
+                    AND ((has_column_privilege(c.oid,a.attnum,'INSERT') AND NOT CASE c.relname
+                        WHEN 'players' THEN a.attname IN ('id','display_name','normalized_name')
+                        WHEN 'player_identities' THEN a.attname IN ('issuer','subject','player_id')
+                        WHEN 'player_capabilities' THEN a.attname IN ('player_id','capability')
+                        WHEN 'player_reports' THEN a.attname IN ('id','reporter_id','request_id','target','target_id','reason','evidence')
+                        WHEN 'attempt_tombstones' THEN a.attname IN ('player_id','request_id','revision_id','rate_percent','mod_flags')
+                        ELSE false END)
+                        OR (has_column_privilege(c.oid,a.attnum,'UPDATE') AND NOT CASE c.relname
+                            WHEN 'players' THEN a.attname IN ('active','suspension_reason')
+                            WHEN 'player_reports' THEN a.attname IN ('state','version','appealed','changed_at')
+                            ELSE false END)))
                 AND NOT has_any_column_privilege('public.verified_scores','INSERT,REFERENCES')
                 AND has_column_privilege('public.verified_scores','board_approved','UPDATE')
                 AND has_column_privilege('public.verified_scores','rank_approved','UPDATE')

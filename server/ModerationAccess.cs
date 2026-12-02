@@ -21,28 +21,39 @@ internal static class ModerationAccess
         return q;
     }
 
-    internal static async Task<bool> ActiveAsync(NpgsqlConnection c,NpgsqlTransaction tx,CurrentPlayer actor,CancellationToken ct)
+    // Parent-row lock precedes a fresh statement checking identity/capability.
+    // Grant/revoke and account disable lock the same player exclusively.
+    // The second statement sees a revocation that committed while waiting.
+    // Identity bindings themselves are immutable to the HTTP runtime.
+    private static async Task<bool> LockActiveAsync(NpgsqlConnection c,NpgsqlTransaction tx,
+        CurrentPlayer actor,CancellationToken ct)
     {
         if(actor.Value is null||actor.Issuer is null||actor.Subject is null)return false;
-        await using var q=Command(c,tx,"""
-            SELECT p.id FROM players p JOIN player_identities i ON i.player_id=p.id
-            WHERE p.id=@id AND p.active AND i.issuer=@issuer AND i.subject=@subject FOR SHARE OF p,i
-            """,("id",actor.Value.Id),("issuer",actor.Issuer),("subject",actor.Subject));
+        await using var q=Command(c,tx,"SELECT id FROM players WHERE id=@id AND active FOR SHARE",
+            ("id",actor.Value.Id));
         return await q.ExecuteScalarAsync(ct) is Guid;
     }
 
-    // Revalidate the exact issuer/subject mapping and capability inside the
-    // operation transaction, never trust optional role claims in JWTs.
+    internal static async Task<bool> ActiveAsync(NpgsqlConnection c,NpgsqlTransaction tx,CurrentPlayer actor,CancellationToken ct)
+    {
+        if(!await LockActiveAsync(c,tx,actor,ct))return false;
+        await using var q=Command(c,tx,"""
+            SELECT player_id FROM player_identities
+            WHERE player_id=@id AND issuer=@issuer AND subject=@subject
+            """,("id",actor.Value!.Id),("issuer",actor.Issuer!),("subject",actor.Subject!));
+        return await q.ExecuteScalarAsync(ct) is Guid;
+    }
+
+    // Revalidate exact issuer/subject and capability after locking the owner.
     internal static async Task<bool> HasAsync(NpgsqlConnection c,NpgsqlTransaction tx,CurrentPlayer actor,
         string[] roles,CancellationToken ct)
     {
-        if(actor.Value is null||actor.Issuer is null||actor.Subject is null)return false;
+        if(!await LockActiveAsync(c,tx,actor,ct))return false;
         await using var q=Command(c,tx,"""
-            SELECT cap.capability FROM players p JOIN player_identities i ON i.player_id=p.id
-            JOIN player_capabilities cap ON cap.player_id=p.id
-            WHERE p.id=@id AND p.active AND i.issuer=@issuer AND i.subject=@subject AND cap.capability=ANY(@roles)
-            ORDER BY cap.capability LIMIT 1 FOR SHARE OF p,i,cap
-            """,("id",actor.Value.Id),("issuer",actor.Issuer),("subject",actor.Subject),("roles",roles));
+            SELECT cap.capability FROM player_identities i JOIN player_capabilities cap ON cap.player_id=i.player_id
+            WHERE i.player_id=@id AND i.issuer=@issuer AND i.subject=@subject AND cap.capability=ANY(@roles)
+            ORDER BY cap.capability LIMIT 1
+            """,("id",actor.Value!.Id),("issuer",actor.Issuer!),("subject",actor.Subject!),("roles",roles));
         return await q.ExecuteScalarAsync(ct) is string;
     }
 

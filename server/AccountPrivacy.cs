@@ -24,15 +24,27 @@ internal static class AccountPrivacy
     {
         var identity=PlayerAuth.Identity(http.User);
         if(identity is null)return null;
-        // An inactive user still has privacy rights. Lock the owner for
-        // writes and both identity/owner against concurrent unlink.
+        // Inactive users retain privacy rights. Bindings are immutable to
+        // HTTP; the trusted unlink/erasure procedure must lock the parent
+        // exclusively before changing a binding, or run offline.
         await using var q=new NpgsqlCommand("""
             SELECT p.id FROM player_identities i JOIN players p ON p.id=i.player_id
             WHERE i.issuer=@issuer AND i.subject=@subject
-            """+(locked?" FOR UPDATE OF p FOR SHARE OF i":""),c,tx);
+            """+(locked?" FOR UPDATE OF p":""),c,tx);
         q.Parameters.AddWithValue("issuer",identity.Value.Issuer);
         q.Parameters.AddWithValue("subject",identity.Value.Subject);
-        return await q.ExecuteScalarAsync(ct) as Guid?;
+        var owner=await q.ExecuteScalarAsync(ct) as Guid?;
+        if(!locked||owner is null)return owner;
+        // A fresh statement after waiting for the owner lock sees any
+        // trusted identity unlink that completed before we acquired it.
+        await using var check=new NpgsqlCommand("""
+            SELECT player_id FROM player_identities
+            WHERE issuer=@issuer AND subject=@subject AND player_id=@owner
+            """,c,tx);
+        check.Parameters.AddWithValue("issuer",identity.Value.Issuer);
+        check.Parameters.AddWithValue("subject",identity.Value.Subject);
+        check.Parameters.AddWithValue("owner",owner.Value);
+        return await check.ExecuteScalarAsync(ct) as Guid?;
     }
 
     private static async Task<Snapshot> ReadAsync(NpgsqlConnection c,NpgsqlTransaction tx,Guid owner,CancellationToken ct)

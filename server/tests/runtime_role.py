@@ -109,7 +109,7 @@ for statement in ("SELECT mode FROM worker_daemon_binding",
                   "DELETE FROM worker_daemon_binding"):
     sql(statement,user=api_role,expected=False)
 for table in ("player_identities","account_invitations","privacy_requests",
-              "player_capabilities","moderation_audit"):
+              "player_capabilities","moderation_audit","player_reports"):
     sql("SELECT * FROM "+table,user=scheduler_role,expected=False)
     sql("DELETE FROM "+table,user=scheduler_role,expected=False)
 # Both service roles can append their permitted audit events, but not
@@ -142,6 +142,29 @@ try:
     start(api_env,False)
 finally:
     sql(f"REVOKE UPDATE(gameplay_sha256) ON revisions FROM {api_role}")
+for statement in ("DELETE FROM players",
+                  "UPDATE players SET account_epoch=0",
+                  "UPDATE players SET display_name='forged'",
+                  "UPDATE player_identities SET subject='forged'",
+                  "DELETE FROM player_identities",
+                  "UPDATE player_capabilities SET granted_at=now()",
+                  "UPDATE player_reports SET evidence='forged'",
+                  "DELETE FROM player_reports",
+                  "DELETE FROM attempt_tombstones",
+                  "UPDATE attempt_tombstones SET rate_percent=100"):
+    sql(statement,user=api_role,expected=False)
+sql("UPDATE players SET active=false,suspension_reason='fixture' WHERE false",user=api_role)
+sql("UPDATE player_reports SET version=version+1 WHERE false",user=api_role)
+sql(f"GRANT UPDATE(subject) ON player_identities TO {api_role}")
+try:
+    start(api_env,False)
+finally:
+    sql(f"REVOKE UPDATE(subject) ON player_identities FROM {api_role}")
+sql(f"GRANT INSERT(created_at) ON players TO {api_role}")
+try:
+    start(api_env,False)
+finally:
+    sql(f"REVOKE INSERT(created_at) ON players FROM {api_role}")
 sql("UPDATE verified_scores SET board_approved=false,rank_approved=false WHERE false",user=api_role)
 sql("UPDATE verified_scores SET board_approved=false WHERE false",user=scheduler_role,expected=False)
 assert sql("SELECT has_table_privilege('verified_scores','INSERT')",user=api_role)=="f"
