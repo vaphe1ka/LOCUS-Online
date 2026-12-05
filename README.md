@@ -22,6 +22,15 @@ ctest --test-dir build/worker --output-on-failure --no-tests=error
 
 The server workflow runs the PostgreSQL, identity, worker, storage, policy and release checks. The SDK SHA lives in `cmake/locus_sdk.cmake`. Bump it in a dedicated commit after testing the worker protocol and backend workflows. Use `-DFETCHCONTENT_SOURCE_DIR_LOCUS_SDK=/absolute/path/to/LOCUS` to test local changes.
 
+For routine local development, use `bash build_and_run.sh` to pull the
+current upstream fast-forward-only and build the worker images and backend.
+Stop the old API and scheduler first; optionally use `bash build_and_run.sh api`
+or `bash build_and_run.sh scheduler` to build and start that foreground role.
+The launcher refuses dirty/diverged checkouts; set `LOCUS_SKIP_PULL=1` for
+an intentional local or pinned build. It never initializes, migrates or resets
+storage, credentials, Compose volumes or databases. Use the existing stand
+commands for recovery and deliberate deployment at an exact SHA.
+
 ## Existing WSL environments
 
 Stop the old foreground API and scheduler. Keep the existing private root,
