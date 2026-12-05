@@ -22,7 +22,8 @@ checkout LOCUS-Converter converter
 cmake -S "$product/game" -B "$product/game-build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
     -DLOCUS_BUILD_APP=OFF -DLOCUS_BUILD_TESTS=ON
 cmake --build "$product/game-build" --target locus_osu_set_tests --parallel 2
-cmake -S "$product/converter" -B "$product/converter-build" -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake -S "$product/converter" -B "$product/converter-build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+    -DFETCHCONTENT_SOURCE_DIR_LOCUS_SDK="$product/game"
 cmake --build "$product/converter-build" --target locus-convert --parallel 2
 python3 "$root/ci/product_fixture.py" "$product"
 "$product/converter-build/locus-convert" convert "$product/source.osz" "$product/export.locuspack"
