@@ -1,5 +1,6 @@
 #include "verification_job.h"
 #include "app/song_archive.h"
+#include "app/chart_playability.h"
 #include "core/chart_json.h"
 #include <algorithm>
 #include <nlohmann/json.hpp>
@@ -48,6 +49,10 @@ Json InspectStage(const fs::path& stage, std::string& error,
         Json charts=Json::array();
         for (const auto& entry : package.difficulties) {
             const auto& chart=entry.second.chart;
+            if (!app::ValidatePlayableRoute(chart.route,error)) {
+                error=entry.first+": "+error;
+                return nullptr;
+            }
             if (sampleRate) {
                 auto playable=chart;
                 // Validate against both actual sample duration and the ms
@@ -94,7 +99,7 @@ int Run(const std::vector<std::string>& args) {
         return Output({{"ok",true},{"kind","timingValidation"},{"sampleFrames",frames},
             {"sampleRate",rate},{"inspection",std::move(inspection)}},0);
     }
-    if (args.size()==10 && args[1]=="verify") {
+    if (args.size()==10 && (args[1]=="verify" || args[1]=="recalculate")) {
         worker::ScoreJob job;
         job.difficultyId=args[3]; job.gameplaySha256=args[4];
         if (!Number(args[5],job.audioDurationMs) || !Number(args[6],job.ratePercent) ||
@@ -103,7 +108,7 @@ int Run(const std::vector<std::string>& args) {
         std::string bytes;
         if (!ReplayBytes(fs::u8path(args[9]),bytes)) return Reject("Cannot read bounded replay file.");
         worker::ScoreEvaluation result;
-        if (!worker::EvaluateScoreJob(fs::u8path(args[2]),job,bytes,result,error)) return Reject(error);
+        if (!worker::EvaluateScoreJob(fs::u8path(args[2]),job,bytes,result,error,args[1]=="recalculate")) return Reject(error);
         const auto& g=result.score.grades;
         const auto& s=result.score.statistics;
         Json histogram=nullptr;
@@ -120,7 +125,7 @@ int Run(const std::vector<std::string>& args) {
             {"timedHits",s.timedHits},{"meanErrorMs",s.meanErrorMs},
             {"unstableRate",s.unstableRate},{"histogram",histogram}},0);
     }
-    return Output({{"ok",false},{"error","Usage: inspect ARCHIVE EMPTY_STAGE | validate-timing STAGE SAMPLE_FRAMES SAMPLE_RATE | verify STAGE DIFFICULTY_ID GAMEPLAY_SHA256 AUDIO_DURATION_MS RATE_PERCENT MOD_FLAGS MOD_SEED REPLAY"}},64);
+    return Output({{"ok",false},{"error","Usage: inspect ARCHIVE EMPTY_STAGE | validate-timing STAGE SAMPLE_FRAMES SAMPLE_RATE | verify STAGE DIFFICULTY_ID GAMEPLAY_SHA256 AUDIO_DURATION_MS RATE_PERCENT MOD_FLAGS MOD_SEED REPLAY | recalculate (same arguments; historical operator use only)"}},64);
 }
 }
 int main(int argc,char** argv) {

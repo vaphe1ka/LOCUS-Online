@@ -1,5 +1,6 @@
 #include "app/song_set_manifest.h"
 #include "app/song_archive.h"
+#include "app/publication_revision.h"
 #include "core/chart_json.h"
 #include "core/judgement.h"
 #include <filesystem>
@@ -105,5 +106,46 @@ int main(int argc,char** argv) {
     if (!core::EncodeReplay(trace,bytes) || !Write(root/"late.replay",bytes)) return 1;
     trace.events.pop_back();
     if (!core::EncodeReplay(trace,bytes) || !Write(root/"partial.replay",bytes)) return 1;
+    // Legacy codec remains able to archive reversals. Keep one valid
+    // difficulty next to an invalid one to exercise whole-package inspection.
+    const auto legacy=root/"legacy";
+    fs::create_directory(legacy);
+    fs::copy_file(source/"set.locus.json",legacy/"set.locus.json");
+    fs::copy_file(source/"music.wav",legacy/"music.wav");
+    fs::copy_file(file,legacy/"hard.json");
+    auto reversed=chart;
+    reversed.difficultyId="bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    reversed.route.initialHeading=core::Heading::DownLeft; // Opposite first UpRight.
+    const auto reversedFile=legacy/"reversed.json";
+    app::PackageRevisionContent revision;
+    if (!core::FirstReversal(reversed.route) ||
+        !core::SerializeChartJson(reversed,c,error) || !Write(reversedFile,c) ||
+        !app::ExportSongSetArchive(legacy,{legacy/"hard.json",reversedFile},root/"reversal.locuspack",error) ||
+        !app::DescribePackageRevision(legacy,revision,error) ||
+        !Write(root/"reversal.digest",revision.difficulties.at(reversed.difficultyId).gameplaySha256)) {
+        std::cerr<<error<<'\n'; return 1;
+    }
+
+    // Same deterministic Random transform as the client: seed 6 makes the
+    // first Up note opposite the transformed initial Right heading.
+    const auto random=root/"random";
+    fs::create_directory(random);
+    fs::copy_file(source/"set.locus.json",random/"set.locus.json");
+    fs::copy_file(source/"music.wav",random/"music.wav");
+    chart.route.turns={{2,core::Heading::Up,1000}};
+    if (!core::SerializeChartJson(chart,c,error) || !Write(random/"hard.json",c) ||
+        !app::DescribePackageRevision(random,revision,error) ||
+        !Write(root/"random.digest",revision.difficulties.at(chart.difficultyId).gameplaySha256)) {
+        std::cerr<<error<<'\n'; return 1;
+    }
+    trace.modFlags=core::ModBit(core::PlayMod::Random);
+    for (const std::uint32_t seed : {0u,6u}) {
+        trace.modSeed=seed;
+        const auto transformed=core::TransformModChart(chart.route,trace.modFlags,seed);
+        if (core::FirstReversal(transformed).has_value()!=(seed==6u)) return 1;
+        trace.events={{static_cast<core::ReplayAction>(transformed.turns.front().direction),1.0}};
+        if (!core::EncodeReplay(trace,bytes) ||
+            !Write(root/("random-"+std::to_string(seed)+".replay"),bytes)) return 1;
+    }
     return 0;
 }

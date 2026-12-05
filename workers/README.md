@@ -16,6 +16,7 @@ ctest --test-dir build-worker -C Release -R locus_worker_protocol_v1 --output-on
 locus_worker inspect ARCHIVE EMPTY_STAGE
 locus_worker validate-timing STAGE SAMPLE_FRAMES SAMPLE_RATE
 locus_worker verify STAGE DIFFICULTY_ID GAMEPLAY_SHA256 AUDIO_DURATION_MS RATE_PERCENT MOD_FLAGS MOD_SEED REPLAY
+locus_worker recalculate STAGE DIFFICULTY_ID GAMEPLAY_SHA256 AUDIO_DURATION_MS RATE_PERCENT MOD_FLAGS MOD_SEED REPLAY
 ```
 
 Use a process argument array, not a shell command assembled from user
@@ -39,14 +40,16 @@ CPU, memory, process, disk and wall-time budgets.
 Do not pass worker error text directly to public HTTP clients.
 
 - `inspect`: extracts store-only archive, validates all charts against
-  shared timing, returns authoring IDs, titles, mapper, tags, asset SHA-256/size and
+  shared timing and rejects any direct 180-degree reversal (including the
+  initial heading), returns authoring IDs, titles, mapper, tags, asset SHA-256/size and
   each difficulty's effective gameplay digest, physical stars and key
   count. `kind: "packageInspection"`, `mediaValidated: false`. No full
   media decode in this process, duration verification, ownership or publication.
 - `verify`: validates expected digest against actual effective chart and
   audio bytes, uses trusted audio duration to prepare the playable chart,
   checks exact replay rules/rate/mods/seed/offset, rejects empty traces,
-  unbounded timestamps and untimed Finish events, then rejudges using
+  unbounded timestamps and untimed Finish events, rejects authored reversals
+  and Random transformations containing reversals, then rejudges using
   TurnJudge and derives stars, grades, accuracy, max combo, timing
   statistics and experimental PP with versions. `kind: "scoreEvaluation"`,
   `rankApproved: false`. No client summary or PP input.
@@ -54,6 +57,13 @@ Do not pass worker error text directly to public HTTP clients.
   (rate is the playback multiplier); order is preserved because native
   timestamps can arrive out of order. This is an initial private-worker
   policy, not a final ranked transport contract.
+
+The private `recalculate` command is reserved for previously verified
+scores loaded by the operator's `recalculate-scores` workflow. It preserves
+historical reproduction even for legacy reversals; no new publication or
+score can use this exception. Existing archives and score records are not
+rewritten. Chart, replay, Difficulty V7 and Performance V4 versions are
+unchanged; rebuild the worker image and backend together when deploying.
 
 A mathematically correct replay can be fabricated. This worker does not
 prove human input, authenticate users, issue server revision IDs, implement

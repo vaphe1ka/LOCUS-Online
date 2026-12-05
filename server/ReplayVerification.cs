@@ -176,11 +176,11 @@ internal static class ReplayVerification
         WorkerScheduler.Workspace workspace,Guid attempt,CancellationToken ct)
     {
         var job=await LoadAsync(scheduler,attempt,ct,true);
-        return await EvaluateAsync(scheduler,workspace,job,ct)
+        return await EvaluateAsync(scheduler,workspace,job,ct,historicalRecalculation:true)
             ?? throw new InvalidOperationException("Previously verified replay no longer reproduces.");
     }
     private static async Task<WorkerContract.Score?> EvaluateAsync(NpgsqlConnection scheduler,
-        WorkerScheduler.Workspace workspace,Job job,CancellationToken ct)
+        WorkerScheduler.Workspace workspace,Job job,CancellationToken ct,bool historicalRecalculation=false)
     {
         if (job.Judgement != WorkerContract.JudgementVersion ||
             job.Difficulty != WorkerContract.DifficultyVersion ||
@@ -194,7 +194,7 @@ internal static class ReplayVerification
             await workspace.CopyVerifiedAsync(file.Digest, Path.Combine(workspace.Stage, file.Name), ct);
         var replay = Path.Combine(workspace.Input, "input.replay");
         await workspace.CopyVerifiedAsync(job.Replay, replay, ct);
-        var args = new[] { "verify", workspace.Stage, job.AuthoringId, job.GameplayHash,
+        var args = new[] { historicalRecalculation?"recalculate":"verify", workspace.Stage, job.AuthoringId, job.GameplayHash,
             job.Duration.ToString(CultureInfo.InvariantCulture), job.Rate.ToString(CultureInfo.InvariantCulture),
             job.Flags.ToString(CultureInfo.InvariantCulture), job.Seed.ToString(CultureInfo.InvariantCulture), replay };
         var (response, _) = await WorkerProcess.EvaluateAsync(args, ct);

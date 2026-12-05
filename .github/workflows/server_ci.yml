@@ -9,7 +9,7 @@ on:
       - "cmake/**"
       - "CMakeLists.txt"
       - "ci/**"
-      - "tests/worker_fixture.cpp"
+      - "tests/**"
       - ".github/workflows/server_ci.yml"
   pull_request:
     paths:
@@ -20,7 +20,7 @@ on:
       - "cmake/**"
       - "CMakeLists.txt"
       - "ci/**"
-      - "tests/worker_fixture.cpp"
+      - "tests/**"
       - ".github/workflows/server_ci.yml"
   workflow_dispatch:
     inputs:

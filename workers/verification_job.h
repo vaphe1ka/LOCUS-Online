@@ -23,5 +23,6 @@ struct ScoreEvaluation {
 // Recompute digests before deriving score; no client-provided grades/stars.
 bool EvaluateScoreJob(const std::filesystem::path& revisionFolder,
                       const ScoreJob& job,std::string_view replayBytes,
-                      ScoreEvaluation& result,std::string& error);
+                      ScoreEvaluation& result,std::string& error,
+                      bool historicalRecalculation=false);
 } // namespace locus::worker

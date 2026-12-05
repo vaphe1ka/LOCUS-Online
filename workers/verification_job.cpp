@@ -1,11 +1,12 @@
 #include "verification_job.h"
+#include "app/chart_playability.h"
 #include <algorithm>
 #include <cmath>
 
 namespace locus::worker {
 bool EvaluateScoreJob(const std::filesystem::path& revisionFolder,
                       const ScoreJob& job,std::string_view replayBytes,
-                      ScoreEvaluation& result,std::string& error) {
+                      ScoreEvaluation& result,std::string& error,bool historicalRecalculation) {
     error.clear();
     const auto validHash=[](const std::string& hash) {
         return hash.size()==64 && std::all_of(hash.begin(),hash.end(),[](char c) {
@@ -35,6 +36,10 @@ bool EvaluateScoreJob(const std::filesystem::path& revisionFolder,
     auto& chart=selected->second.chart;
     const double duration=job.audioDurationMs/1000.0;
     if (!core::PrepareChartForSong(chart,duration,error)) return false;
+    // New submissions follow the desktop playability policy. Previously
+    // verified scores can still be reproduced by the offline operator.
+    if (!historicalRecalculation &&
+        !app::ValidatePlayableRoute(chart.route,error,job.modFlags,job.modSeed)) return false;
     if (trace.offsetSeconds!=chart.offsetSeconds) {
         error="Replay offset does not match authoritative timing."; return false;
     }

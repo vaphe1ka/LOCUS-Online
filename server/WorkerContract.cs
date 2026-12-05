@@ -58,7 +58,7 @@ internal static class WorkerContract
     {
         internal static ScoreRequest Parse(string[] args)
         {
-            Require(args.Length == 9 && args[0] == "verify");
+            Require(args.Length == 9 && (args[0] is "verify" or "recalculate"));
             Require(Hex(args[2], 32) && Hex(args[3], 64));
             var duration = long.Parse(args[4], NumberStyles.None, CultureInfo.InvariantCulture);
             var rate = int.Parse(args[5], NumberStyles.None, CultureInfo.InvariantCulture);

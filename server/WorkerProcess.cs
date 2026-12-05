@@ -19,6 +19,9 @@ internal static class WorkerProcess
             return await PackagePreparation.RunAsync(args[1], args[2], ct);
         if (args.Length == 3 && args[0] == "store")
             return await PackageStorage.RunAsync(args[1], args[2], ct);
+        // Historical replay evaluation is only reached via the verified-score operator workflow.
+        if (args.Length > 0 && args[0] == "recalculate")
+            throw new InvalidOperationException("Use recalculate-scores for historical results.");
         var (response, exitCode) = await EvaluateAsync(args, ct);
         Write(response);
         return exitCode;
@@ -32,10 +35,10 @@ internal static class WorkerProcess
         string[] args, CancellationToken ct)
     {
         if (!(args.Length == 3 && args[0] == "inspect") &&
-            !(args.Length == 9 && args[0] == "verify"))
+            !(args.Length == 9 && (args[0] is "verify" or "recalculate")))
             throw new InvalidOperationException("Invalid worker arguments.");
 
-        var request = args[0] == "verify" ? WorkerContract.ScoreRequest.Parse(args) : null;
+        var request = args[0] is "verify" or "recalculate" ? WorkerContract.ScoreRequest.Parse(args) : null;
         var mode = Environment.GetEnvironmentVariable("LOCUS_WORKER_MODE") ?? "container";
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct);
         budget.CancelAfter(TimeSpan.FromSeconds(60));

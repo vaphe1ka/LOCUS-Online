@@ -88,7 +88,7 @@ internal static class WorkerContainer
 
         var mounts = new[] { Mount(input, "/input", true), Mount(stage, "/stage", !inspect) };
         var command = inspect ? new List<string> { "inspect", "/input", "/stage" } :
-            new List<string> { "verify", "/stage" };
+            new List<string> { args[0], "/stage" };
         if (!inspect)
         {
             command.AddRange(args[2..8]);
